@@ -14,17 +14,32 @@
 | | Interior | Exterior |
 |---|---|---|
 | Pantalla | 7.6", 1878×2670 px, 430 ppi | 5.4", 1398×2034 px, 460 ppi |
-| Viewport Safari vertical | 669 × 867–902 CSS px | 382 × 580–618 |
+| Viewport PWA standalone (medido) | 669 × 951 / 951 × 669 CSS px | 461 × 678 |
+| Viewport Safari vertical (pestaña) | 669 × 867–902 CSS px | 382 × 580–618 |
 | Viewport Safari horizontal | 951 × 585–620 | 594 × 368–406 |
 | Bisagra | En horizontal es **vertical** (segmentos lado a lado). En vertical es **horizontal** (segmentos apilados). | Sin bisagra |
 
-**Nunca se hardcodea:** en runtime se miden `innerWidth`/`innerHeight`, `devicePixelRatio` (sin dato oficial; por la resolución, ~2.8), `window.viewport.segments` y `navigator.devicePosture`.
+**Nunca se hardcodea:** en runtime se miden `innerWidth`/`innerHeight`, `devicePixelRatio` (medido: **3**, escalado lógico: el panel interior real es 1878×2670, menos que 669×951 ×3), `window.viewport.segments` y `navigator.devicePosture`.
 
 **APIs de plegado** (Safari 27.1, detrás de flags: Ajustes → Apps → Safari → Avanzado → Feature Flags):
 - `navigator.devicePosture.type` vale `folded` o `continuous`, con un evento `change`. Ojo: cerrado y totalmente abierto dan ambos `continuous`; se distinguen por el ancho.
 - `window.viewport.segments` devuelve un `DOMRect` por segmento.
 - CSS: `@media (device-posture: folded)`, `(vertical-viewport-segments: 2)` y `env(viewport-segment-*)`.
-- ⚠️ Hay que verificar en el teléfono si funcionan dentro de la PWA standalone. Es lo primero del spike.
+- ✅ **Verificado en el Duo (2026-12-18):** funcionan en la PWA instalada (standalone) y emiten eventos al cambiar de postura. Capturas en `spikes/postura/resultados/`.
+
+**Detección de modo (regla validada):**
+
+| Señal | Modo |
+|---|---|
+| `folded` + `(vertical-viewport-segments: 2)` | Laptop |
+| `folded` + `(horizontal-viewport-segments: 2)` | Libro |
+| `continuous` + ancho ≥ 600 | Tablet |
+| `continuous` + ancho < 600 | Compacto (exterior, 461 px) |
+
+**Hallazgos que cambian la implementación:**
+- **La geometría de los segmentos es confiable solo en el eje del pliegue.** El pliegue está al centro en las dos posturas: x=475.5 en libro e y=475.5 en laptop, coincidiendo con la bisagra física, que confirmamos en el teléfono. El otro extremo de cada segmento se sale del viewport: en libro miden 1076 de alto sobre 669, y en laptop el segundo termina en 1323 sobre 951. Además, durante la animación de cambio de postura llegan lecturas intermedias erróneas (una muestra dio el pliegue en y≈700). Regla: tomar la posición del pliegue del inicio del segundo segmento, recortar los rectángulos al viewport y leerlos ~300 ms después del último evento de cambio. Si el valor no cuadra, usar el centro del viewport.
+- **`screen` siempre reporta 461×678**, las medidas de la pantalla exterior, incluso en la interior. No sirve para nada; se usa el viewport.
+- **El modo compacto mide 461×678 en standalone**, no 382 como en una pestaña de Safari: hay un 20% más de ancho del que asumían los mockups.
 
 ## Modos
 
@@ -49,13 +64,16 @@ El problema de Chrome Remote Desktop es que su teclado no es ni el del iPhone ni
 | **K3. Paleta de comandos** (buscable, con favoritos) | Ejecuta cualquier atajo sin memorizarlo ("captura de pantalla" → ⌘⇧5). Muy rápida para los atajos frecuentes. | No sirve para escribir. Es un complemento. |
 | **K4. Compositor de texto** | Escribes con calma en una caja nativa y envías el texto completo. Es perfecto para mensajes, emails y prompts. | No sirve para la terminal ni para editar caracter a caracter. Es otro complemento. |
 
-**Recomendación: no elegir uno solo, sino asignar cada uno al modo donde rinde mejor.**
+**Decisión (2026-12-18): K1 y K2 están disponibles en todos los modos.** Un botón en la barra del teclado alterna entre los dos, y la app recuerda la última elección de cada modo. K2 es un solo componente que se adapta al ancho disponible. La razón: el teclado del iPhone rinde mejor para escribir prosa (precisión, autocorrector, dictado) y el teclado Mac rinde mejor para usar el Mac (atajos, terminal, código). Quien escribe decide según la tarea, no el modo.
 
-| Modo | Teclado principal | Además |
-|---|---|---|
-| Laptop | **K2 (teclado Mac)** en la mitad inferior junto al trackpad. Con ~669 px de ancho, las teclas son tan anchas como las del iPhone. | Un botón 🎤/✍️ abre K4 para dictado o textos largos. |
-| Tablet y libro | **K1** (iOS + fila Mac) | K3 desde la píldora flotante. |
-| Compacto | **K1** | K3 a pantalla completa, porque escribir atajos en 382 px es incómodo. |
+| Modo | Teclado por defecto | Alternativa | Además |
+|---|---|---|---|
+| Laptop | **K2 (teclado Mac)** en la mitad inferior, junto al trackpad. Con 669 px, las teclas tienen el ancho de las del iPhone. | K1 | Un botón 🎤/✍️ abre K4 para dictado o textos largos. |
+| Tablet | **K1** (iOS + fila Mac) | K2 en la franja inferior, con ~951 px: las teclas quedan más anchas que en un MacBook a escala. | K3 desde la píldora flotante. |
+| Libro | **K1** | K2 en el segmento derecho (~475 px), junto al trackpad. | K3 desde la píldora. |
+| Compacto | **K1** | K2 a 461 px: las teclas quedan de ~29 pt, más chicas que las del iPhone (~35 pt). Usable para atajos, justo para texto largo. | K3 a pantalla completa. |
+
+**Al cambiar de teclado**, el modo de texto acompaña: K1 pasa a Composición y K2 a Directo, salvo que se haya fijado a mano. Con K2 abierto, el teclado de iOS no aparece: el foco no queda en un `<input>` y las teclas se capturan con `pointer` events.
 
 ### Detalles del teclado
 

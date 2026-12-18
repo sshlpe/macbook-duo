@@ -1,0 +1,7 @@
+// Spike 1: sitio estático en Workers Static Assets (sin código de Worker).
+// Despliegue: npx wrangler deploy  →  https://duo-diag.<tu-subdominio>.workers.dev
+{
+  "name": "duo-diag",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public" }
+}

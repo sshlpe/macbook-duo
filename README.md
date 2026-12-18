@@ -53,7 +53,7 @@ No hay cuentas: un Mac y un teléfono se emparejan escaneando un QR.
 - **Sin cuentas**, con pairing por QR ([§3](docs/opciones.md#3-señalización-cuentas-y-autenticación)).
 - Cloudflare **free** ([§4](docs/opciones.md#4-infraestructura-gratis-hoy-escalable-mañana)).
 - **Dominio:** `*.workers.dev` (gratis). El MVP es de uso exclusivamente personal, así que migrar a un dominio propio más adelante (antes de compartir) no afecta a nadie.
-- **Teclado por modo:** teclado Mac completo en el modo laptop; teclado de iOS + fila Mac en tablet, libro y compacto; paleta de comandos y compositor en todos ([diseno § Teclado](docs/diseno.md#teclado)).
+- **Teclado:** el teclado Mac propio y el de iOS + fila Mac están disponibles en todos los modos, con un botón para alternar y la elección recordada por modo. Por defecto: teclado Mac en laptop, iOS + fila Mac en tablet, libro y compacto; paleta de comandos y compositor en todos ([diseno § Teclado](docs/diseno.md#teclado)).
 - **Puntero:** pantalla táctil (P2) con el esquema de gestos definido, que es el modo por defecto con el teclado abierto; trackpad (P1) donde haya espacio ([diseno § Pantalla táctil](docs/diseno.md#pantalla-táctil-p2)).
 - **Gestos continuos (N3):** se incluyen como opción **experimental** y desactivable, con caída automática a N2 ([gestos](docs/gestos-y-comandos.md)).
 - **Feature flags de Safari:** Device Posture y Viewport Segments se activan en el teléfono. El fallback manual del modo laptop se mantiene igual.

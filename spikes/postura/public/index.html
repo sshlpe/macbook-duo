@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Duo Diag">
+<meta name="theme-color" content="#0b0c0f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Duo · diagnóstico de postura</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #0b0c0f; color: #f2f2f4; font: 14px/1.45 -apple-system, system-ui, sans-serif; }
+  body { padding: calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 14px) calc(env(safe-area-inset-bottom) + 24px) calc(env(safe-area-inset-left) + 14px); }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #a1a1aa; margin: 18px 0 6px; font-weight: 600; }
+  .sub { color: #a1a1aa; font-size: 12px; margin: 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .card { background: #17181c; border: 1px solid #26282e; border-radius: 12px; padding: 10px 12px; }
+  .k { color: #a1a1aa; font-size: 12px; }
+  .v { font: 600 16px/1.3 ui-monospace, "SF Mono", Menlo, monospace; word-break: break-word; }
+  .ok { color: #30d158; } .no { color: #ff6b5e; } .warn { color: #ffd60a; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  button { font: inherit; font-weight: 600; color: #fff; background: #0a84ff; border: 0; border-radius: 10px; padding: 10px 14px; min-height: 44px; }
+  button.secondary { background: #2a2c32; }
+  #log { font: 12px/1.5 ui-monospace, Menlo, monospace; background: #111216; border: 1px solid #26282e; border-radius: 12px; padding: 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; }
+  #keys { width: 100%; min-height: 44px; font: inherit; color: #f2f2f4; background: #17181c; border: 1px solid #34363d; border-radius: 10px; padding: 10px 12px; }
+  /* Overlay de segmentos: se dibuja con los DOMRect reales */
+  #segs { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+  .seg { position: absolute; border: 2px dashed rgba(10,132,255,.8); background: rgba(10,132,255,.06); border-radius: 6px; }
+  .seg span { position: absolute; top: 4px; left: 6px; font: 600 11px ui-monospace, Menlo, monospace; color: #5aa9ff; }
+  /* Media queries de plegado: cambian el color de estas píldoras si el navegador las entiende */
+  .mq { display: inline-block; padding: 3px 9px; border-radius: 999px; background: #2a2c32; color: #a1a1aa; font-size: 12px; margin: 0 6px 6px 0; }
+  @media (device-posture: folded) { #mq-folded { background: #0a84ff; color: #fff; } }
+  @media (device-posture: continuous) { #mq-continuous { background: #0a84ff; color: #fff; } }
+  @media (horizontal-viewport-segments: 2) { #mq-h2 { background: #0a84ff; color: #fff; } }
+  @media (vertical-viewport-segments: 2) { #mq-v2 { background: #0a84ff; color: #fff; } }
+  @media (display-mode: standalone) { #mq-standalone { background: #30d158; color: #000; } }
+  #probe { position: fixed; visibility: hidden; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: env(safe-area-inset-bottom); left: env(safe-area-inset-left); }
+</style>
+</head>
+<body>
+<div id="segs" aria-hidden="true"></div>
+<div id="probe"></div>
+
+<h1>Duo · diagnóstico de postura</h1>
+<p class="sub">Spike 1 de la Fase 2. Ábrelo instalado en la pantalla de inicio, cambia de postura y pulsa «Guardar muestra» en cada una.</p>
+
+<h2>Soporte</h2>
+<div class="grid" id="support"></div>
+
+<h2>Media queries activas</h2>
+<div>
+  <span class="mq" id="mq-standalone">display-mode: standalone</span>
+  <span class="mq" id="mq-folded">device-posture: folded</span>
+  <span class="mq" id="mq-continuous">device-posture: continuous</span>
+  <span class="mq" id="mq-h2">horizontal-viewport-segments: 2</span>
+  <span class="mq" id="mq-v2">vertical-viewport-segments: 2</span>
+</div>
+
+<h2>Estado actual</h2>
+<div class="grid" id="state"></div>
+
+<h2>Teclado físico (spike 4)</h2>
+<input id="keys" placeholder="Toca aquí y presiona combinaciones con ⌘ ⌥ ⌃ en el teclado físico" autocapitalize="off" autocorrect="off" spellcheck="false">
+
+<div class="row">
+  <button id="sample">Guardar muestra</button>
+  <button id="copy" class="secondary">Copiar reporte</button>
+  <button id="share" class="secondary">Compartir</button>
+  <button id="clear" class="secondary">Borrar</button>
+</div>
+
+<h2>Eventos</h2>
+<div id="log"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const samples = JSON.parse(localStorage.getItem('duo-samples') || '[]');
+  const events = [];
+  const keyEvents = [];
+
+  const card = (k, v, cls = '') => `<div class="card"><div class="k">${k}</div><div class="v ${cls}">${v}</div></div>`;
+  const yesNo = (b) => b ? ['sí', 'ok'] : ['no', 'no'];
+  const r = (n) => Math.round(n * 100) / 100;
+
+  function safeArea() {
+    const cs = getComputedStyle($('probe'));
+    return ['top', 'right', 'bottom', 'left'].map((s) => parseFloat(cs[s]) || 0);
+  }
+
+  function segments() {
+    const segs = window.viewport && window.viewport.segments;
+    if (!segs) return null;
+    return Array.from(segs).map((s) => ({ x: r(s.x), y: r(s.y), w: r(s.width), h: r(s.height) }));
+  }
+
+  function snapshot() {
+    const vv = window.visualViewport;
+    const mq = (q) => matchMedia(q).matches;
+    return {
+      t: new Date().toISOString(),
+      standalone: mq('(display-mode: standalone)') || navigator.standalone === true,
+      secureContext: window.isSecureContext,
+      posture: navigator.devicePosture ? navigator.devicePosture.type : null,
+      segments: segments(),
+      mq: {
+        folded: mq('(device-posture: folded)'),
+        continuous: mq('(device-posture: continuous)'),
+        hSegments2: mq('(horizontal-viewport-segments: 2)'),
+        vSegments2: mq('(vertical-viewport-segments: 2)')
+      },
+      viewport: { inner: [innerWidth, innerHeight], visual: vv ? [r(vv.width), r(vv.height), r(vv.scale)] : null, screen: [screen.width, screen.height] },
+      dpr: devicePixelRatio,
+      physical: [Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio)],
+      orientation: screen.orientation ? screen.orientation.type : String(window.orientation),
+      safeArea: safeArea(),
+      ua: navigator.userAgent
+    };
+  }
+
+  function drawSegments(segs) {
+    $('segs').innerHTML = (segs || []).map((s, i) =>
+      `<div class="seg" style="left:${s.x}px;top:${s.y}px;width:${s.w}px;height:${s.h}px"><span>segmento ${i} · ${s.w}×${s.h}</span></div>`
+    ).join('');
+  }
+
+  function render() {
+    const s = snapshot();
+    const [stY, stC] = yesNo(s.standalone);
+    const [scY, scC] = yesNo(s.secureContext);
+    const hasPosture = 'devicePosture' in navigator;
+    const hasSegments = !!(window.viewport && 'segments' in window.viewport);
+    $('support').innerHTML =
+      card('Instalada (standalone)', stY, stC) +
+      card('Contexto seguro (HTTPS)', scY, scC) +
+      card('navigator.devicePosture', hasPosture ? 'disponible' : 'no existe', hasPosture ? 'ok' : 'no') +
+      card('window.viewport.segments', hasSegments ? 'disponible' : 'no existe', hasSegments ? 'ok' : 'no');
+    $('state').innerHTML =
+      card('Postura', s.posture ?? '—', s.posture === 'folded' ? 'warn' : '') +
+      card('Segmentos', s.segments ? (s.segments.length + ': ' + s.segments.map((g) => `${g.w}×${g.h}@${g.x},${g.y}`).join(' | ')) : '—') +
+      card('Viewport CSS (inner)', s.viewport.inner.join(' × ')) +
+      card('Visual viewport', s.viewport.visual ? s.viewport.visual.slice(0, 2).join(' × ') + ' · zoom ' + s.viewport.visual[2] : '—') +
+      card('screen', s.viewport.screen.join(' × ')) +
+      card('devicePixelRatio', s.dpr) +
+      card('Px físicos del viewport', s.physical.join(' × ')) +
+      card('Orientación', s.orientation) +
+      card('Safe area (t r b l)', s.safeArea.join(' · ')) +
+      card('Muestras guardadas', samples.length);
+    drawSegments(s.segments);
+  }
+
+  function log(msg) {
+    const line = `${new Date().toLocaleTimeString()}  ${msg}`;
+    events.push(line);
+    $('log').textContent = events.slice(-200).reverse().join('\n');
+  }
+
+  function report() {
+    return JSON.stringify({ samples, events: events.slice(-200), keys: keyEvents.slice(-100), now: snapshot() }, null, 2);
+  }
+
+  // Eventos que pueden cambiar postura/segmentos
+  if (navigator.devicePosture) {
+    navigator.devicePosture.addEventListener('change', () => { log('posture → ' + navigator.devicePosture.type); render(); });
+  }
+  addEventListener('resize', () => { log(`resize → ${innerWidth}×${innerHeight}`); render(); });
+  if (window.visualViewport) visualViewport.addEventListener('resize', () => render());
+  if (screen.orientation) screen.orientation.addEventListener('change', () => { log('orientation → ' + screen.orientation.type); render(); });
+  ['(device-posture: folded)', '(horizontal-viewport-segments: 2)', '(vertical-viewport-segments: 2)'].forEach((q) => {
+    const m = matchMedia(q);
+    if (m.addEventListener) m.addEventListener('change', (e) => { log(`${q} → ${e.matches}`); render(); });
+  });
+
+  // Teclado físico: qué llega realmente a la página
+  const fmt = (e) => [e.metaKey && '⌘', e.ctrlKey && '⌃', e.altKey && '⌥', e.shiftKey && '⇧'].filter(Boolean).join('') + ` key=${e.key} code=${e.code}`;
+  for (const type of ['keydown', 'keyup']) {
+    addEventListener(type, (e) => {
+      const line = `${type} ${fmt(e)}`;
+      keyEvents.push({ t: Date.now(), type, key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
+      if (type === 'keydown') log(line);
+    }, true);
+  }
+  $('keys').addEventListener('beforeinput', (e) => log(`beforeinput ${e.inputType} data=${JSON.stringify(e.data)}`));
+
+  $('sample').onclick = () => {
+    const s = snapshot();
+    samples.push(s);
+    localStorage.setItem('duo-samples', JSON.stringify(samples));
+    log(`muestra #${samples.length} guardada (postura=${s.posture}, ${s.viewport.inner.join('×')})`);
+    render();
+  };
+  $('copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(report()); log('reporte copiado al portapapeles'); }
+    catch (e) { log('no se pudo copiar: ' + e.message); }
+  };
+  $('share').onclick = async () => {
+    const file = new File([report()], 'duo-diagnostico.json', { type: 'application/json' });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: 'Duo diagnóstico' });
+      else await navigator.share({ text: report() });
+    } catch (e) { log('compartir cancelado: ' + e.message); }
+  };
+  $('clear').onclick = () => {
+    samples.length = 0; localStorage.removeItem('duo-samples'); events.length = 0; keyEvents.length = 0;
+    $('log').textContent = ''; render();
+  };
+
+  log('cargado · ' + (snapshot().standalone ? 'standalone' : 'pestaña de Safari'));
+  render();
+})();
+</script>
+</body>
+</html>
