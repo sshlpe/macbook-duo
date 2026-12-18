@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Latencia · receptor (Duo)</title>
+<style>
+  :root { color-scheme: dark; font-family: -apple-system, system-ui, sans-serif; }
+  body {
+    margin: 0; background: #0b0d12; color: #e8e8ea;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  main { padding: 14px 16px 40px; max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 4px 0 10px; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input {
+    font: 700 22px ui-monospace, Menlo, monospace; letter-spacing: 3px; text-transform: uppercase;
+    width: 150px; padding: 8px 10px; border-radius: 10px; border: 1px solid #333; background: #161922; color: #fff;
+  }
+  button { font: inherit; font-size: 16px; font-weight: 600; padding: 11px 16px; border-radius: 10px; border: 0; background: #0a84ff; color: #fff; }
+  button.sec { background: #2a2d36; }
+  button:disabled { background: #333; color: #888; }
+  video { width: 100%; max-height: 46vh; background: #000; border-radius: 12px; margin-top: 12px; display: block; object-fit: contain; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
+  .card { background: #161922; border: 1px solid #262a35; border-radius: 12px; padding: 9px 12px; }
+  .card .k { color: #9a9aa2; font-size: 12.5px; }
+  .card .v { font: 600 19px ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .big .v { font-size: 30px; color: #4da3ff; }
+  h2 { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #9a9aa2; margin: 18px 0 0; }
+  #status { color: #9a9aa2; font-size: 14px; margin-top: 8px; }
+  canvas { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Latencia Mac → Duo</h1>
+  <div class="bar">
+    <input id="code" maxlength="6" placeholder="CÓDIGO" autocapitalize="characters" autocomplete="off" spellcheck="false">
+    <button id="connect">Conectar</button>
+    <button id="run" disabled>Medir 100</button>
+    <button id="copy" class="sec">Copiar reporte</button>
+  </div>
+  <div id="status">Abre <b>/mac.html</b> en el Mac, comparte la pestaña y escribe aquí el código.</div>
+  <video id="video" playsinline muted autoplay></video>
+
+  <h2>Ida y vuelta: toque → pantalla</h2>
+  <div class="grid">
+    <div class="card big"><div class="k">p50</div><div class="v" id="p50">—</div></div>
+    <div class="card big"><div class="k">p95</div><div class="v" id="p95">—</div></div>
+    <div class="card"><div class="k">mín · máx</div><div class="v" id="minmax">—</div></div>
+    <div class="card"><div class="k">muestras · perdidas</div><div class="v" id="count">0 · 0</div></div>
+    <div class="card"><div class="k">red ida y vuelta (p50)</div><div class="v" id="dcrtt">—</div></div>
+    <div class="card"><div class="k">camino del video ≈</div><div class="v" id="video-path">—</div></div>
+  </div>
+
+  <h2>WebRTC</h2>
+  <div class="grid">
+    <div class="card"><div class="k">códec</div><div class="v" id="codec">—</div></div>
+    <div class="card"><div class="k">resolución</div><div class="v" id="res">—</div></div>
+    <div class="card"><div class="k">fps</div><div class="v" id="fps">—</div></div>
+    <div class="card"><div class="k">jitter buffer</div><div class="v" id="jb">—</div></div>
+    <div class="card"><div class="k">decodificación</div><div class="v" id="dec">—</div></div>
+    <div class="card"><div class="k">ruta ICE</div><div class="v" id="route">—</div></div>
+    <div class="card"><div class="k">bitrate</div><div class="v" id="kbps">—</div></div>
+    <div class="card"><div class="k">perdidos · descartados</div><div class="v" id="loss">—</div></div>
+    <div class="card"><div class="k">encoder (Mac)</div><div class="v" id="enc">—</div></div>
+    <div class="card"><div class="k">limitado por · objetivo</div><div class="v" id="qlr">—</div></div>
+  </div>
+  <canvas id="probe" width="8" height="8"></canvas>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const ICE = [{ urls: "stun:stun.cloudflare.com:3478" }];
+const N = 100;
+const video = $("video");
+const ctx = $("probe").getContext("2d", { willReadFrequently: true });
+
+let ws, pc, dc, code, senderCfg = null, iceQueue = [];
+let nextId = 0, pending = null, pendingTimer = null, remaining = 0;
+const sentAt = new Map();
+const samples = [], dcRtts = [];
+let lastTx = null;
+let lost = 0, timeSource = "—", jbTargetSet = false, lastStats = {}, prevBytes = null;
+
+$("code").value = localStorage.getItem("lat-code") || "";
+
+function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+function status(t) { $("status").textContent = t; }
+
+$("connect").onclick = () => {
+  code = $("code").value.trim().toUpperCase();
+  if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) { status("El código tiene 6 caracteres."); return; }
+  localStorage.setItem("lat-code", code);
+  if (ws) { ws.onclose = null; ws.close(); }
+  ws = new WebSocket(`wss://${location.host}/ws?room=${code}&role=duo`);
+  ws.onopen = () => { status("Señalización conectada. Esperando al Mac…"); send({ t: "ready" }); };
+  ws.onclose = () => status("Señalización cerrada.");
+  ws.onmessage = async (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "ready-mac") send({ t: "ready" });
+    else if (m.t === "offer") await answer(m);
+    else if (m.t === "ice" && pc) {
+      if (pc.remoteDescription) await pc.addIceCandidate(m.c).catch(() => {});
+      else iceQueue.push(m.c);
+    }
+  };
+};
+
+async function answer(m) {
+  senderCfg = m.cfg || null;
+  if (pc) pc.close();
+  iceQueue = [];
+  pc = new RTCPeerConnection({ iceServers: ICE });
+  dc = pc.createDataChannel("input", { negotiated: true, id: 0 });
+  dc.onopen = () => {
+    nextId = 0; pending = null;
+    dc.send(JSON.stringify({ t: "reset" }));
+    $("run").disabled = false;
+    status("Conectado. Pulsa «Medir 100» y no toques la pantalla mientras mide.");
+  };
+  dc.onclose = () => { $("run").disabled = true; };
+  dc.onmessage = (e) => {
+    const r = JSON.parse(e.data);
+    if (r.t === "pong" && sentAt.has(r.id)) dcRtts.push(performance.now() - sentAt.get(r.id));
+    if (r.t === "tx") {
+      lastTx = r;
+      $("enc").textContent = r.encoder || "—";
+      $("qlr").textContent = (r.limitedBy || "—") + (r.targetMbps != null ? ` · ${r.targetMbps.toFixed(1)} Mbps` : "");
+    }
+  };
+  pc.ontrack = (e) => {
+    video.srcObject = e.streams[0] || new MediaStream([e.track]);
+    video.play().catch(() => {});
+    if ("jitterBufferTarget" in e.receiver) {
+      try { e.receiver.jitterBufferTarget = 0; jbTargetSet = true; } catch {}
+    }
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame);
+    else status("Este navegador no tiene requestVideoFrameCallback: no se puede medir.");
+  };
+  pc.onicecandidate = (e) => { if (e.candidate) send({ t: "ice", c: e.candidate }); };
+  pc.onconnectionstatechange = () => { if (pc.connectionState !== "connected") status("WebRTC: " + pc.connectionState); };
+
+  await pc.setRemoteDescription(m.sdp);
+  for (const c of iceQueue.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+  await pc.setLocalDescription(await pc.createAnswer());
+  send({ t: "answer", sdp: pc.localDescription });
+}
+
+// Se muestrea el centro de cada frame decodificado. El Mac alterna negro/blanco con cada ping,
+// así que la ida y vuelta es: toque → DataChannel → Mac pinta → captura → encode → red → decode → pantalla.
+function onFrame(now, meta) {
+  const w = video.videoWidth, h = video.videoHeight;
+  if (w && h && pending) {
+    ctx.drawImage(video, w / 2 - 4, h / 2 - 4, 8, 8, 0, 0, 8, 8);
+    const d = ctx.getImageData(0, 0, 8, 8).data;
+    let lum = 0;
+    for (let i = 0; i < d.length; i += 4) lum += d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+    const white = lum / 64 > 128;
+    if (white === pending.expectWhite) {
+      const shown = meta && meta.expectedDisplayTime ? meta.expectedDisplayTime : now;
+      timeSource = meta && meta.expectedDisplayTime ? "expectedDisplayTime" : "callback";
+      samples.push(shown - pending.t0);
+      clearTimeout(pendingTimer);
+      pending = null;
+      render();
+      scheduleNext();
+    }
+  }
+  video.requestVideoFrameCallback(onFrame);
+}
+
+function ping() {
+  if (!dc || dc.readyState !== "open" || remaining <= 0) { $("run").disabled = false; return; }
+  remaining--;
+  const id = ++nextId;
+  pending = { id, t0: performance.now(), expectWhite: id % 2 === 1 };
+  sentAt.set(id, pending.t0);
+  dc.send(JSON.stringify({ t: "ping", id }));
+  pendingTimer = setTimeout(() => { lost++; pending = null; render(); scheduleNext(); }, 2000);
+}
+
+// Intervalo aleatorio para no sincronizarse con la cadencia de captura de 60 Hz.
+function scheduleNext() { setTimeout(ping, 250 + Math.random() * 250); }
+
+$("run").onclick = () => {
+  samples.length = 0; dcRtts.length = 0; lost = 0; sentAt.clear();
+  remaining = N;
+  $("run").disabled = true;
+  render();
+  ping();
+};
+
+function pct(arr, p) {
+  if (!arr.length) return NaN;
+  const s = [...arr].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(p * s.length))];
+}
+const ms = (v) => (Number.isFinite(v) ? Math.round(v) + " ms" : "—");
+
+function render() {
+  $("p50").textContent = ms(pct(samples, 0.5));
+  $("p95").textContent = ms(pct(samples, 0.95));
+  $("minmax").textContent = samples.length ? `${Math.round(Math.min(...samples))} · ${Math.round(Math.max(...samples))}` : "—";
+  $("count").textContent = `${samples.length} · ${lost}`;
+  $("dcrtt").textContent = ms(pct(dcRtts, 0.5));
+  $("video-path").textContent = ms(pct(samples, 0.5) - pct(dcRtts, 0.5) / 2);
+  if (remaining === 0 && !pending && samples.length) status(`Listo: ${samples.length} muestras. Copia el reporte y pégamelo.`);
+}
+
+setInterval(async () => {
+  if (!pc) return;
+  const stats = await pc.getStats();
+  let inb, pair, codecs = {}, cands = {};
+  stats.forEach((s) => {
+    if (s.type === "inbound-rtp" && s.kind === "video") inb = s;
+    if (s.type === "codec") codecs[s.id] = s;
+    if (s.type === "local-candidate" || s.type === "remote-candidate") cands[s.id] = s;
+    if (s.type === "transport" && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId);
+  });
+  if (!pair) stats.forEach((s) => { if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") pair = s; });
+  if (!inb) return;
+  const codec = codecs[inb.codecId];
+  const jb = inb.jitterBufferEmittedCount ? (inb.jitterBufferDelay / inb.jitterBufferEmittedCount) * 1000 : NaN;
+  const dec = inb.framesDecoded ? (inb.totalDecodeTime / inb.framesDecoded) * 1000 : NaN;
+  const kbps = prevBytes != null ? ((inb.bytesReceived - prevBytes) * 8) / 1000 : NaN;
+  prevBytes = inb.bytesReceived;
+  const lc = pair && cands[pair.localCandidateId], rc = pair && cands[pair.remoteCandidateId];
+  lastStats = {
+    codec: codec ? codec.mimeType + (codec.sdpFmtpLine ? " " + codec.sdpFmtpLine : "") : null,
+    width: inb.frameWidth, height: inb.frameHeight, fps: inb.framesPerSecond,
+    jitterBufferMs: jb, decodeMs: dec, kbps,
+    packetsLost: inb.packetsLost, framesDropped: inb.framesDropped,
+    route: lc && rc ? `${lc.candidateType}/${lc.protocol} → ${rc.candidateType}` : null,
+    iceRttMs: pair && pair.currentRoundTripTime != null ? pair.currentRoundTripTime * 1000 : null,
+  };
+  $("codec").textContent = codec ? codec.mimeType.replace("video/", "") : "—";
+  $("res").textContent = inb.frameWidth ? `${inb.frameWidth}×${inb.frameHeight}` : "—";
+  $("fps").textContent = inb.framesPerSecond != null ? Math.round(inb.framesPerSecond) : "—";
+  $("jb").textContent = ms(jb);
+  $("dec").textContent = Number.isFinite(dec) ? dec.toFixed(1) + " ms" : "—";
+  $("route").textContent = lc && rc ? `${lc.candidateType} → ${rc.candidateType}` : "—";
+  $("kbps").textContent = Number.isFinite(kbps) ? (kbps / 1000).toFixed(1) + " Mbps" : "—";
+  $("loss").textContent = `${inb.packetsLost ?? 0} · ${inb.framesDropped ?? 0}`;
+}, 1000);
+
+$("copy").onclick = async () => {
+  const report = {
+    when: new Date().toISOString(),
+    ua: navigator.userAgent,
+    viewport: [innerWidth, innerHeight, devicePixelRatio],
+    timeSource, jitterBufferTargetSet: jbTargetSet,
+    roundTrip: { n: samples.length, lost, p50: pct(samples, 0.5), p95: pct(samples, 0.95), min: Math.min(...samples), max: Math.max(...samples) },
+    dcRttP50: pct(dcRtts, 0.5),
+    stats: lastStats,
+    sender: { cfg: senderCfg, tx: lastTx },
+    samples: samples.map((v) => Math.round(v * 10) / 10),
+  };
+  const text = JSON.stringify(report, null, 1);
+  try { await navigator.clipboard.writeText(text); status("Reporte copiado."); }
+  catch { status("No pude copiar; mantén pulsado para seleccionar."); console.log(text); }
+};
+</script>
+</body>
+</html>

@@ -78,3 +78,56 @@ La batería (`suite`) prueba ⌘⇧5, ⌘⇧4, ⌘⇧3, ⌘Espacio, ⌘⇥ (mant
 | ⌘⇧5 | ✅ Funciona | Al enviarlo se lanzó el proceso `screencaptureui`, la barra de captura, que no estaba corriendo antes |
 
 El resto de la batería lo corrió Sebastián mirando la pantalla y reportó que funcionó; la corrida se interrumpió antes de guardar `resultados-hid.md`, así que no hay detalle por atajo.
+
+## 3. `latencia/`: latencia WebRTC Mac → Duo
+
+Desplegado en https://duo-lat.seba98-lepe.workers.dev (señalización: un Durable Object por sala, plan gratis).
+
+Es una prueba desechable: el emisor es Chrome en el Mac (`getDisplayMedia` → WebRTC), no el Host en Swift. libwebrtc y el encoder por hardware (VideoToolbox) son los mismos que usará el Host, así que la cifra es representativa; si algo, el Host será un poco más rápido.
+
+**Cómo se mide (sin sincronizar relojes):** el Duo envía un ping por el DataChannel y el Mac cambia toda la página de negro a blanco o al revés. El Duo revisa el centro de cada frame decodificado (`requestVideoFrameCallback`) y anota cuándo aparece el color esperado. Es exactamente lo que se siente al usarlo: toque → Mac → video → pantalla. El pong del DataChannel da la ida y vuelta de red, para separar cuánto pesa el video.
+
+**Pasos:**
+1. En el Mac, abre `https://duo-lat.seba98-lepe.workers.dev/mac` en **Chrome**, pulsa «Compartir esta pestaña» y elige esta pestaña. Déjala visible.
+2. En el Duo, abre `https://duo-lat.seba98-lepe.workers.dev` en Safari, escribe el código de 6 letras y pulsa Conectar.
+3. Pulsa «Medir 100» (~40 s) y luego «Copiar reporte».
+4. Opcional: repite con `/mac?codec=vp8`, `/mac?codec=av1` o `/mac?mbps=4` para comparar.
+
+**Lectura:** bajo 80 ms se siente local; 80–120 ms es bueno (similar a un buen escritorio remoto); sobre 150 ms se nota al arrastrar y escribir.
+
+### Resultados
+
+| Corrida | Contenido | Resolución recibida | Bitrate | p50 | p95 | Red (RTT) | Jitter buffer | Decode |
+|---|---|---|---|---|---|---|---|---|
+| 1 (2026-12-18) | Página casi estática, `hint=motion` | **394×190** | 0.09 Mbps | 76 ms | 96 ms | 10 ms (host→host, UDP) | 15 ms | 1.9 ms |
+| 2 | Texto desplazándose en toda la pantalla, `detail`, `maintain-resolution` | 2634×1270 a **10 fps** | 2.5 Mbps | **302 ms** | 461 ms | 10 ms | **259 ms** | 6.4 ms |
+| 3 | Scroll, nivel 5.2 forzado | 2634×1270 a 15 fps | 2.5 Mbps | 280 ms | 385 ms | 9 ms | 202 ms | 6.3 ms |
+| 4 | Escritura (`load=type`), nivel 5.2 | 2634×1270 a 58 fps | 2.5 Mbps | 262 ms | **1056 ms** | 25 ms | **460 ms** | 5.3 ms |
+| 5 | Scroll, + `x-google-max-bitrate` | 2634×1270 a 15 fps | 3.4 Mbps | 209 ms | 270 ms | 9 ms | 98 ms | 6.4 ms |
+| 6 | Escritura, + `x-google-max-bitrate` | 2634×1270 a 59 fps | **0.25 Mbps** | 374 ms (luego estable en ~140) | 501 ms | 26 ms | 137 ms | 5.4 ms |
+| 7 | Escritura, página del Duo sin caché (con estadísticas del emisor) | 2634×1270 a 53 fps | 0.33 Mbps | 475 ms (luego estable en ~190) | 743 ms | 24 ms | **400 ms** | 5.4 ms |
+
+La corrida 1 es optimista: sin contenido, el encoder bajó la resolución a 394×190 y casi no envió datos. El emisor ahora dibuja texto denso que se desplaza (como una terminal), pide `contentHint=detail` y `maintain-resolution`. La corrida 2 mide el caso real.
+
+**Diagnóstico de la corrida 2:** el cuello de botella es el **nivel H.264**. Safari anuncia `profile-level-id=42e01f` (nivel 3.1), que limita el encoder a 108 000 macrobloques/s. A 2634×1270 (13 200 MB por frame) eso da ~8 fps, lo mismo que se midió. Con frames enormes cada 100 ms, el jitter buffer de Safari creció a 259 ms. La red (10 ms) y la decodificación (6 ms) no son el problema.
+
+**Corrección:** el emisor reescribe el nivel en la respuesta SDP a 5.2 (`…34`). El Host nativo hará lo mismo, porque controla su SDP. Nuevos parámetros: `level` (por defecto `34`; `off` para no tocarlo), `min` (piso de bitrate en Mbps con `x-google-min/start-bitrate`) y `load=scroll|type|off`.
+
+**Diagnóstico de las corridas 3 y 4:** el nivel H.264 ayudó poco (de 10 a 15 fps). El síntoma común a las tres corridas con carga es un **bitrate clavado en ~2.5 Mbps**, aunque pedimos 10. Ese es el máximo que libwebrtc usa por defecto sobre 960×540 cuando el SDP no trae `x-google-max-bitrate`. En la corrida 4, la latencia sube 40 ms por muestra hasta 1.1 s y luego se reinicia, que es el patrón de una cola que se llena: el encoder produce más de lo que el tope deja enviar. Corrección: el emisor ahora agrega `x-google-max-bitrate` a la respuesta y reporta las estadísticas del encoder (implementación, `qualityLimitationReason`, bitrate objetivo, retardo de envío), para dejar de inferir.
+
+**Diagnóstico de las corridas 5 y 6:** el ancho de banda no es la causa. En la corrida 6 pasan solo 0.25 Mbps y aun así la latencia sube hasta 540 ms, para luego caer a ~140 y quedarse ahí. Con el scroll, el encoder no pasa de 15 fps aunque ahora tiene margen de bitrate. Algo en el pipeline procesa frames de 2634×1270 más lento que en tiempo real: o el encoder de Chrome (posiblemente por software) o el pipeline de recepción de Safari. Las estadísticas del emisor no entraron en el reporte porque Safari sirvió la página vieja desde caché; ahora se sirve con `Cache-Control: no-store`. Nuevo parámetro `scale` (`scaleResolutionDownBy`) para aislar si el límite es el tamaño de frame.
+
+**Corrida 7: estadísticas del emisor y conclusión**
+
+| Emisor (Chrome) | Valor |
+|---|---|
+| Encoder | **OpenH264 (software)**, `powerEfficientEncoder: false` |
+| Limitado por | `none` (74 s), `bandwidth` (6 s), `cpu` (0 s) |
+| Bitrate objetivo / disponible | 9.6 / 10 Mbps |
+| Encode por frame | 14.8 ms |
+| Retardo de envío | 5.8 ms |
+
+- **El emisor no acumula cola:** 15 ms de encode más 6 ms de envío. La cola está en el **jitter buffer de Safari (400 ms)**, y la decodificación (5 ms) no es el problema.
+- La rampa (+40 ms por muestra hasta un reinicio) apunta a que Safari ajusta su buffer a una llegada irregular de frames. El encoder por software de Chrome entrega 53 fps con tiempos de encode variables, y frames "huge" cuando cambia mucho la imagen.
+- **Chrome no usa el encoder por hardware (VideoToolbox) en este caso**, así que el emisor del navegador no representa al Host. Con contenido liviano (corrida 1), la cadena completa da 76 ms: red, WebRTC y el decodificador de Safari están bien.
+- **Siguiente paso:** medir con un emisor nativo mínimo (ScreenCaptureKit + VideoToolbox), que es la base del Host del MVP, no código desechable. Plan B si el jitter buffer de Safari sigue creciendo: enviar los frames ya codificados por un DataChannel y decodificarlos con WebCodecs en la PWA. Así no hay jitter buffer y el control es total.

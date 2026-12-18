@@ -1,0 +1,9 @@
+{
+  // Spike 3: latencia WebRTC Mac → Duo. Señalización por un Durable Object por sala; el video va P2P.
+  "name": "duo-lat",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}

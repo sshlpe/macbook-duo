@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Latencia · emisor (Mac)</title>
+<style>
+  :root { color-scheme: dark; font-family: -apple-system, system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; }
+  /* Toda la página cambia de color con cada ping: el Duo muestrea el centro del video. */
+  #load { position: fixed; inset: 0; width: 100%; height: 100%; }
+  /* El cuadro central cambia de color con cada ping: el Duo muestrea el centro del video. */
+  #flash { position: fixed; left: 35%; top: 35%; width: 30%; height: 30%; background: #000; outline: 4px solid #4da3ff; }
+  #panel {
+    position: fixed; top: 16px; left: 16px; width: 340px; padding: 16px 18px;
+    background: rgba(28, 30, 36, .92); border: 1px solid #333; border-radius: 14px;
+    color: #e8e8ea; font-size: 14px; line-height: 1.45;
+  }
+  h1 { font-size: 17px; margin: 0 0 8px; }
+  #code { font: 700 40px/1.1 ui-monospace, Menlo, monospace; letter-spacing: 4px; color: #4da3ff; margin: 6px 0 10px; }
+  button { font: inherit; font-weight: 600; padding: 9px 14px; border-radius: 9px; border: 0; background: #0a84ff; color: #fff; cursor: pointer; }
+  button:disabled { background: #444; color: #999; cursor: default; }
+  .row { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+  .k { color: #9a9aa2; }
+  #clock { font: 600 22px ui-monospace, Menlo, monospace; margin-top: 10px; }
+  #spinner { width: 100%; height: 6px; background: #2a2c33; border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  #spinner i { display: block; width: 30%; height: 100%; background: #4da3ff; animation: s 1s linear infinite; }
+  @keyframes s { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+  p.hint { color: #9a9aa2; font-size: 12.5px; margin: 10px 0 0; }
+</style>
+</head>
+<body>
+<canvas id="load"></canvas>
+<div id="flash"></div>
+<div id="panel">
+  <h1>Emisor de latencia (Mac)</h1>
+  <div class="k">Código para el Duo</div>
+  <div id="code">······</div>
+  <button id="share">Compartir esta pestaña</button>
+  <div style="margin-top:12px">
+    <div class="row"><span class="k">Señalización</span><span id="ws">—</span></div>
+    <div class="row"><span class="k">Conexión</span><span id="pc">—</span></div>
+    <div class="row"><span class="k">Captura</span><span id="cap">—</span></div>
+    <div class="row"><span class="k">Pings recibidos</span><span id="pings">0</span></div>
+    <div class="row"><span class="k">Encoder</span><span id="enc">—</span></div>
+    <div class="row"><span class="k">Limitado por</span><span id="qlr">—</span></div>
+    <div class="row"><span class="k">Bitrate objetivo</span><span id="tgt">—</span></div>
+  </div>
+  <div id="clock">0.000</div>
+  <div id="spinner"><i></i></div>
+  <p class="hint">Deja esta pestaña visible y no la tapes. El centro de la página es la zona que se mide.</p>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const CODEC = (params.get("codec") || "h264").toLowerCase();
+const BITRATE = Number(params.get("mbps") || 10) * 1e6;
+const FPS = Number(params.get("fps") || 60);
+const HINT = params.get("hint") || "detail";
+// load: scroll (todo cambia en cada frame, peor caso), type (texto fijo y una línea que se escribe), off.
+const LOAD = ["scroll", "type", "off"].includes(params.get("load")) ? params.get("load") : "scroll";
+// level: nivel H.264 que se fuerza en la respuesta de Safari. Safari anuncia 3.1 (…1f), que limita
+// el encoder a 108 000 macrobloques/s: a 2634×1270 eso son ~8 fps. 34 = nivel 5.2.
+const LEVEL = /^[0-9a-f]{2}$/i.test(params.get("level") || "") ? params.get("level") : "34";
+const MIN_MBPS = Number(params.get("min") || 0);
+// scale: divide la resolución enviada (2 = mitad de ancho y alto). Sirve para aislar si el límite es el tamaño de frame.
+const SCALE = Math.max(1, Number(params.get("scale") || 1));
+
+function mungeAnswer(desc) {
+  let sdp = desc.sdp;
+  if (LEVEL !== "off") sdp = sdp.replace(/profile-level-id=([0-9a-f]{4})[0-9a-f]{2}/gi, (_, p) => `profile-level-id=${p}${LEVEL}`);
+  // Sin x-google-max-bitrate, libwebrtc limita a ~2.5 Mbps sobre 960×540 aunque setParameters pida más.
+  const maxK = Math.round(BITRATE / 1000);
+  let extra = `;x-google-max-bitrate=${maxK}`;
+  if (MIN_MBPS > 0) {
+    const kbps = Math.round(MIN_MBPS * 1000);
+    extra += `;x-google-min-bitrate=${kbps};x-google-start-bitrate=${kbps}`;
+  }
+  sdp = sdp.replace(/^(a=fmtp:\d+ (?![^\r\n]*apt=)[^\r\n]*)/gm, `$1${extra}`);
+  return { type: desc.type, sdp };
+}
+const ICE = [{ urls: "stun:stun.cloudflare.com:3478" }];
+
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => ALPHABET[b % 32]).join("");
+$("code").textContent = code;
+
+let ws, pc, dc, stream, track, pingCount = 0, wantPeer = false, iceQueue = [];
+
+function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+
+function connectSignaling() {
+  ws = new WebSocket(`wss://${location.host}/ws?room=${code}&role=mac`);
+  ws.onopen = () => { $("ws").textContent = "conectada"; send({ t: "ready-mac" }); };
+  ws.onclose = () => { $("ws").textContent = "reconectando…"; setTimeout(connectSignaling, 1500); };
+  ws.onmessage = async (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "ready") { wantPeer = true; await startPeer(); }
+    else if (m.t === "answer" && pc) {
+      await pc.setRemoteDescription(mungeAnswer(m.sdp));
+      for (const c of iceQueue.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+    } else if (m.t === "ice" && pc) {
+      if (pc.remoteDescription) await pc.addIceCandidate(m.c).catch(() => {});
+      else iceQueue.push(m.c);
+    }
+  };
+}
+
+$("share").onclick = async () => {
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: FPS, max: FPS } },
+      audio: false,
+      preferCurrentTab: true,
+      selfBrowserSurface: "include",
+    });
+  } catch (err) {
+    $("cap").textContent = "cancelada";
+    return;
+  }
+  track = stream.getVideoTracks()[0];
+  track.contentHint = HINT;
+  const s = track.getSettings();
+  $("cap").textContent = `${s.width}×${s.height} @ ${Math.round(s.frameRate || 0)}`;
+  $("share").disabled = true;
+  $("share").textContent = "Compartiendo";
+  track.onended = () => { $("cap").textContent = "detenida"; $("share").disabled = false; $("share").textContent = "Compartir esta pestaña"; };
+  if (wantPeer) await startPeer();
+};
+
+async function startPeer() {
+  if (!track) { $("pc").textContent = "esperando captura"; return; }
+  if (pc) pc.close();
+  iceQueue = [];
+  pc = new RTCPeerConnection({ iceServers: ICE });
+  dc = pc.createDataChannel("input", { negotiated: true, id: 0 });
+  dc.onmessage = onInput;
+
+  const tr = pc.addTransceiver(track, { direction: "sendonly", streams: [stream] });
+  const caps = RTCRtpSender.getCapabilities("video").codecs;
+  const pref = caps.filter((c) => c.mimeType.toLowerCase() === "video/" + CODEC);
+  if (pref.length && tr.setCodecPreferences) tr.setCodecPreferences([...pref, ...caps.filter((c) => !pref.includes(c))]);
+
+  pc.onicecandidate = (e) => { if (e.candidate) send({ t: "ice", c: e.candidate }); };
+  pc.onconnectionstatechange = async () => {
+    $("pc").textContent = pc.connectionState;
+    if (pc.connectionState === "connected") {
+      const p = tr.sender.getParameters();
+      if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+      p.encodings[0].maxBitrate = BITRATE;
+      p.encodings[0].maxFramerate = FPS;
+      p.encodings[0].scaleResolutionDownBy = SCALE;
+      p.degradationPreference = params.get("degrade") || "maintain-resolution";
+      try { await tr.sender.setParameters(p); paramsErr = null; } catch (err) { paramsErr = String(err); console.warn("setParameters", err); }
+    }
+  };
+
+  await pc.setLocalDescription(await pc.createOffer());
+  send({ t: "offer", sdp: pc.localDescription, cfg: { codec: CODEC, mbps: BITRATE / 1e6, fps: FPS, hint: HINT, load: LOAD, level: LEVEL, minMbps: MIN_MBPS, scale: SCALE, capture: track.getSettings() } });
+}
+
+// Cada ping cambia el color de toda la página y responde de inmediato por el DataChannel,
+// para que el Duo separe la ida y vuelta de red del camino del video.
+function onInput(e) {
+  const m = JSON.parse(e.data);
+  if (m.t === "reset") { $("flash").style.background = "#000"; return; }
+  if (m.t !== "ping") return;
+  $("flash").style.background = m.id % 2 ? "#fff" : "#000";
+  dc.send(JSON.stringify({ t: "pong", id: m.id }));
+  $("pings").textContent = ++pingCount;
+}
+
+// Carga realista: texto denso que se desplaza en toda la pantalla, como una terminal o un editor.
+// Sin esto el encoder casi no tiene trabajo y la medición sale optimista.
+const cv = $("load"), g = cv.getContext("2d");
+const WORDS = "const let function return await async import export class extends if else for while switch case break continue try catch finally throw new this super typeof instanceof".split(" ");
+const lines = Array.from({ length: 400 }, (_, i) => `${String(i).padStart(4)}  ` + Array.from({ length: 14 }, () => WORDS[(Math.random() * WORDS.length) | 0]).join(" "));
+function sizeCanvas() { cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio; }
+sizeCanvas(); addEventListener("resize", sizeCanvas);
+
+// Escritura: el texto queda fijo y solo cambia una línea, como al escribir en un editor.
+let typedStatic = false;
+function drawTyping(t) {
+  const dpr = devicePixelRatio, lh = 17 * dpr;
+  g.font = `${13 * dpr}px Menlo, monospace`;
+  if (!typedStatic) {
+    g.fillStyle = "#0d1117"; g.fillRect(0, 0, cv.width, cv.height);
+    for (let y = 0, i = 0; y < cv.height; y += lh, i++) {
+      g.fillStyle = ["#c9d1d9", "#79c0ff", "#ff7b72", "#d2a8ff", "#7ee787"][i % 5];
+      g.fillText(lines[i % lines.length], 12 * dpr, y + lh);
+    }
+    typedStatic = true;
+  }
+  const row = Math.floor(cv.height * 0.8 / lh), text = lines[(Math.floor(t / 6000) + 7) % lines.length];
+  const shown = text.slice(0, Math.floor((t % 6000) / 90)) + (Math.floor(t / 500) % 2 ? "▍" : " ");
+  g.fillStyle = "#161b22"; g.fillRect(0, row * lh + 4 * dpr, cv.width, lh);
+  g.fillStyle = "#e6edf3"; g.fillText(shown, 12 * dpr, (row + 1) * lh);
+}
+addEventListener("resize", () => { typedStatic = false; });
+
+const t0 = performance.now();
+(function tick() {
+  const t = performance.now() - t0;
+  $("clock").textContent = (t / 1000).toFixed(3);
+  if (LOAD === "type") drawTyping(t);
+  else if (LOAD === "scroll") {
+    const dpr = devicePixelRatio, lh = 17 * dpr, off = (t * 0.12 * dpr) % lh, first = Math.floor(t * 0.12 * dpr / lh);
+    g.fillStyle = `hsl(${(t / 40) % 360} 25% 12%)`;
+    g.fillRect(0, 0, cv.width, cv.height);
+    g.font = `${13 * dpr}px Menlo, monospace`;
+    for (let y = -off, i = first; y < cv.height; y += lh, i++) {
+      g.fillStyle = ["#c9d1d9", "#79c0ff", "#ff7b72", "#d2a8ff", "#7ee787"][i % 5];
+      g.fillText(lines[i % lines.length], 12 * dpr, y + lh);
+    }
+  }
+  requestAnimationFrame(tick);
+})();
+
+// Estadísticas del lado emisor: se muestran aquí y se envían al Duo para que entren en el reporte.
+let paramsErr = null;
+setInterval(async () => {
+  if (!pc || pc.connectionState !== "connected") return;
+  const st = await pc.getStats();
+  let out, pair;
+  st.forEach((r) => {
+    if (r.type === "outbound-rtp" && r.kind === "video") out = r;
+    if (r.type === "transport" && r.selectedCandidatePairId) pair = st.get(r.selectedCandidatePairId);
+  });
+  if (!out) return;
+  const tx = {
+    t: "tx",
+    encoder: out.encoderImplementation, powerEfficient: out.powerEfficientEncoder,
+    limitedBy: out.qualityLimitationReason, limitDurations: out.qualityLimitationDurations,
+    targetMbps: out.targetBitrate != null ? out.targetBitrate / 1e6 : null,
+    availableOutMbps: pair && pair.availableOutgoingBitrate != null ? pair.availableOutgoingBitrate / 1e6 : null,
+    width: out.frameWidth, height: out.frameHeight, fps: out.framesPerSecond,
+    encodeMs: out.framesEncoded ? (out.totalEncodeTime / out.framesEncoded) * 1000 : null,
+    sendDelayMs: out.packetsSent ? (out.totalPacketSendDelay / out.packetsSent) * 1000 : null,
+    hugeFrames: out.hugeFramesSent, nack: out.nackCount, pli: out.pliCount, fir: out.firCount,
+    retransmitted: out.retransmittedPacketsSent, paramsErr,
+  };
+  $("enc").textContent = tx.encoder || "—";
+  $("qlr").textContent = tx.limitedBy || "—";
+  $("tgt").textContent = tx.targetMbps != null ? tx.targetMbps.toFixed(1) + " Mbps" : "—";
+  if (dc && dc.readyState === "open") dc.send(JSON.stringify(tx));
+}, 1000);
+
+connectSignaling();
+</script>
+</body>
+</html>
