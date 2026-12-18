@@ -40,6 +40,8 @@ Cada etapa termina en algo que se prueba en el Duo. El orden pone primero lo que
 
 ### E2. Puntero: trackpad y pantalla táctil
 
+> **Estado (2026-12-18): completo, probado en el Duo.** Cambios respecto del plan: el modo táctil se rediseñó tras probarlo (un dedo mueve la vista, dos dedos hacen scroll; ver [diseno.md](diseno.md#pantalla-táctil-p2)); se agregó zoom local con pellizco; la vista sigue a la postura (adelanto de E4); el cursor lo dibuja el teléfono.
+
 **Se construye**
 - Host: `InputInjector` con mouse relativo y absoluto, `pointer.sync` antes de cada botón, clic, doble clic, clic derecho, arrastre, y scroll con fases e inercia (N1).
 - PWA: `trackpad.ts` (P1) y la pantalla táctil (P2) según [diseno.md § Pantalla táctil](diseno.md#pantalla-táctil-p2): tap = clic inmediato, arrastre = scroll con bloqueo de eje, mantener = lupa, doble tap y mantener = arrastrar, dos dedos = clic derecho o scroll.

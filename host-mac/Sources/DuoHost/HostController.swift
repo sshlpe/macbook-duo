@@ -107,7 +107,7 @@ final class HostController: NSObject, NSMenuDelegate {
     private func startCapture() {
         Task { @MainActor in
             do {
-                try await capture.start(fps: 60, scale: 1, showsCursor: true)
+                try await capture.start(fps: 60, scale: 1, showsCursor: false) // el cursor lo dibuja el teléfono
                 capturing = true
             } catch {
                 duoLog("no se pudo capturar: \(error.localizedDescription)")

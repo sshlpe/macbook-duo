@@ -110,30 +110,32 @@ En todos los modos el cambio está a un toque y se recuerda por modo.
 
 Objetivo: que con el teclado abierto y sin trackpad se pueda hacer **todo** tocando la pantalla del Mac: clic, doble clic, clic secundario, arrastrar, scroll en los dos ejes y los gestos de trackpad.
 
-**Un dedo** (lo que harías en un iPhone):
+> **Revisado tras probarlo en el Duo (E2, 2026-12-18):** un dedo se comporta como en una pantalla de teléfono (la vista se mueve, no el Mac) y el scroll de las ventanas pasa a ser con dos dedos, como en el trackpad. La versión anterior usaba un dedo para el scroll y no dejaba moverse por la vista ampliada.
 
-| Gesto | Acción en el Mac | Detalle |
-|---|---|---|
-| Tap | Clic en el punto tocado | El clic sale **de inmediato**. El doble clic no espera a confirmar el primero: el segundo tap envía `clicks: 2`, que es exactamente como macOS cuenta los dobles clics. Así no hay retraso de 300 ms. |
-| Doble tap / triple tap | Doble / triple clic | Seleccionar una palabra o una línea, abrir archivos. Ventana de 300 ms y radio de 20 pt. |
-| Deslizar | **Scroll vertical y horizontal** | Con fases e inercia real. Bloqueo de eje: si el ángulo inicial está a menos de ~20° de un eje, se fija ese eje (vertical u horizontal puro); si no, scroll libre en 2D. |
-| Mantener (~350 ms) | **Lupa** + hover | El cursor se mueve con el dedo sin presionar (los menús y tooltips reaccionan al hover). Al soltar se hace clic. Para cancelar, se suelta en el borde de la pantalla. |
-| Doble tap y mantener, luego mover | **Arrastrar** | Mover ventanas, seleccionar texto, drag & drop. Es el mismo gesto que el arrastre del trackpad. |
+**Un dedo** (como en un iPhone):
 
-**Dos o más dedos** (los gestos del trackpad del Mac):
+| Gesto | Acción |
+|---|---|
+| Tap | Clic en el punto tocado, **de inmediato**. El 2º y 3er tap seguidos envían `clicks: 2` y `3` (doble y triple clic, sin esperar 300 ms). Ventana de 300 ms y radio de 22 px. |
+| Deslizar | **Mueve la vista ampliada** (zoom local). No envía nada al Mac. |
+| Mantener (~350 ms) y mover | **Seleccionar / arrastrar**, con lupa: botón abajo donde empezó el toque largo, arriba al soltar. |
+| Mantener y soltar sin mover | **Clic secundario**, como el menú del toque largo en iOS. |
+| Pellizcar | **Zoom local** de la vista (1×–5×), centrado entre los dedos. Bajo 1.08× vuelve a 1×. |
+
+**Dos o más dedos** (como en el trackpad del Mac):
 
 | Gesto | Acción en el Mac |
 |---|---|
-| Tap con 2 dedos | Clic secundario en el punto medio entre los dedos |
-| Deslizar con 2 dedos | Scroll, igual que con 1 dedo. Es la costumbre de Mac, así que también funciona. El deslizamiento horizontal activa atrás/adelante en Safari y Finder. |
-| Pellizcar con 2 dedos | Zoom en el Mac (magnify). En el modo compacto, en cambio, es zoom **local** de la vista, porque ahí la pantalla del Mac no cabe a tamaño real. |
-| Tap con 3 dedos | Buscar / detectores de datos |
-| Deslizar con 3 dedos ↑ / ↓ / ← → | Mission Control / Exposé / cambiar de escritorio |
-| Pellizcar o separar 4 dedos | Apps / mostrar escritorio |
+| Tap con 2 dedos | Clic secundario en el punto medio |
+| Deslizar con 2 dedos | **Scroll** de la ventana bajo los dedos, con fases e inercia. El horizontal hace atrás/adelante en Safari y Finder. |
+| Deslizar con 3 dedos ↑ / ↓ / ← → | Mission Control / Exposé / cambiar de escritorio (E5) |
+| Pellizcar o separar 4 dedos | Apps / mostrar escritorio (E5) |
+
+En el **trackpad** (P1), pellizcar con dos dedos también es zoom local, centrado en el cursor, y la vista ampliada sigue al cursor cuando se acerca al borde (como el Zoom de accesibilidad de macOS).
 
 **Reglas para desambiguar:**
-- Hasta que el dedo se mueva más de ~10 pt o pasen ~350 ms, el gesto no se decide. Moverse primero = scroll; quedarse quieto = lupa; levantar antes = tap.
-- La cantidad de dedos se fija con los que tocan en los primeros ~80 ms. Así, un segundo dedo que llega tarde no convierte un scroll en un pellizco.
+- Hasta que el dedo se mueva más de ~10 px o pasen ~350 ms, el gesto no se decide. Moverse primero = mover la vista; quedarse quieto = toque largo (lupa); levantar antes = tap.
+- Un segundo dedo que llega antes del toque largo convierte el gesto en uno de dos dedos. Durante una selección o un arrastre se ignora. Con dos dedos, se decide una vez: pellizco si cambia la distancia entre ellos (>8%), scroll si se deslizan.
 - Ningún gesto empieza a menos de ~24 pt de los bordes, porque ahí iOS tiene sus propios gestos (inicio, centro de control).
 
 **Precisión sin trackpad:**

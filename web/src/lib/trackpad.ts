@@ -1,0 +1,170 @@
+// P1. Trackpad relativo (diseno.md § Puntero): el dedo mueve el cursor como en un MacBook.
+//   1 dedo: mover (con aceleración) · tap: clic · tap-tap: doble clic · tap y luego arrastrar: arrastre
+//   2 dedos: tap = clic secundario · deslizar = scroll con inercia · pellizcar = zoom de la vista
+// 3 y 4 dedos son E5.
+import { Momentum, PINCH_RATIO, Velocity, twoFingers, type Pointer, type Zoom } from "./pointer";
+
+const TAP_MS = 250;        // un tap dura menos que esto
+const TAP_SLOP = 8;        // y se mueve menos que esto (px CSS)
+const MULTI_TAP_MS = 300;  // ventana para doble/triple clic y para tap-arrastre
+const TWO_FINGER_JOIN_MS = 120;
+
+interface Touch { id: number; x: number; y: number; sx: number; sy: number }
+
+export function trackpad(el: HTMLElement, pointer: Pointer, opts: { scrollScale?: number; zoom?: Zoom } = {}) {
+  const touches = new Map<number, Touch>();
+  const vel = new Velocity();
+  const momentum = new Momentum();
+  const scrollScale = opts.scrollScale ?? 1.4;
+
+  let mode: "idle" | "move" | "drag" | "two" = "idle";
+  let downAt = 0;
+  let moved = 0;
+  let maxFingers = 0;
+  let lastTap = { t: 0, clicks: 0 };
+  let tapDrag = false;   // este toque empezó justo después de un tap: si se mueve, arrastra
+  let scrolling = false;
+  let twoKind: "scroll" | "pinch" | null = null;
+  let d0 = 0, dPrev = 0;
+
+  const centroid = () => {
+    let x = 0, y = 0;
+    for (const t of touches.values()) { x += t.x; y += t.y; }
+    return { x: x / touches.size, y: y / touches.size };
+  };
+
+  /** Aceleración: los movimientos lentos son precisos y los rápidos cruzan la pantalla. */
+  const gain = (dx: number, dy: number, dt: number) => {
+    const speed = Math.hypot(dx, dy) / Math.max(dt, 1); // px/ms
+    const base = pointer.pt.w / Math.max(el.clientWidth, 1) * 0.55; // ~media pantalla por trackpad lento
+    return base * Math.min(1 + speed * 1.6, 4.5);
+  };
+
+  let lastMoveT = 0;
+
+  const down = (e: PointerEvent) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    el.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    momentum.stop();
+    const t: Touch = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY };
+    touches.set(e.pointerId, t);
+    maxFingers = Math.max(maxFingers, touches.size);
+    const now = performance.now();
+
+    if (touches.size === 1) {
+      mode = "move";
+      downAt = now;
+      moved = 0;
+      maxFingers = 1;
+      lastMoveT = now;
+      tapDrag = now - lastTap.t < MULTI_TAP_MS;
+    } else if (touches.size === 2 && mode !== "drag" && (now - downAt < TWO_FINGER_JOIN_MS || moved < TAP_SLOP)) {
+      mode = "two";
+      scrolling = false;
+      twoKind = null;
+      d0 = dPrev = twoFingers(touches.values()).d;
+      vel.reset();
+      const c = centroid();
+      vel.add(c.x, c.y, now);
+    }
+  };
+
+  const move = (e: PointerEvent) => {
+    const t = touches.get(e.pointerId);
+    if (!t) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (mode === "two") {
+      const before = centroid();
+      t.x = e.clientX; t.y = e.clientY;
+      const after = centroid();
+      const dx = after.x - before.x, dy = after.y - before.y;
+      moved += Math.hypot(dx, dy);
+      vel.add(after.x, after.y, now);
+      const { d } = twoFingers(touches.values());
+      if (!twoKind) {
+        // Se decide una vez: pellizco si la distancia entre dedos cambia antes de que se deslicen.
+        if (opts.zoom && d0 && Math.abs(d / d0 - 1) > PINCH_RATIO) { twoKind = "pinch"; dPrev = d; return; }
+        if (moved < 4) return;
+        twoKind = "scroll";
+      }
+      if (twoKind === "pinch") {
+        if (dPrev) opts.zoom!.pinch(d / dPrev); // centrado en el cursor, como el zoom de macOS
+        dPrev = d;
+        return;
+      }
+      pointer.scroll(dx * scrollScale, dy * scrollScale, scrolling ? "changed" : "began");
+      scrolling = true;
+      return;
+    }
+    // Un dedo: solo el primero mueve el cursor.
+    if (touches.size > 1 || (mode !== "move" && mode !== "drag")) { t.x = e.clientX; t.y = e.clientY; return; }
+    const dx = e.clientX - t.x, dy = e.clientY - t.y;
+    t.x = e.clientX; t.y = e.clientY;
+    moved += Math.hypot(dx, dy);
+    if (tapDrag && mode === "move" && moved > TAP_SLOP / 2) {
+      // Tap y enseguida arrastrar: igual que "arrastrar con toque" del trackpad del Mac.
+      mode = "drag";
+      pointer.button("left", true, 1);
+    }
+    const g = gain(dx, dy, now - lastMoveT);
+    lastMoveT = now;
+    pointer.moveBy(dx * g, dy * g);
+  };
+
+  const up = (e: PointerEvent) => {
+    if (!touches.delete(e.pointerId)) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (touches.size > 0) return; // se decide cuando se levantan todos los dedos
+
+    const isTap = now - downAt < TAP_MS + (maxFingers > 1 ? 100 : 0) && moved < TAP_SLOP;
+    if (mode === "drag") {
+      pointer.button("left", false);
+      lastTap = { t: 0, clicks: 0 };
+    } else if (mode === "two") {
+      if (twoKind === "pinch") {
+        opts.zoom?.end();
+      } else if (scrolling) {
+        pointer.scroll(0, 0, "ended");
+        const v = vel.get();
+        momentum.start(v.vx * scrollScale, v.vy * scrollScale, (dx, dy) => pointer.scroll(dx, dy, "momentum"));
+      } else if (isTap) {
+        pointer.click("right");
+      }
+    } else if (isTap && maxFingers === 1) {
+      const clicks = now - lastTap.t < MULTI_TAP_MS ? Math.min(lastTap.clicks + 1, 3) : 1;
+      pointer.click("left", clicks);
+      lastTap = { t: now, clicks };
+    }
+    mode = "idle";
+    tapDrag = false;
+    scrolling = false;
+    twoKind = null;
+  };
+
+  const cancel = (e: PointerEvent) => {
+    touches.delete(e.pointerId);
+    if (touches.size === 0) {
+      if (mode === "drag") pointer.button("left", false);
+      if (scrolling) pointer.scroll(0, 0, "ended");
+      if (twoKind === "pinch") opts.zoom?.end();
+      twoKind = null;
+      mode = "idle";
+      scrolling = false;
+    }
+  };
+
+  el.addEventListener("pointerdown", down);
+  el.addEventListener("pointermove", move);
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", cancel);
+  return () => {
+    momentum.stop();
+    el.removeEventListener("pointerdown", down);
+    el.removeEventListener("pointermove", move);
+    el.removeEventListener("pointerup", up);
+    el.removeEventListener("pointercancel", cancel);
+  };
+}

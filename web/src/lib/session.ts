@@ -2,7 +2,8 @@
 // Reconecta solo: al caerse la red, al cerrarse el WebSocket y al volver la PWA a primer plano.
 import {
   CHANNELS, PROTOCOL_VERSION,
-  type ClientInfo, type ControlMessage, type PairDeniedReason, type SignalMessage,
+  type ClientInfo, type ControlMessage, type Cursor, type DisplayState, type InputMessage, type MotionMessage,
+  type PairDeniedReason, type SignalMessage,
 } from "./protocol.gen";
 import { fingerprint, signAuth, signalKey, signalSignature } from "./crypto";
 import { savePairing, type Pairing } from "./pairing";
@@ -26,6 +27,8 @@ export class Session {
   onPhase: (p: Phase) => void = () => {};
   onStream: (s: MediaStream | null) => void = () => {};
   onStats: (s: Stats) => void = () => {};
+  onDisplay: (d: DisplayState) => void = () => {};
+  onCursor: (c: Cursor) => void = () => {};
 
   private ws: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
@@ -62,9 +65,14 @@ export class Session {
     this.setPhase({ kind: "idle" });
   }
 
-  /** Canales de input, para E2 en adelante (solo después de pair.ok). */
-  channels() {
-    return this.phase.kind === "connected" ? { input: this.input, motion: this.motion, control: this.control } : null;
+  /** input: confiable y ordenado (botones, sync). Solo después de pair.ok; el Host igual lo descartaría antes. */
+  sendInput(msg: InputMessage) {
+    if (this.phase.kind === "connected" && this.input?.readyState === "open") this.input.send(JSON.stringify(msg));
+  }
+
+  /** motion: no confiable y sin orden (movimientos y scroll). Si se pierde uno, el siguiente pointer.sync corrige. */
+  sendMotion(msg: MotionMessage) {
+    if (this.phase.kind === "connected" && this.motion?.readyState === "open") this.motion.send(JSON.stringify(msg));
   }
 
   // ---------- señalización ----------
@@ -217,6 +225,12 @@ export class Session {
         }
         this.setPhase({ kind: "connected", hostName: msg.hostName ?? this.pairing.hostName });
         this.startStats();
+        break;
+      case "display.state":
+        this.onDisplay(msg);
+        break;
+      case "cursor":
+        this.onCursor(msg);
         break;
       case "pair.denied":
         this.stopped = true;

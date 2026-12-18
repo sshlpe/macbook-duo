@@ -1,3 +1,4 @@
+import AppKit
 import DuoCore
 import Foundation
 import WebRTC
@@ -31,6 +32,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private var deviceId: String?
     private var nonce: String?
     private var authTimer: Timer?
+    private var injector: InputInjector?
+    private var cursorTimer: Timer?
+    private var lastCursor: (x: Double, y: Double, shape: String)?
     /// Un rechazo es definitivo: después de pair.denied no se procesa nada más en esta sesión.
     private var denied = false
 
@@ -83,6 +87,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     func close(_ reason: String) {
         if case .closed = state { return }
         authTimer?.invalidate()
+        cursorTimer?.invalidate()
+        injector?.releaseAll() // nunca dejar un botón apretado en el Mac
+        injector = nil
         for ch in [control, input, motion] { ch?.close() }
         pc?.close()
         pc = nil
@@ -185,11 +192,48 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             applyEncodingParameters()
             state = .authenticated(deviceName: dev.name)
             duoLog("autenticado: \(dev.name)")
+            startInput()
 
         default:
             // El resto de los mensajes de control llegan en etapas siguientes.
             break
         }
+    }
+
+    // MARK: input (E2)
+
+    private func startInput() {
+        if !InputInjector.isTrusted {
+            duoLog("falta el permiso de Accesibilidad: el Duo verá la pantalla pero no podrá controlarla")
+            InputInjector.requestTrust()
+        }
+        let inj = InputInjector()
+        injector = inj
+        let b = inj.bounds
+        let scale = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == inj.displayID }?.backingScaleFactor ?? 2
+        sendControl(.displayState(DisplayState(mode: .mirror, px: Size(w: b.width * scale, h: b.height * scale),
+                                               pt: Size(w: b.width, h: b.height), displayId: Int(inj.displayID))))
+        lastCursor = nil
+        pollCursor(force: true)
+        cursorTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.pollCursor(force: false) }
+    }
+
+    /// El viewer dibuja el cursor él mismo (sin esperar al video). Aquí se le avisa de cambios de forma
+    /// y de movimientos que no vinieron de él (mouse físico, apps que mueven el cursor).
+    private func pollCursor(force: Bool) {
+        guard let inj = injector, let loc = CGEvent(source: nil)?.location else { return }
+        let shape = CursorShape.current()
+        let b = inj.bounds
+        let moved = hypot(loc.x - inj.lastInjected.x, loc.y - inj.lastInjected.y) > 1
+        // Tras un movimiento nuestro, el sistema tarda en reflejarlo: en esa ventana no se corrige la posición.
+        let quiet = Date().timeIntervalSince(inj.lastInjectedAt) > 0.3
+        let external = moved && quiet
+        if external { inj.adoptSystemPosition(loc) }
+        guard force || external || shape != lastCursor?.shape else { return }
+        let p = external || force ? loc : inj.lastInjected
+        let x = (p.x - b.minX) / b.width, y = (p.y - b.minY) / b.height
+        lastCursor = (x, y, shape)
+        sendControl(.cursor(Cursor(x: x, y: y, shape: shape)))
     }
 
     private func sendChallenge() {
@@ -255,8 +299,13 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard let self else { return }
             if label == Channels.control.name {
                 if let msg = try? JSONDecoder().decode(ControlMessage.self, from: data) { self.handleControl(msg) }
-            } else if self.isAuthenticated {
-                // input y motion: E2. Hasta entonces se descartan, y siempre antes de autenticar.
+            } else if self.isAuthenticated, let injector = self.injector {
+                // Antes de autenticar, input y motion se descartan siempre.
+                if label == Channels.motion.name {
+                    if let msg = try? JSONDecoder().decode(MotionMessage.self, from: data) { injector.handle(msg) }
+                } else if label == Channels.input.name {
+                    if let msg = try? JSONDecoder().decode(InputMessage.self, from: data) { injector.handle(msg) }
+                }
             }
         }
     }
