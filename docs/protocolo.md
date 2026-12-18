@@ -1,0 +1,118 @@
+# Protocolo
+
+Versión: **`v1`**. La fuente de verdad será un JSON Schema en `shared/protocol/`, a partir del cual se generan los tipos TS y Swift. Este documento lo define.
+
+## 1. Señalización (WebSocket ⇄ Durable Object `Room`)
+
+Endpoint: `wss://<dominio>/signal?role=host|viewer&mac=<macId>&ts=<unix>&sig=<HMAC(roomSecret, macId|role|ts)>`. No hay cuentas: el conocimiento de `roomSecret`, obtenido por el QR, autoriza a entrar al Room. El control real lo autoriza el pairing (ver [seguridad.md](seguridad.md)).
+
+El DO **no interpreta** SDP ni ICE; solo reenvía mensajes y gestiona la presencia. Formato JSON:
+
+```jsonc
+// Presencia (DO → cliente)
+{ "t": "presence", "host": true, "viewer": false }
+
+// Host ↔ Viewer, reenviados tal cual por el DO
+{ "t": "sdp",  "sdp": { "type": "offer" | "answer", "sdp": "..." } }
+{ "t": "ice",  "candidate": { /* RTCIceCandidateInit */ } }
+{ "t": "bye",  "reason": "string" }
+
+// Viewer → DO (el DO lo reenvía al host)
+{ "t": "join", "viewerId": "uuid" }
+
+// Cliente → Worker (HTTP): credenciales TURN efímeras
+// GET /turn → { "iceServers": [ ... ], "ttl": 3600 }
+```
+
+Reglas:
+- Un solo viewer activo por Room. Un segundo `join` desplaza al anterior, que recibe `bye`. Esto permite pasar de la pestaña de Safari a la PWA sin bloquearse.
+- El host mantiene un heartbeat (ping/pong de WebSocket). Si se cae, el DO marca `host:false`.
+
+## 2. Canales WebRTC
+
+| Canal | Tipo | Config | Uso |
+|---|---|---|---|
+| Video | Media track | H.264, `maintainResolution` | Pantalla, Host → Viewer |
+| `control` | DataChannel | Confiable y ordenado | Handshake, configuración de pantalla, estadísticas, portapapeles |
+| `input` | DataChannel | Confiable y ordenado | Teclas, texto, clicks y botones |
+| `motion` | DataChannel | **No confiable y desordenado** (`maxRetransmits: 0`) | Movimiento del puntero y scroll continuo |
+
+**Por qué hay un canal `motion` separado:** si se pierde un delta de movimiento, el siguiente lo compensa. Retransmitirlo solo añade latencia y bloquea los clicks que vienen detrás. En cambio, un click o una tecla perdidos sí son un bug, por eso van por un canal confiable.
+
+**Regla de consistencia:** antes de un `button` en `input`, el viewer envía `pointer.sync` con la posición acumulada esperada. Así un click nunca cae en una posición desfasada por un delta perdido.
+
+## 3. Mensajes `control`
+
+```jsonc
+// Viewer → Host, inmediatamente tras abrir el canal
+{ "t": "hello", "v": 1,
+  "client": { "viewport": { "w": 669, "h": 902 }, "dpr": 2.8,
+              "posture": "folded" | "continuous" | "unknown",
+              "segments": [ { "x":0,"y":0,"w":669,"h":440 }, ... ] } }
+
+// Pairing (ver seguridad.md)
+{ "t": "pair.register",  "deviceId": "uuid", "name": "iPhone Duo",
+  "publicKey": "b64 (SPKI)", "code": "123456" }            // Viewer → Host, solo la 1ª vez
+{ "t": "pair.challenge", "nonce": "b64" }                 // Host → Viewer
+{ "t": "pair.response",  "deviceId": "uuid", "sig": "b64" } // Viewer → Host
+{ "t": "pair.ok" } | { "t": "pair.denied", "reason": "..." }
+
+// Configuración de pantalla
+{ "t": "display.request", "mode": "virtual" | "mirror",
+  "px": { "w": 1878, "h": 1232 }, "uiScale": 1.25, "fps": 60 }
+{ "t": "display.state", "mode": "virtual", "px": { "w": 1878, "h": 1232 },
+  "pt": { "w": 751, "h": 493 }, "displayId": 42 }
+
+// Calidad
+{ "t": "stream.keyframe" }                                  // Viewer → Host
+{ "t": "stats", "rttMs": 12, "fps": 60, "kbps": 8000 }      // ambos sentidos, cada 2 s
+
+// Capacidades: el Host informa qué acciones o gestos están disponibles (según symbolic hotkeys y soporte N3)
+{ "t": "capabilities", "actions": ["missionControl", ...], "gestures": { "continuous": false } }
+
+// Capturas de pantalla nuevas (⌘⇧5, etc.)
+{ "t": "screenshot.new", "id": "uuid", "thumb": "b64 jpeg", "bytes": 812345 }
+{ "t": "screenshot.get", "id": "uuid" }   // Viewer → Host; el archivo se envía troceado por un DataChannel temporal `file`
+
+// Portapapeles (solo texto en v1)
+{ "t": "clipboard.changed", "text": "..." }                 // Host → Viewer
+{ "t": "clipboard.set", "text": "..." }                     // Viewer → Host
+
+// Cursor (el Host envía la forma y la posición para dibujarlo en el cliente, sin esperar al video)
+{ "t": "cursor", "x": 0.42, "y": 0.18, "shape": "arrow" | "ibeam" | "hand" | ... }
+```
+
+`cursor` es una optimización de latencia percibida: la PWA dibuja el cursor localmente con predicción (posición acumulada) y lo reconcilia con la posición real que reporta el Host. El cursor **no** se captura en el video (`showsCursor = false` en ScreenCaptureKit).
+
+## 4. Mensajes `input` y `motion`
+
+Coordenadas absolutas normalizadas `[0,1]` relativas a la pantalla transmitida. Los deltas van en **puntos de la pantalla del Mac**, porque el viewer conoce `display.state.pt`.
+
+```jsonc
+// motion (no confiable)
+{ "t": "move",   "dx": 3.5, "dy": -1.2 }                            // trackpad relativo
+{ "t": "moveTo", "x": 0.5, "y": 0.5 }                               // touch directo
+{ "t": "scroll", "dx": 0, "dy": -24, "phase": "began"|"changed"|"ended"|"momentum" }
+
+// input (confiable)
+{ "t": "pointer.sync", "x": 0.512, "y": 0.334 }
+{ "t": "button", "b": "left"|"right"|"middle", "down": true, "clicks": 1 }
+{ "t": "key",    "code": "KeyA", "down": true, "mods": ["meta","shift"] }   // code = KeyboardEvent.code
+{ "t": "text.insert", "text": "Hola, ¿qué tal? ñandú 🙂", "then": null | "enter" }
+{ "t": "shortcut", "keys": ["meta","tab"] }                          // atajo atómico (down+up)
+{ "t": "sysKey", "key": "brightnessUp"|"volumeDown"|"play"|"missionControl"|"spotlight"|"dictation"|..., "down": true }
+{ "t": "gesture", "kind": "magnify"|"rotate"|"smartMagnify"|"swipe"|"dockSwipe",
+  "phase": "began"|"changed"|"ended", "value": 0.1, "fingers": 3, "dir": "left"|"right"|"up"|"down" }
+{ "t": "action", "id": "missionControl"|"appExpose"|"showDesktop"|"notificationCenter"|"apps"|... } // el Host resuelve el atajo real (N2)
+{ "t": "release.all" }  // al perder el foco o desconectar: suelta teclas y botones pegados
+```
+
+Reglas del Host:
+- `text.insert` se inyecta en bloques de ≤ 20 caracteres UTF-16 por `CGEvent`, con una pequeña pausa entre bloques. `then: "enter"` añade ⏎ al final.
+- Al cerrarse el canal o recibir `release.all`, el Host libera todas las teclas y botones que tenga presionados. Así se evitan ⌘ o el click "pegados".
+- Si el `code` es desconocido, se ignora y se registra en el log. Nunca se lanza un error.
+
+## 5. Versionado
+
+- `hello.v` indica la versión mayor. Si el Host no la soporta, responde `pair.denied { reason: "version" }`.
+- Los campos nuevos siempre son opcionales y los receptores ignoran los campos que no conocen.
