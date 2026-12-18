@@ -52,6 +52,8 @@ Cada etapa termina en algo que se prueba en el Duo. El orden pone primero lo que
 
 ### E3. Teclado
 
+> **Estado (2026-12-18): completo, probado en el Duo.** Ajustes tras la prueba: favoritos a pedido (★), trackpad activable con ambos teclados (franja de 96 px con el teclado del iPhone), símbolos dobles en las teclas, modificadores que se sueltan si iOS cancela el toque y red de seguridad de 15 s en el Mac. Pendiente: probar teclado físico Bluetooth.
+
 **Se construye**
 - K2, el teclado Mac propio (layout ES-ISO, fila de función), con modificadores en tres estados (fijo, bloqueado, mantenido) y repetición de teclas.
 - K1, el teclado de iOS con la fila Mac, en modo Composición (texto Unicode al confirmar) y modo Directo (tecla a tecla).

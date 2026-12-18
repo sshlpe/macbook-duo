@@ -33,6 +33,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private var nonce: String?
     private var authTimer: Timer?
     private var injector: InputInjector?
+    private let keys = KeyInjector()
     private var cursorTimer: Timer?
     private var lastCursor: (x: Double, y: Double, shape: String)?
     /// Un rechazo es definitivo: después de pair.denied no se procesa nada más en esta sesión.
@@ -88,7 +89,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         if case .closed = state { return }
         authTimer?.invalidate()
         cursorTimer?.invalidate()
-        injector?.releaseAll() // nunca dejar un botón apretado en el Mac
+        injector?.releaseAll() // nunca dejar un botón ni una tecla apretados en el Mac
+        keys.releaseAll()
         injector = nil
         for ch in [control, input, motion] { ch?.close() }
         pc?.close()
@@ -304,7 +306,13 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
                 if label == Channels.motion.name {
                     if let msg = try? JSONDecoder().decode(MotionMessage.self, from: data) { injector.handle(msg) }
                 } else if label == Channels.input.name {
-                    if let msg = try? JSONDecoder().decode(InputMessage.self, from: data) { injector.handle(msg) }
+                    if let msg = try? JSONDecoder().decode(InputMessage.self, from: data) {
+                        switch msg {
+                        case .key, .textInsert, .shortcut: self.keys.handle(msg)
+                        case .releaseAll: injector.handle(msg); self.keys.handle(msg)
+                        default: injector.handle(msg)
+                        }
+                    }
                 }
             }
         }

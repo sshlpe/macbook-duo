@@ -26,11 +26,25 @@ export interface TouchscreenView {
   loupe(at: { clientX: number; clientY: number } | null): void;
   ring(clientX: number, clientY: number): void;
   zoom: Zoom;
+  /** Deslizar con 3 dedos (dirección del movimiento de los dedos). */
+  swipe3?(dir: "left" | "right" | "up" | "down"): void;
+}
+
+/** Dirección de un deslizamiento, o null si fue muy corto. */
+export function swipeDir(dx: number, dy: number, min = 50): "left" | "right" | "up" | "down" | null {
+  if (Math.hypot(dx, dy) < min) return null;
+  return Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : dy < 0 ? "up" : "down";
+}
+
+export function centroidOf(pts: Iterable<{ x: number; y: number }>) {
+  let x = 0, y = 0, n = 0;
+  for (const p of pts) { x += p.x; y += p.y; n++; }
+  return { x: x / (n || 1), y: y / (n || 1) };
 }
 
 interface Touch { id: number; x: number; y: number; sx: number; sy: number }
 
-type Mode = "idle" | "ignored" | "pending" | "pan" | "held" | "drag" | "two";
+type Mode = "idle" | "ignored" | "pending" | "pan" | "held" | "drag" | "two" | "three";
 
 export function touchscreen(el: HTMLElement, pointer: Pointer, view: TouchscreenView) {
   const touches = new Map<number, Touch>();
@@ -47,6 +61,7 @@ export function touchscreen(el: HTMLElement, pointer: Pointer, view: Touchscreen
   let twoKind: "scroll" | "pinch" | null = null;
   let d0 = 0, dPrev = 0;
   let c0 = { x: 0, y: 0 }, cPrev = { x: 0, y: 0 };
+  let c3 = { x: 0, y: 0 };
 
   const nearEdge = (x: number, y: number) =>
     x < EDGE || y < EDGE || x > innerWidth - EDGE || y > innerHeight - EDGE;
@@ -105,6 +120,12 @@ export function touchscreen(el: HTMLElement, pointer: Pointer, view: Touchscreen
       c0 = cPrev = { x: f.cx, y: f.cy };
       vel.reset();
       vel.add(f.cx, f.cy, now);
+      return;
+    }
+    // Un tercer dedo antes de decidir el gesto de dos: gestos de 3 dedos (escritorios, Mission Control).
+    if (touches.size === 3 && mode === "two" && !twoKind) {
+      mode = "three";
+      c3 = centroidOf(touches.values());
     }
   };
 
@@ -176,6 +197,12 @@ export function touchscreen(el: HTMLElement, pointer: Pointer, view: Touchscreen
     clearHold();
 
     switch (mode) {
+      case "three": {
+        const c = centroidOf([...touches.values(), t]);
+        const dir = swipeDir(t.x - t.sx, t.y - t.sy) ?? swipeDir(c.x - c3.x, c.y - c3.y);
+        if (dir) view.swipe3?.(dir);
+        break;
+      }
       case "pending": {
         // Tap: clic inmediato donde se tocó. El 2º y 3er tap seguidos suben el contador de clics.
         if (moveCursorTo(t.sx, t.sy)) {

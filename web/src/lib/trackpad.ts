@@ -3,6 +3,7 @@
 //   2 dedos: tap = clic secundario · deslizar = scroll con inercia · pellizcar = zoom de la vista
 // 3 y 4 dedos son E5.
 import { Momentum, PINCH_RATIO, Velocity, twoFingers, type Pointer, type Zoom } from "./pointer";
+import { swipeDir } from "./touchscreen";
 
 const TAP_MS = 250;        // un tap dura menos que esto
 const TAP_SLOP = 8;        // y se mueve menos que esto (px CSS)
@@ -11,13 +12,14 @@ const TWO_FINGER_JOIN_MS = 120;
 
 interface Touch { id: number; x: number; y: number; sx: number; sy: number }
 
-export function trackpad(el: HTMLElement, pointer: Pointer, opts: { scrollScale?: number; zoom?: Zoom } = {}) {
+export function trackpad(el: HTMLElement, pointer: Pointer,
+  opts: { scrollScale?: number; zoom?: Zoom; swipe3?: (dir: "left" | "right" | "up" | "down") => void } = {}) {
   const touches = new Map<number, Touch>();
   const vel = new Velocity();
   const momentum = new Momentum();
   const scrollScale = opts.scrollScale ?? 1.4;
 
-  let mode: "idle" | "move" | "drag" | "two" = "idle";
+  let mode: "idle" | "move" | "drag" | "two" | "three" = "idle";
   let downAt = 0;
   let moved = 0;
   let maxFingers = 0;
@@ -67,6 +69,9 @@ export function trackpad(el: HTMLElement, pointer: Pointer, opts: { scrollScale?
       vel.reset();
       const c = centroid();
       vel.add(c.x, c.y, now);
+    } else if (touches.size === 3 && mode === "two" && !scrolling && twoKind !== "pinch") {
+      mode = "three";
+
     }
   };
 
@@ -75,6 +80,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer, opts: { scrollScale?
     if (!t) return;
     e.preventDefault();
     const now = performance.now();
+    if (mode === "three") return;
     if (mode === "two") {
       const before = centroid();
       t.x = e.clientX; t.y = e.clientY;
@@ -114,11 +120,19 @@ export function trackpad(el: HTMLElement, pointer: Pointer, opts: { scrollScale?
   };
 
   const up = (e: PointerEvent) => {
-    if (!touches.delete(e.pointerId)) return;
+    const last = touches.get(e.pointerId);
+    if (!last || !touches.delete(e.pointerId)) return;
     e.preventDefault();
     const now = performance.now();
     if (touches.size > 0) return; // se decide cuando se levantan todos los dedos
 
+    if (mode === "three") {
+      // Cada dedo recorre lo mismo: basta con el último en levantarse.
+      const dir = swipeDir(e.clientX - last.sx, e.clientY - last.sy);
+      if (dir) opts.swipe3?.(dir);
+      mode = "idle";
+      return;
+    }
     const isTap = now - downAt < TAP_MS + (maxFingers > 1 ? 100 : 0) && moved < TAP_SLOP;
     if (mode === "drag") {
       pointer.button("left", false);
