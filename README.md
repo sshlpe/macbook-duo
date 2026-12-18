@@ -62,7 +62,7 @@ No hay cuentas: un Mac y un teléfono se emparejan escaneando un QR.
 
 Antes de construir el MVP, cuatro pruebas cortas validan los supuestos de los que depende el diseño:
 
-1. **APIs de plegado en la PWA standalone:** una página de diagnóstico que muestre `devicePosture`, `viewport.segments`, el viewport y el DPR en cada postura.
-2. **Atajos sintéticos:** un CLI en Swift que publique ⌘⇧5, ⌘⇥, ⌘Espacio, ⌃↑, F11 y ⌃⌘Q en el tap HID, para anotar cuáles funcionan.
-3. **Latencia WebRTC Mac → Safari:** medir el glass-to-glass en la LAN.
-4. **Teclado físico en la PWA:** ver qué combinaciones con ⌘ llegan a `keydown`.
+1. **APIs de plegado en la PWA standalone:** ✅ funcionan; la regla de detección de modo está en `docs/diseno.md`.
+2. **Atajos sintéticos:** ✅ ⌘⇧5 y la batería funcionan por el tap HID (`spikes/atajos/`).
+3. **Latencia WebRTC Mac → Safari:** ✅ con el emisor nativo (`host-mac/`), ~100 ms p50 y ~135 ms p95, estables, a 2940×1912. El emisor en Chrome no sirvió de referencia porque comprime por software. Detalle en `spikes/README.md`.
+4. **Teclado físico en la PWA:** ⏸ pendiente; requiere un teclado Bluetooth y no bloquea el MVP.

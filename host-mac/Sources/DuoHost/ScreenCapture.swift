@@ -1,0 +1,59 @@
+import AppKit
+import CoreMedia
+import ScreenCaptureKit
+
+/// Captura la pantalla principal con ScreenCaptureKit y entrega cada frame nuevo como CVPixelBuffer NV12,
+/// el formato que VideoToolbox codifica sin conversión.
+final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
+    var onFrame: ((CVPixelBuffer, Int64) -> Void)?
+    private(set) var size = CGSize.zero
+
+    private var stream: SCStream?
+    private let queue = DispatchQueue(label: "duo.capture", qos: .userInteractive)
+
+    func start(fps: Int, scale: Double) async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let mainID = CGMainDisplayID()
+        guard let display = content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first else {
+            throw NSError(domain: "DuoHost", code: 1, userInfo: [NSLocalizedDescriptionKey: "no hay pantallas para capturar"])
+        }
+        let backing = NSScreen.main?.backingScaleFactor ?? 2
+        // Ancho y alto pares: el encoder H.264 trabaja con macrobloques y NV12 submuestrea a la mitad.
+        let w = Int(Double(display.width) * backing / scale) & ~1
+        let h = Int(Double(display.height) * backing / scale) & ~1
+        size = CGSize(width: w, height: h)
+
+        let cfg = SCStreamConfiguration()
+        cfg.width = w
+        cfg.height = h
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+        cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        cfg.queueDepth = 4
+        cfg.showsCursor = true
+        cfg.colorSpaceName = CGColorSpace.sRGB
+
+        let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: cfg, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try await stream.startCapture()
+        self.stream = stream
+        log("captura: \(w)×\(h) @ \(fps) fps (pantalla \(display.width)×\(display.height) pt, escala \(backing)×)")
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sb.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let raw = attachments.first?[.status] as? Int,
+              SCFrameStatus(rawValue: raw) == .complete,
+              let pb = CMSampleBufferGetImageBuffer(sb)
+        else { return } // los frames .idle (pantalla sin cambios) no traen imagen
+
+        // PTS de ScreenCaptureKit en el reloj del host (mach), el mismo que usa libwebrtc.
+        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+        let ns = pts.isValid ? Int64(CMTimeGetSeconds(pts) * 1e9) : Int64(CACurrentMediaTime() * 1e9)
+        onFrame?(pb, ns)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        log("captura detenida: \(error.localizedDescription)")
+    }
+}

@@ -7,3 +7,5 @@ xcuserdata/
 DerivedData/
 build/
 spikes/atajos/atajos
+.build/
+.swiftpm/

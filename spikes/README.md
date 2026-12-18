@@ -131,3 +131,32 @@ La corrida 1 es optimista: sin contenido, el encoder bajó la resolución a 394�
 - La rampa (+40 ms por muestra hasta un reinicio) apunta a que Safari ajusta su buffer a una llegada irregular de frames. El encoder por software de Chrome entrega 53 fps con tiempos de encode variables, y frames "huge" cuando cambia mucho la imagen.
 - **Chrome no usa el encoder por hardware (VideoToolbox) en este caso**, así que el emisor del navegador no representa al Host. Con contenido liviano (corrida 1), la cadena completa da 76 ms: red, WebRTC y el decodificador de Safari están bien.
 - **Siguiente paso:** medir con un emisor nativo mínimo (ScreenCaptureKit + VideoToolbox), que es la base del Host del MVP, no código desechable. Plan B si el jitter buffer de Safari sigue creciendo: enviar los frames ya codificados por un DataChannel y decodificarlos con WebCodecs en la PWA. Así no hay jitter buffer y el control es total.
+
+## 3b. Emisor nativo (`host-mac/`)
+
+Es la base del Host del MVP: ScreenCaptureKit (NV12, 60 fps, resolución nativa) → libwebrtc M159 (paquete `stasel/WebRTC`, gratis) con el encoder H.264 de VideoToolbox. Usa la misma señalización y el mismo receptor del spike 3, y aplica los mismos ajustes de SDP (nivel 5.2 y `x-google-max-bitrate`). Muestra una ventana de prueba a pantalla completa con la carga (`--load scroll|type|off`) y el cuadro central que alterna con cada ping.
+
+```sh
+cd host-mac
+make run ARGS="--load type"      # o --load scroll; Esc para salir
+```
+
+Verificado en el Mac (2026-12-18), con el receptor en Chrome del mismo Mac: conecta host→host y el encoder es **VideoToolbox**, a 2940×1912.
+
+### Resultados del emisor nativo
+
+| Corrida | Contenido | Resolución | fps | p50 | p95 | Red (RTT) | Encode | Envío | Jitter buffer | Decode |
+|---|---|---|---|---|---|---|---|---|---|---|
+| N1 (2026-12-18) | Escritura (`--load type`) | 2940×1912 | 12 (solo frames con cambios) | **101 ms** | **135 ms** | 10 ms | 25 ms (VideoToolbox) | 8 ms | **37 ms** | 8.5 ms |
+| N2 | Scroll en toda la pantalla (`--load scroll`) | 2940×1912 | **34–36** (limitado por `cpu`) | **102 ms** | **136 ms** (máx 158) | 34 ms | 35 ms (VideoToolbox) | 0.9 ms | 29 ms | 7.9 ms |
+
+- **Estable:** no hay rampa como con Chrome (262–475 ms y subiendo). Hubo un solo valor atípico (1169 ms), que coincide con el único frame "huge" del reporte.
+- El jitter buffer de Safari bajó de 400 a 37 ms: con frames parejos, Safari no acumula. **El plan B (WebCodecs) no hace falta por ahora.**
+- Margen de mejora conocido: los 25 ms de encode son altos para VideoToolbox (el encoder de libwebrtc no activa el control de tasa de baja latencia de VT), y la captura y la composición suman ~20–30 ms.
+
+**Conclusión del spike 3 (2026-12-18):** el camino del video queda decidido. Host nativo con ScreenCaptureKit, libwebrtc y H.264 por VideoToolbox, como pista de video WebRTC normal hacia Safari. **~100 ms p50 y ~135 ms p95 en los dos casos, estables**, a resolución nativa. No hace falta WebCodecs.
+
+Pendiente para el MVP:
+1. **El scroll a pantalla completa no llega a 60 fps (34–36):** el encode tarda 35 ms por frame a 2940×1912 y libwebrtc lo marca como `cpu`. Hay dos palancas: (a) la pantalla virtual al tamaño del Duo, que encoda bastantes menos píxeles que el Retina completo; (b) un encoder propio sobre VideoToolbox con `EnableLowLatencyRateControl`, que el encoder de libwebrtc no activa.
+2. **Picos aislados por frames "huge"** (1 de 100 en N1, de 1.2 s): hay que vigilarlos. Si se repiten, conviene limitar el tamaño de los keyframes o usar intra-refresh.
+3. **Datos móviles y TURN:** sin probar. Necesita el relevo de Cloudflare.
