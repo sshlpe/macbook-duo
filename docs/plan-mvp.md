@@ -1,0 +1,103 @@
+# Plan del MVP (fases 2–4)
+
+> Estado: **aprobado** (2026-12-18), con las 5 decisiones del final. El MVP es de uso personal: se aceptan atajos (dominio `workers.dev`, configuración a mano, poco pulido) siempre que no condicionen la arquitectura final. El protocolo, el pairing y la conexión P2P se construyen como en la versión final desde el inicio.
+
+## Qué significa "MVP terminado"
+
+Una sesión de trabajo completa usando el Mac desde el Duo en **modo laptop**, sin volver a Chrome Remote Desktop:
+- escribir cómodo (teclado Mac propio o el de iOS), con autocorrector cuando conviene;
+- ⌘⇧5 y el resto de los atajos;
+- trackpad y pantalla táctil con scroll en ambos ejes, clic derecho y arrastre;
+- abrir y cerrar la PWA, o plegar el teléfono, sin perder la sesión.
+
+## Lo que ya está validado (spikes de la fase 2)
+
+| Supuesto | Resultado |
+|---|---|
+| APIs de plegado en la PWA instalada | ✅ Funcionan. Regla de detección en [diseno.md](diseno.md#specs-del-duo-referencia-de-diseño) |
+| Atajos de sistema publicados desde una app | ✅ ⌘⇧5 y la batería, por el tap HID |
+| Video Mac → Safari por WebRTC | ✅ ~100 ms p50, ~135 ms p95, estables, a 2940×1912 (VideoToolbox) |
+| Teclado físico en la PWA | ⏸ Sin probar (falta un teclado Bluetooth). No bloquea el MVP |
+
+## Etapas
+
+Cada etapa termina en algo que se prueba en el Duo. El orden pone primero lo que más se usa (video, puntero, teclado) y deja para después lo que pule.
+
+### E1. Cimientos conectados: ver el Mac en la PWA, con pairing
+
+**Se construye**
+- `shared/protocol/`: JSON Schema de los mensajes de [protocolo.md](protocolo.md), con tipos generados para TS y Swift.
+- `cloud/`: el Worker final, con el Durable Object `Room`, firma HMAC en la señalización y WebSocket Hibernation ([seguridad.md](seguridad.md#cloudflare)). Reemplaza al Worker del spike.
+- `host-mac/`: pasa de CLI a **app de barra de menú** (`.app`), con estado de conexión, el QR de pairing y la gestión de permisos. Reutiliza la captura y el peer del spike.
+- `web/`: PWA en Svelte 5 + Vite + TS, con manifest, la pantalla de pairing (escanear el QR con la cámara de iOS abre la PWA con el fragmento `#`) y el video a pantalla completa.
+- Pairing y autenticación por conexión: clave ECDSA no extraíble en el teléfono y firma ligada a los fingerprints DTLS.
+
+**Se prueba:** instalar la PWA, escanear el QR del Mac, ver la pantalla; cerrar y abrir la PWA y que reconecte sola; que un segundo teléfono sin emparejar no pueda conectarse.
+
+**Por qué el pairing va en E1:** desde E2 la conexión controla el Mac. Una sala con un código adivinable, como la del spike, no basta ni para uso personal.
+
+### E2. Puntero: trackpad y pantalla táctil
+
+**Se construye**
+- Host: `InputInjector` con mouse relativo y absoluto, `pointer.sync` antes de cada botón, clic, doble clic, clic derecho, arrastre, y scroll con fases e inercia (N1).
+- PWA: `trackpad.ts` (P1) y la pantalla táctil (P2) según [diseno.md § Pantalla táctil](diseno.md#pantalla-táctil-p2): tap = clic inmediato, arrastre = scroll con bloqueo de eje, mantener = lupa, doble tap y mantener = arrastrar, dos dedos = clic derecho o scroll.
+- Canal `motion` no confiable para los movimientos; `input` confiable para botones.
+- Layout fijo de **modo laptop** (pantalla arriba, trackpad abajo), con un selector manual para probar los demás.
+
+**Se prueba:** navegar en Finder y Safari, scroll vertical y horizontal con inercia, clic derecho, arrastrar un archivo, seleccionar texto.
+
+### E3. Teclado
+
+**Se construye**
+- K2, el teclado Mac propio (layout ES-ISO, fila de función), con modificadores en tres estados (fijo, bloqueado, mantenido) y repetición de teclas.
+- K1, el teclado de iOS con la fila Mac, en modo Composición (texto Unicode al confirmar) y modo Directo (tecla a tecla).
+- El botón para alternar K1/K2, que se recuerda por modo.
+- Host: teclas por keycode en el tap HID, texto con `CGEventKeyboardSetUnicodeString`, y atajos de sistema (⌘⇧5, ⌘⇥ manteniendo ⌘, ⌃↑…).
+- K3, la paleta de comandos, con la lista de [gestos-y-comandos.md](gestos-y-comandos.md).
+
+**Se prueba:** escribir un correo largo con K1, usar la terminal y un editor con K2, ⌘⇧5 y ⌘⇥, tildes y ñ.
+
+**Hito: con E1–E3 el MVP ya se puede usar a diario en modo laptop.**
+
+### E4. Modos del Duo y pantalla virtual
+
+**Se construye**
+- `layout.ts`: la detección de postura validada (postura + cantidad de segmentos, pliegue leído ~300 ms después del último cambio), con los 4 layouts de los mockups. Compacto mide 461 px de ancho, no 382.
+- Host: `VirtualDisplayManager` con `CGVirtualDisplay` al tamaño del área de video y recreación al cambiar de postura. Respaldo: espejar la pantalla real.
+- Esto también ataca los 35 fps del scroll medidos en el spike, porque se encodan menos píxeles que el Retina completo.
+
+**Se prueba:** pasar de cerrado a laptop, a libro y a tablet sin cortar la sesión; scroll a 60 fps en modo laptop.
+
+### E5. Gestos y extras
+
+**Se construye**
+- Gestos N2 (3 y 4 dedos → Mission Control, Exposé, escritorios, Launchpad) por los atajos resueltos de `com.apple.symbolichotkeys`.
+- Capturas al teléfono: el Host vigila la carpeta de capturas y la PWA ofrece compartirlas (Web Share API).
+- Portapapeles de texto en los dos sentidos.
+- K4, el compositor de textos largos y el dictado.
+
+**Se prueba:** cambiar de escritorio con 3 dedos, ⌘⇧5 y compartir la captura desde el teléfono, copiar en el Mac y pegar en el teléfono.
+
+### E6. Robustez y rendimiento
+
+**Se construye**
+- Reconexión cuando iOS suspende la PWA (ICE restart y estado de la sesión en el DO).
+- Encoder propio sobre VideoToolbox con control de tasa de baja latencia (meta: −10 a −20 ms) y control de los keyframes grandes (los picos aislados del spike).
+- TURN de Cloudflare para usarlo con datos móviles.
+- Overlay de estadísticas (latencia, fps, ruta) y arranque al iniciar sesión en el Mac.
+
+**Se prueba:** una hora de uso con datos móviles y bloqueos del teléfono de por medio.
+
+Los gestos N3 (que siguen al dedo, con API privada) quedan para después del MVP, como experimento opcional.
+
+## Decisiones de esta etapa
+
+| # | Decisión | Recomendación | Por qué |
+|---|---|---|---|
+| 1 | Cómo se construye la `.app` | **SwiftPM + un script que arma el bundle**, sin proyecto de Xcode | Ya funciona así el emisor. Se compila desde la terminal, no hay `.pbxproj` que mantener, y el script firma con un certificado propio. |
+| 2 | Firma de la app | **Certificado autofirmado propio**, creado una vez en Acceso a Llaveros | macOS ata los permisos de Grabación de pantalla y Accesibilidad a la firma. Con una firma estable, no hay que volver a darlos en cada compilación. Gratis. |
+| 3 | Pairing desde E1 | **Sí** | Desde E2 la conexión controla el Mac (ver E1). |
+| 4 | Modo con el que se empieza | **Laptop** | Es la razón del proyecto y donde más importa escribir cómodo. Las posturas ya están validadas, así que E4 es solo layout. |
+| 5 | Worker | **Uno nuevo (`macbook-duo`) en `workers.dev`** | El del spike queda como herramienta de medición. El origen ata la PWA y sus claves; si después cambia el dominio, se reinstala y se re-empareja una vez. |
+
+Costo: $0. Todo cabe en el plan gratuito de Cloudflare, y la única dependencia pesada (libwebrtc) es gratuita.

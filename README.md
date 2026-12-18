@@ -32,6 +32,7 @@ No hay cuentas: un Mac y un teléfono se emparejan escaneando un QR.
 | [docs/arquitectura.md](docs/arquitectura.md) | Componentes, flujo de conexión y riesgos |
 | [docs/protocolo.md](docs/protocolo.md) | Señalización, canales WebRTC y mensajes |
 | [docs/seguridad.md](docs/seguridad.md) | Modelo de amenazas, pairing y autenticación |
+| [docs/plan-mvp.md](docs/plan-mvp.md) | Plan del MVP: etapas E1–E6, qué se prueba en cada una y decisiones pendientes |
 | [Mockups de los 4 modos](https://claude.ai/artifact/5J5TZRd786EUedc1sMnN8h) | Canvas con laptop, tablet, libro y compacto a tamaño real de viewport (privado) |
 
 ## Fases
