@@ -25,6 +25,8 @@ Cada etapa termina en algo que se prueba en el Duo. El orden pone primero lo que
 
 ### E1. Cimientos conectados: ver el Mac en la PWA, con pairing
 
+> **Estado (2026-12-18): completo, probado en el Duo** (PWA instalada, pairing por QR desde la app, video del Mac en el teléfono). Antes se probó de punta a punta en el Mac con Chrome como viewer: pairing, reconexión sin código y video a 2940×1912. También se probaron tres rechazos: código usado, clave falsa con un deviceId conocido y dispositivo desconocido. Señalización: 14 pruebas automáticas contra el Worker desplegado (`cloud/test`). Cambio respecto del diseño: el QR se escanea desde la PWA, no con la Cámara (ver [seguridad.md](seguridad.md#pairing-una-vez-por-dispositivo)).
+
 **Se construye**
 - `shared/protocol/`: JSON Schema de los mensajes de [protocolo.md](protocolo.md), con tipos generados para TS y Swift.
 - `cloud/`: el Worker final, con el Durable Object `Room`, firma HMAC en la señalización y WebSocket Hibernation ([seguridad.md](seguridad.md#cloudflare)). Reemplaza al Worker del spike.

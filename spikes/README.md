@@ -138,7 +138,7 @@ Es la base del Host del MVP: ScreenCaptureKit (NV12, 60 fps, resolución nativa)
 
 ```sh
 cd host-mac
-make run ARGS="--load type"      # o --load scroll; Esc para salir
+make latency ARGS="--load type"  # o --load scroll; Esc para salir
 ```
 
 Verificado en el Mac (2026-12-18), con el receptor en Chrome del mismo Mac: conecta host→host y el encoder es **VideoToolbox**, a 2940×1912.

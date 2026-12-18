@@ -9,3 +9,5 @@ build/
 spikes/atajos/atajos
 .build/
 .swiftpm/
+dist/
+build.noindex/

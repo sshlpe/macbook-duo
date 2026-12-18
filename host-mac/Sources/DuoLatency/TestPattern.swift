@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import DuoCore
 
 /// Ventana de prueba a pantalla completa: texto con carga (scroll o escritura) y un cuadro central que
 /// alterna negro/blanco con cada ping del Duo. El receptor mide cuándo aparece el color en el video.

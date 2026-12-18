@@ -1,0 +1,286 @@
+// Conexión del viewer: señalización firmada, RTCPeerConnection, DataChannels y autenticación (seguridad.md).
+// Reconecta solo: al caerse la red, al cerrarse el WebSocket y al volver la PWA a primer plano.
+import {
+  CHANNELS, PROTOCOL_VERSION,
+  type ClientInfo, type ControlMessage, type PairDeniedReason, type SignalMessage,
+} from "./protocol.gen";
+import { fingerprint, signAuth, signalKey, signalSignature } from "./crypto";
+import { savePairing, type Pairing } from "./pairing";
+
+export type Phase =
+  | { kind: "idle" }
+  | { kind: "signaling" }        // conectando con el servidor
+  | { kind: "waiting-host" }     // el Mac no está conectado al servidor
+  | { kind: "negotiating" }      // WebRTC en curso
+  | { kind: "authenticating" }
+  | { kind: "connected"; hostName: string }
+  | { kind: "denied"; reason: PairDeniedReason }
+  | { kind: "error"; message: string };
+
+export interface Stats {
+  rttMs?: number; fps?: number; width?: number; height?: number; kbps?: number; route?: string; codec?: string;
+}
+
+export class Session {
+  phase: Phase = { kind: "idle" };
+  onPhase: (p: Phase) => void = () => {};
+  onStream: (s: MediaStream | null) => void = () => {};
+  onStats: (s: Stats) => void = () => {};
+
+  private ws: WebSocket | null = null;
+  private pc: RTCPeerConnection | null = null;
+  private control: RTCDataChannel | null = null;
+  private input: RTCDataChannel | null = null;
+  private motion: RTCDataChannel | null = null;
+  private iceQueue: RTCIceCandidateInit[] = [];
+  private retry: ReturnType<typeof setTimeout> | null = null;
+  private backoff = 1000;
+  private stopped = true;
+  private hostPresent = false;
+  private statsTimer: ReturnType<typeof setInterval> | null = null;
+  private prevBytes: number | null = null;
+  private watchdog: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(private pairing: Pairing, private origin = location.origin) {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && !this.stopped && this.phase.kind !== "connected") this.reconnectNow();
+    });
+    addEventListener("online", () => { if (!this.stopped) this.reconnectNow(); });
+  }
+
+  async start() {
+    this.stopped = false;
+    await this.connectSignaling();
+  }
+
+  stop() {
+    this.stopped = true;
+    if (this.retry) clearTimeout(this.retry);
+    this.closePeer();
+    this.ws?.close(1000);
+    this.ws = null;
+    this.setPhase({ kind: "idle" });
+  }
+
+  /** Canales de input, para E2 en adelante (solo después de pair.ok). */
+  channels() {
+    return this.phase.kind === "connected" ? { input: this.input, motion: this.motion, control: this.control } : null;
+  }
+
+  // ---------- señalización ----------
+
+  private async connectSignaling() {
+    if (this.stopped) return;
+    this.setPhase({ kind: "signaling" });
+    const ts = Math.floor(Date.now() / 1000);
+    const key = await signalKey(this.pairing.roomSecret);
+    const sig = await signalSignature(key, this.pairing.macId, "viewer", ts);
+    const url = new URL("/signal", this.origin);
+    url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
+    url.search = new URLSearchParams({ role: "viewer", mac: this.pairing.macId, ts: String(ts), sig }).toString();
+
+    const ws = new WebSocket(url);
+    this.ws = ws;
+    ws.onopen = () => { this.backoff = 1000; };
+    ws.onmessage = (e) => {
+      let msg: SignalMessage;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      this.onSignal(msg);
+    };
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      // 4001: otra pestaña o la PWA tomó el lugar de esta. No hay que pelear por la sala.
+      if (e.code === 4001) { this.setPhase({ kind: "error", message: "Se abrió otra sesión con este Mac." }); this.stopped = true; return; }
+      if (this.phase.kind !== "connected") this.scheduleRetry();
+    };
+  }
+
+  private send(msg: SignalMessage) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+
+  private async onSignal(msg: SignalMessage) {
+    switch (msg.t) {
+      case "presence": {
+        // El DO manda presencia al conectarse cualquiera de los dos: es la única señal para pedir oferta.
+        this.hostPresent = msg.host;
+        const busy = ["negotiating", "authenticating", "connected"].includes(this.phase.kind);
+        if (!msg.host && !busy) this.setPhase({ kind: "waiting-host" });
+        if (msg.host && !busy) {
+          this.setPhase({ kind: "negotiating" });
+          this.send({ t: "join", viewerId: this.pairing.deviceId });
+        }
+        break;
+      }
+      case "sdp":
+        if (msg.sdp.type === "offer") await this.answer(msg.sdp.sdp);
+        break;
+      case "ice":
+        if (!this.pc) return;
+        if (this.pc.remoteDescription) await this.pc.addIceCandidate(msg.candidate).catch(() => {});
+        else this.iceQueue.push(msg.candidate);
+        break;
+      case "bye":
+        if (msg.reason === "replaced") {
+          this.stopped = true;
+          this.closePeer();
+          this.setPhase({ kind: "error", message: "Se abrió otra sesión con este Mac." });
+        }
+        break;
+    }
+  }
+
+  private scheduleRetry() {
+    if (this.stopped || this.retry) return;
+    this.retry = setTimeout(() => { this.retry = null; this.connectSignaling(); }, this.backoff);
+    this.backoff = Math.min(this.backoff * 2, 15000);
+  }
+
+  private reconnectNow() {
+    if (this.retry) { clearTimeout(this.retry); this.retry = null; }
+    this.backoff = 1000;
+    if (this.ws?.readyState === WebSocket.OPEN) this.send({ t: "join", viewerId: this.pairing.deviceId });
+    else { this.ws?.close(); this.ws = null; this.connectSignaling(); }
+  }
+
+  // ---------- WebRTC ----------
+
+  private async answer(sdp: string) {
+    this.closePeer();
+    this.setPhase({ kind: "negotiating" });
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] });
+    this.pc = pc;
+    this.iceQueue = [];
+    this.control = pc.createDataChannel("control", { negotiated: true, id: CHANNELS.control.id, ordered: true });
+    this.input = pc.createDataChannel("input", { negotiated: true, id: CHANNELS.input.id, ordered: true });
+    this.motion = pc.createDataChannel("motion", { negotiated: true, id: CHANNELS.motion.id, ordered: false, maxRetransmits: 0 });
+    this.control.onopen = () => this.sendHello();
+    this.control.onmessage = (e) => this.onControl(JSON.parse(e.data));
+
+    pc.ontrack = (e) => {
+      if ("jitterBufferTarget" in e.receiver) {
+        try { (e.receiver as RTCRtpReceiver & { jitterBufferTarget: number }).jitterBufferTarget = 0; } catch {}
+      }
+      this.onStream(e.streams[0] ?? new MediaStream([e.track]));
+    };
+    pc.onicecandidate = (e) => { if (e.candidate) this.send({ t: "ice", candidate: e.candidate.toJSON() as never }); };
+    pc.onconnectionstatechange = () => {
+      if (this.pc !== pc) return;
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+        this.closePeer();
+        if (!this.stopped) { this.setPhase({ kind: "signaling" }); this.reconnectNow(); }
+      }
+    };
+
+    await pc.setRemoteDescription({ type: "offer", sdp });
+    for (const c of this.iceQueue.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+    await pc.setLocalDescription(await pc.createAnswer());
+    this.send({ t: "sdp", sdp: { type: "answer", sdp: pc.localDescription!.sdp } });
+  }
+
+  private closePeer() {
+    if (this.statsTimer) { clearInterval(this.statsTimer); this.statsTimer = null; }
+    this.pc?.close();
+    this.pc = this.control = this.input = this.motion = null;
+    this.onStream(null);
+  }
+
+  // ---------- autenticación ----------
+
+  private sendHello() {
+    this.setPhase({ kind: "authenticating" });
+    this.sendControl({ t: "hello", v: PROTOCOL_VERSION, deviceId: this.pairing.deviceId, client: clientInfo() });
+    if (this.pairing.pendingCode) {
+      this.sendControl({
+        t: "pair.register", deviceId: this.pairing.deviceId, name: this.pairing.deviceName,
+        publicKey: this.pairing.publicKey, code: this.pairing.pendingCode,
+      });
+    }
+  }
+
+  private async onControl(msg: ControlMessage) {
+    switch (msg.t) {
+      case "pair.challenge": {
+        const viewerFp = fingerprint(this.pc?.localDescription?.sdp);
+        const hostFp = fingerprint(this.pc?.remoteDescription?.sdp);
+        if (!viewerFp || !hostFp) { this.setPhase({ kind: "error", message: "No se encontró el fingerprint DTLS." }); return; }
+        const sig = await signAuth(this.pairing.keys, msg.nonce, viewerFp, hostFp);
+        this.sendControl({ t: "pair.response", deviceId: this.pairing.deviceId, sig });
+        break;
+      }
+      case "pair.ok":
+        if (this.pairing.pendingCode) {
+          this.pairing.pendingCode = null;
+          if (msg.hostName) this.pairing.hostName = msg.hostName;
+          await savePairing(this.pairing).catch((e) => console.error("no se pudo guardar el emparejamiento", e));
+        }
+        this.setPhase({ kind: "connected", hostName: msg.hostName ?? this.pairing.hostName });
+        this.startStats();
+        break;
+      case "pair.denied":
+        this.stopped = true;
+        this.setPhase({ kind: "denied", reason: msg.reason });
+        this.closePeer();
+        this.ws?.close(1000);
+        break;
+    }
+  }
+
+  private sendControl(msg: ControlMessage) {
+    if (this.control?.readyState === "open") this.control.send(JSON.stringify(msg));
+  }
+
+  // ---------- estadísticas ----------
+
+  private startStats() {
+    if (this.statsTimer) clearInterval(this.statsTimer);
+    this.prevBytes = null;
+    this.statsTimer = setInterval(async () => {
+      const pc = this.pc;
+      if (!pc) return;
+      const report = await pc.getStats();
+      const s: Stats = {};
+      report.forEach((r) => {
+        if (r.type === "inbound-rtp" && r.kind === "video") {
+          s.fps = r.framesPerSecond; s.width = r.frameWidth; s.height = r.frameHeight;
+          if (this.prevBytes != null) s.kbps = ((r.bytesReceived - this.prevBytes) * 8) / 1000 / 2;
+          this.prevBytes = r.bytesReceived;
+          const codec = report.get(r.codecId);
+          if (codec) s.codec = codec.mimeType.replace("video/", "");
+        }
+        if (r.type === "transport" && r.selectedCandidatePairId) {
+          const pair = report.get(r.selectedCandidatePairId);
+          if (pair?.currentRoundTripTime != null) s.rttMs = pair.currentRoundTripTime * 1000;
+          const local = pair && report.get(pair.localCandidateId);
+          if (local) s.route = local.candidateType === "relay" ? "relay" : local.candidateType === "host" ? "red local" : "internet directo";
+        }
+      });
+      this.onStats(s);
+    }, 2000);
+  }
+
+  private setPhase(p: Phase) {
+    // Si la negociación o la verificación se cuelgan (el Mac se cayó a mitad), se vuelve a pedir oferta.
+    if (this.watchdog) { clearTimeout(this.watchdog); this.watchdog = null; }
+    if (p.kind === "negotiating" || p.kind === "authenticating") {
+      this.watchdog = setTimeout(() => { if (!this.stopped) { this.closePeer(); this.reconnectNow(); } }, 20000);
+    }
+    this.phase = p;
+    this.onPhase(p);
+  }
+}
+
+export function clientInfo(): ClientInfo {
+  const nav = navigator as Navigator & { devicePosture?: { type: string } };
+  const vp = (window as Window & { viewport?: { segments?: DOMRect[] } }).viewport;
+  const posture = nav.devicePosture?.type;
+  return {
+    viewport: { w: innerWidth, h: innerHeight },
+    dpr: devicePixelRatio,
+    posture: posture === "folded" || posture === "continuous" ? posture : "unknown",
+    segments: (vp?.segments ?? []).map((r) => ({ x: r.x, y: r.y, w: r.width, h: r.height })),
+    standalone: matchMedia("(display-mode: standalone)").matches,
+    userAgent: navigator.userAgent,
+  };
+}

@@ -1,5 +1,6 @@
 import Foundation
 import WebRTC
+import DuoCore
 
 /// Una conexión WebRTC con el Duo: un transceiver de video solo-envío y el DataChannel `input` (id 0, negociado).
 /// Habla el mismo protocolo que `spikes/latencia/public/mac.html`, así el receptor no cambia.

@@ -15,16 +15,18 @@ El Mac Host **da control total del Mac** a quien conecte, así que la seguridad 
 
 ## Pairing (una vez por dispositivo)
 
-1. En el Mac Host: **"Emparejar dispositivo"** muestra un QR con `{url, macId, roomSecret, código de un solo uso}`, válido por 2 minutos. Al escanearlo con la cámara del iPhone se abre la PWA con esos datos en el fragmento `#` de la URL, que nunca llega al servidor.
-2. La PWA genera un par de claves **WebCrypto ECDSA P-256 no extraíble** y lo guarda en IndexedDB.
-3. La PWA envía `pair.register { deviceId, publicKey, code }` por el DataChannel `control`. El Host valida el código y guarda la clave pública en el Keychain.
+1. En el Mac Host: **"Emparejar dispositivo"** muestra un QR con el enlace `https://<origen>/#pair=<base64url({v, m: macId, s: roomSecret, c: código, n: nombre del Mac})>`. El código es de un solo uso, vence a los 2 minutos y se invalida al cerrar la ventana. Los datos van en el fragmento `#`, que nunca llega al servidor.
+2. **El QR se escanea desde dentro de la PWA instalada** (cámara con `getUserMedia` + jsQR), o se pega el enlace. En iOS, la app instalada en la pantalla de inicio **no comparte almacenamiento con Safari**: si se escaneara con la app Cámara, el enlace se abriría en Safari y el emparejamiento quedaría allí, no en la app. Al leer el enlace, la PWA borra el fragmento de la URL para que el secreto no quede en el historial.
+3. La PWA genera un par de claves **WebCrypto ECDSA P-256 no extraíble** y lo guarda en IndexedDB (la `CryptoKey` se guarda por structured clone; nunca se exporta la privada).
+4. En la primera conexión, la PWA envía `pair.register { deviceId, name, publicKey (SPKI), code }` justo después de `hello`. El Host valida el código en tiempo constante y guarda la clave pública en el Keychain. Si recibe un `pair.register` de un dispositivo que ya conoce con la misma clave (el teléfono no alcanzó a guardar el `pair.ok`), no consume ningún código y pasa directo al desafío.
 
 ## Autenticación en cada conexión
 
 1. El Host envía `pair.challenge { nonce }`.
-2. La PWA firma `nonce || fingerprint DTLS local || fingerprint DTLS remoto` y responde `pair.response`.
+2. La PWA firma `"duo-auth-v1|<nonce>|<fingerprint del viewer>|<fingerprint del host>"` (ECDSA P-256, firma `r||s` de 64 bytes) y responde `pair.response`. Los fingerprints se nombran por rol, no como local/remoto, para que los dos extremos armen el mismo mensaje. Cada uno lee el suyo de su propia descripción local y el del otro de la remota.
 3. El Host verifica la firma con la clave registrada **y** que los fingerprints coincidan con los de su propia `RTCPeerConnection`. Esta comprobación es la que impide que un intermediario en la señalización se haga pasar por alguno de los extremos.
-4. Hasta recibir `pair.ok`, el Host **no envía video ni procesa input**.
+4. Hasta recibir `pair.ok`, el Host **no envía video ni procesa input**. La captura de pantalla ni siquiera arranca hasta autenticar.
+5. **Un rechazo es definitivo:** después de `pair.denied`, la sesión no procesa ningún otro mensaje y se cierra. Un dispositivo desconocido que no envía `pair.register` se rechaza a los 3 s, y toda la verificación tiene un límite de 30 s.
 
 > Riesgo conocido: Safari puede borrar el almacenamiento de una web que no se usa durante mucho tiempo. En una PWA instalada en la pantalla de inicio ese riesgo es menor, pero si ocurre basta con volver a emparejar. El Mac permite revocar dispositivos desde su menú.
 
@@ -38,7 +40,7 @@ El Mac Host **da control total del Mac** a quien conecte, así que la seguridad 
 
 ## Cloudflare
 
-- `/signal` exige `HMAC(roomSecret, macId || role || timestamp)` con una ventana de ±60 s. La clave HMAC es `signalKey = HKDF(roomSecret, "signal")`. El DO la recibe del Host en su primer registro (TOFU) y nunca ve `roomSecret`. Además hay rate limiting por IP en el Worker.
+- `/signal` exige `sig = HMAC-SHA256(signalKey, "macId|role|ts")` con una ventana de ±60 s, donde `signalKey = HKDF-SHA256(roomSecret, salt vacío, info "duo-signal-v1")`. El DO la recibe del Host en su primer registro por la cabecera `X-Duo-Signal-Key` (TOFU) y nunca ve `roomSecret`. Un host que después presente otra clave recibe 409: para cambiar de clave, el Mac regenera su identidad (`macId` nuevo). Pendiente: rate limiting por IP en el Worker (E6).
 - **Opcional en tu instancia:** Cloudflare Access delante de todo, con policy de solo tu email. Es una capa extra, no un reemplazo del pairing.
 - Las credenciales TURN son efímeras (TTL de 1 h) y las genera el Worker. Nunca se incluyen en el código de la PWA.
 - Secretos con `wrangler secret` y nunca en el repo.

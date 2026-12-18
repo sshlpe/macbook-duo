@@ -1,0 +1,292 @@
+// GENERADO por shared/protocol/gen.mjs a partir de schema.json. No editar a mano.
+/* eslint-disable */
+
+export const PROTOCOL_VERSION = 1;
+export const SIGNAL_HKDF_INFO = "duo-signal-v1";
+export const AUTH_CONTEXT = "duo-auth-v1";
+export const PAIR_CODE_TTL_S = 120;
+export const SIGNAL_SKEW_S = 60;
+export const CHANNELS = {
+  "control": {
+    "name": "control",
+    "id": 0,
+    "ordered": true
+  },
+  "input": {
+    "name": "input",
+    "id": 1,
+    "ordered": true
+  },
+  "motion": {
+    "name": "motion",
+    "id": 2,
+    "ordered": false,
+    "maxRetransmits": 0
+  }
+} as const;
+
+export interface Size {
+  w: number;
+  h: number;
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type SessionDescriptionType = "offer" | "answer";
+export interface SessionDescription {
+  type: SessionDescriptionType;
+  sdp: string;
+}
+
+export interface IceCandidate {
+  candidate: string;
+  sdpMid?: string;
+  sdpMLineIndex?: number;
+  usernameFragment?: string;
+}
+
+export type ClientInfoPosture = "folded" | "continuous" | "unknown";
+export interface ClientInfo {
+  viewport: Size;
+  dpr: number;
+  posture: ClientInfoPosture;
+  segments: Rect[];
+  standalone?: boolean;
+  userAgent?: string;
+}
+
+export interface GestureCaps {
+  continuous: boolean;
+}
+
+/** DO → cliente: quién está conectado al Room. */
+export interface Presence {
+  t: "presence";
+  host: boolean;
+  viewer: boolean;
+}
+
+/** Viewer → Host (por el DO): pide una oferta nueva. */
+export interface Join {
+  t: "join";
+  viewerId: string;
+}
+
+export interface Sdp {
+  t: "sdp";
+  sdp: SessionDescription;
+}
+
+export interface Ice {
+  t: "ice";
+  candidate: IceCandidate;
+}
+
+export interface Bye {
+  t: "bye";
+  reason: string;
+}
+
+/** Viewer → Host, al abrir el canal control. */
+export interface Hello {
+  t: "hello";
+  v: number;
+  deviceId: string;
+  client: ClientInfo;
+}
+
+/** Viewer → Host, solo la primera vez. publicKey: SPKI DER en base64url. */
+export interface PairRegister {
+  t: "pair.register";
+  deviceId: string;
+  name: string;
+  publicKey: string;
+  code: string;
+}
+
+/** Host → Viewer. nonce: 32 bytes en base64url. */
+export interface PairChallenge {
+  t: "pair.challenge";
+  nonce: string;
+}
+
+/** Viewer → Host. sig: ECDSA P-256 (r||s, 64 bytes, base64url) sobre authMessage(). */
+export interface PairResponse {
+  t: "pair.response";
+  deviceId: string;
+  sig: string;
+}
+
+export interface PairOk {
+  t: "pair.ok";
+  hostName?: string;
+}
+
+export type PairDeniedReason = "version" | "unknown-device" | "bad-code" | "bad-signature" | "fingerprint" | "timeout";
+export interface PairDenied {
+  t: "pair.denied";
+  reason: PairDeniedReason;
+}
+
+export type DisplayRequestMode = "virtual" | "mirror";
+export interface DisplayRequest {
+  t: "display.request";
+  mode: DisplayRequestMode;
+  px: Size;
+  uiScale: number;
+  fps: number;
+}
+
+export type DisplayStateMode = "virtual" | "mirror";
+export interface DisplayState {
+  t: "display.state";
+  mode: DisplayStateMode;
+  px: Size;
+  pt: Size;
+  displayId: number;
+}
+
+export interface StreamKeyframe {
+  t: "stream.keyframe";
+}
+
+export interface Stats {
+  t: "stats";
+  rttMs?: number;
+  fps?: number;
+  kbps?: number;
+  encoder?: string;
+  encodeMs?: number;
+  limitedBy?: string;
+}
+
+export interface Capabilities {
+  t: "capabilities";
+  actions: string[];
+  gestures: GestureCaps;
+}
+
+export interface ScreenshotNew {
+  t: "screenshot.new";
+  id: string;
+  thumb: string;
+  bytes: number;
+}
+
+export interface ScreenshotGet {
+  t: "screenshot.get";
+  id: string;
+}
+
+export interface ClipboardChanged {
+  t: "clipboard.changed";
+  text: string;
+}
+
+export interface ClipboardSet {
+  t: "clipboard.set";
+  text: string;
+}
+
+export interface Cursor {
+  t: "cursor";
+  x: number;
+  y: number;
+  shape: string;
+}
+
+export interface Move {
+  t: "move";
+  dx: number;
+  dy: number;
+}
+
+export interface MoveTo {
+  t: "moveTo";
+  x: number;
+  y: number;
+}
+
+export type ScrollPhase = "began" | "changed" | "ended" | "momentum";
+export interface Scroll {
+  t: "scroll";
+  dx: number;
+  dy: number;
+  phase: ScrollPhase;
+}
+
+export interface PointerSync {
+  t: "pointer.sync";
+  x: number;
+  y: number;
+}
+
+export type ButtonB = "left" | "right" | "middle";
+export interface Button {
+  t: "button";
+  b: ButtonB;
+  down: boolean;
+  clicks: number;
+}
+
+export type KeyMods = "meta" | "shift" | "alt" | "ctrl" | "fn";
+/** code = KeyboardEvent.code */
+export interface Key {
+  t: "key";
+  code: string;
+  down: boolean;
+  mods: KeyMods[];
+}
+
+export type TextInsertThen = "enter";
+export interface TextInsert {
+  t: "text.insert";
+  text: string;
+  then?: TextInsertThen;
+}
+
+export interface Shortcut {
+  t: "shortcut";
+  keys: string[];
+}
+
+export interface SysKey {
+  t: "sysKey";
+  key: string;
+  down: boolean;
+}
+
+export type GestureKind = "magnify" | "rotate" | "smartMagnify" | "swipe" | "dockSwipe";
+export type GesturePhase = "began" | "changed" | "ended";
+export type GestureDir = "left" | "right" | "up" | "down";
+export interface Gesture {
+  t: "gesture";
+  kind: GestureKind;
+  phase: GesturePhase;
+  value?: number;
+  fingers?: number;
+  dir?: GestureDir;
+}
+
+export interface Action {
+  t: "action";
+  id: string;
+}
+
+export interface ReleaseAll {
+  t: "release.all";
+}
+
+export type SignalMessage = Presence | Join | Sdp | Ice | Bye;
+export const SIGNAL_TYPES = ["presence","join","sdp","ice","bye"] as const;
+export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | ClipboardChanged | ClipboardSet | Cursor;
+export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","clipboard.changed","clipboard.set","cursor"] as const;
+export type InputMessage = PointerSync | Button | Key | TextInsert | Shortcut | SysKey | Gesture | Action | ReleaseAll;
+export const INPUT_TYPES = ["pointer.sync","button","key","text.insert","shortcut","sysKey","gesture","action","release.all"] as const;
+export type MotionMessage = Move | MoveTo | Scroll;
+export const MOTION_TYPES = ["move","moveTo","scroll"] as const;

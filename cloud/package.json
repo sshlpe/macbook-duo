@@ -1,0 +1,16 @@
+{
+  "name": "macbook-duo-cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "npm --prefix ../web run build && wrangler deploy",
+    "test": "node test/signal.test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251201.0",
+    "typescript": "^5.6.0",
+    "wrangler": "^4.176.0",
+    "ws": "^8.18.0"
+  }
+}

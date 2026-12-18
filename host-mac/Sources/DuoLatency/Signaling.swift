@@ -1,4 +1,5 @@
 import Foundation
+import DuoCore
 
 /// Cliente de la señalización del Worker: un WebSocket por sala que reenvía JSON al otro par.
 final class Signaling: NSObject, URLSessionWebSocketDelegate {

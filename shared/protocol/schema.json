@@ -1,0 +1,296 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://macbook-duo/protocol/v1",
+  "title": "MacBook Duo · protocolo v1",
+  "description": "Fuente única de los mensajes. Cada definición con x-channel es un mensaje cuyo campo t es su nombre. `npm run gen` genera Protocol.ts (web y cloud) y Protocol.swift (host).",
+  "$defs": {
+    "Size": {
+      "type": "object",
+      "properties": { "w": { "type": "number" }, "h": { "type": "number" } },
+      "required": ["w", "h"]
+    },
+    "Rect": {
+      "type": "object",
+      "properties": {
+        "x": { "type": "number" }, "y": { "type": "number" },
+        "w": { "type": "number" }, "h": { "type": "number" }
+      },
+      "required": ["x", "y", "w", "h"]
+    },
+    "SessionDescription": {
+      "type": "object",
+      "properties": {
+        "type": { "enum": ["offer", "answer"] },
+        "sdp": { "type": "string" }
+      },
+      "required": ["type", "sdp"]
+    },
+    "IceCandidate": {
+      "type": "object",
+      "properties": {
+        "candidate": { "type": "string" },
+        "sdpMid": { "type": "string" },
+        "sdpMLineIndex": { "type": "integer" },
+        "usernameFragment": { "type": "string" }
+      },
+      "required": ["candidate"]
+    },
+    "ClientInfo": {
+      "type": "object",
+      "properties": {
+        "viewport": { "$ref": "#/$defs/Size" },
+        "dpr": { "type": "number" },
+        "posture": { "enum": ["folded", "continuous", "unknown"] },
+        "segments": { "type": "array", "items": { "$ref": "#/$defs/Rect" } },
+        "standalone": { "type": "boolean" },
+        "userAgent": { "type": "string" }
+      },
+      "required": ["viewport", "dpr", "posture", "segments"]
+    },
+    "GestureCaps": {
+      "type": "object",
+      "properties": { "continuous": { "type": "boolean" } },
+      "required": ["continuous"]
+    },
+
+    "presence": {
+      "x-channel": "signal", "description": "DO → cliente: quién está conectado al Room.",
+      "type": "object",
+      "properties": { "host": { "type": "boolean" }, "viewer": { "type": "boolean" } },
+      "required": ["host", "viewer"]
+    },
+    "join": {
+      "x-channel": "signal", "description": "Viewer → Host (por el DO): pide una oferta nueva.",
+      "type": "object",
+      "properties": { "viewerId": { "type": "string" } },
+      "required": ["viewerId"]
+    },
+    "sdp": {
+      "x-channel": "signal",
+      "type": "object",
+      "properties": { "sdp": { "$ref": "#/$defs/SessionDescription" } },
+      "required": ["sdp"]
+    },
+    "ice": {
+      "x-channel": "signal",
+      "type": "object",
+      "properties": { "candidate": { "$ref": "#/$defs/IceCandidate" } },
+      "required": ["candidate"]
+    },
+    "bye": {
+      "x-channel": "signal",
+      "type": "object",
+      "properties": { "reason": { "type": "string" } },
+      "required": ["reason"]
+    },
+
+    "hello": {
+      "x-channel": "control", "description": "Viewer → Host, al abrir el canal control.",
+      "type": "object",
+      "properties": {
+        "v": { "type": "integer" },
+        "deviceId": { "type": "string" },
+        "client": { "$ref": "#/$defs/ClientInfo" }
+      },
+      "required": ["v", "deviceId", "client"]
+    },
+    "pair.register": {
+      "x-channel": "control", "description": "Viewer → Host, solo la primera vez. publicKey: SPKI DER en base64url.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string" },
+        "name": { "type": "string" },
+        "publicKey": { "type": "string" },
+        "code": { "type": "string" }
+      },
+      "required": ["deviceId", "name", "publicKey", "code"]
+    },
+    "pair.challenge": {
+      "x-channel": "control", "description": "Host → Viewer. nonce: 32 bytes en base64url.",
+      "type": "object",
+      "properties": { "nonce": { "type": "string" } },
+      "required": ["nonce"]
+    },
+    "pair.response": {
+      "x-channel": "control", "description": "Viewer → Host. sig: ECDSA P-256 (r||s, 64 bytes, base64url) sobre authMessage().",
+      "type": "object",
+      "properties": { "deviceId": { "type": "string" }, "sig": { "type": "string" } },
+      "required": ["deviceId", "sig"]
+    },
+    "pair.ok": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": { "hostName": { "type": "string" } },
+      "required": []
+    },
+    "pair.denied": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": { "reason": { "enum": ["version", "unknown-device", "bad-code", "bad-signature", "fingerprint", "timeout"] } },
+      "required": ["reason"]
+    },
+    "display.request": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["virtual", "mirror"] },
+        "px": { "$ref": "#/$defs/Size" },
+        "uiScale": { "type": "number" },
+        "fps": { "type": "integer" }
+      },
+      "required": ["mode", "px", "uiScale", "fps"]
+    },
+    "display.state": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["virtual", "mirror"] },
+        "px": { "$ref": "#/$defs/Size" },
+        "pt": { "$ref": "#/$defs/Size" },
+        "displayId": { "type": "integer" }
+      },
+      "required": ["mode", "px", "pt", "displayId"]
+    },
+    "stream.keyframe": {
+      "x-channel": "control",
+      "type": "object", "properties": {}, "required": []
+    },
+    "stats": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": {
+        "rttMs": { "type": "number" }, "fps": { "type": "number" }, "kbps": { "type": "number" },
+        "encoder": { "type": "string" }, "encodeMs": { "type": "number" }, "limitedBy": { "type": "string" }
+      },
+      "required": []
+    },
+    "capabilities": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": {
+        "actions": { "type": "array", "items": { "type": "string" } },
+        "gestures": { "$ref": "#/$defs/GestureCaps" }
+      },
+      "required": ["actions", "gestures"]
+    },
+    "screenshot.new": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "thumb": { "type": "string" }, "bytes": { "type": "integer" } },
+      "required": ["id", "thumb", "bytes"]
+    },
+    "screenshot.get": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": { "id": { "type": "string" } },
+      "required": ["id"]
+    },
+    "clipboard.changed": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": { "text": { "type": "string" } },
+      "required": ["text"]
+    },
+    "clipboard.set": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": { "text": { "type": "string" } },
+      "required": ["text"]
+    },
+    "cursor": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "shape": { "type": "string" } },
+      "required": ["x", "y", "shape"]
+    },
+
+    "move": {
+      "x-channel": "motion",
+      "type": "object",
+      "properties": { "dx": { "type": "number" }, "dy": { "type": "number" } },
+      "required": ["dx", "dy"]
+    },
+    "moveTo": {
+      "x-channel": "motion",
+      "type": "object",
+      "properties": { "x": { "type": "number" }, "y": { "type": "number" } },
+      "required": ["x", "y"]
+    },
+    "scroll": {
+      "x-channel": "motion",
+      "type": "object",
+      "properties": {
+        "dx": { "type": "number" }, "dy": { "type": "number" },
+        "phase": { "enum": ["began", "changed", "ended", "momentum"] }
+      },
+      "required": ["dx", "dy", "phase"]
+    },
+
+    "pointer.sync": {
+      "x-channel": "input",
+      "type": "object",
+      "properties": { "x": { "type": "number" }, "y": { "type": "number" } },
+      "required": ["x", "y"]
+    },
+    "button": {
+      "x-channel": "input",
+      "type": "object",
+      "properties": {
+        "b": { "enum": ["left", "right", "middle"] },
+        "down": { "type": "boolean" },
+        "clicks": { "type": "integer" }
+      },
+      "required": ["b", "down", "clicks"]
+    },
+    "key": {
+      "x-channel": "input", "description": "code = KeyboardEvent.code",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "down": { "type": "boolean" },
+        "mods": { "type": "array", "items": { "enum": ["meta", "shift", "alt", "ctrl", "fn"] } }
+      },
+      "required": ["code", "down", "mods"]
+    },
+    "text.insert": {
+      "x-channel": "input",
+      "type": "object",
+      "properties": { "text": { "type": "string" }, "then": { "enum": ["enter"] } },
+      "required": ["text"]
+    },
+    "shortcut": {
+      "x-channel": "input",
+      "type": "object",
+      "properties": { "keys": { "type": "array", "items": { "type": "string" } } },
+      "required": ["keys"]
+    },
+    "sysKey": {
+      "x-channel": "input",
+      "type": "object",
+      "properties": { "key": { "type": "string" }, "down": { "type": "boolean" } },
+      "required": ["key", "down"]
+    },
+    "gesture": {
+      "x-channel": "input",
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["magnify", "rotate", "smartMagnify", "swipe", "dockSwipe"] },
+        "phase": { "enum": ["began", "changed", "ended"] },
+        "value": { "type": "number" },
+        "fingers": { "type": "integer" },
+        "dir": { "enum": ["left", "right", "up", "down"] }
+      },
+      "required": ["kind", "phase"]
+    },
+    "action": {
+      "x-channel": "input",
+      "type": "object",
+      "properties": { "id": { "type": "string" } },
+      "required": ["id"]
+    },
+    "release.all": {
+      "x-channel": "input",
+      "type": "object", "properties": {}, "required": []
+    }
+  }
+}

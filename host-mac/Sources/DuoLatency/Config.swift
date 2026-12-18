@@ -1,4 +1,5 @@
 import Foundation
+import DuoCore
 
 /// Opciones de línea de comandos. Mismos nombres que los parámetros de `/mac` del spike en navegador,
 /// para poder comparar corridas.
@@ -65,7 +66,4 @@ func fail(_ msg: String) -> Never {
     exit(1)
 }
 
-func log(_ msg: String) {
-    let t = String(format: "%.3f", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000))
-    print("[\(t)] \(msg)")
-}
+func log(_ msg: String) { duoLog(msg) }

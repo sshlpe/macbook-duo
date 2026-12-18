@@ -1,0 +1,291 @@
+import DuoCore
+import Foundation
+import WebRTC
+
+/// Una sesión con un viewer: RTCPeerConnection, los DataChannels control/input/motion y la autenticación.
+/// Hasta `pair.ok` no sale video ni se procesa input (seguridad.md).
+final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
+    enum State: Equatable { case negotiating, authenticating, authenticated(deviceName: String), closed(String) }
+
+    var sendSignal: ((SignalMessage) -> Void)?
+    var onState: ((State) -> Void)?
+    var pairingCode: (() -> PairingCode?)?
+
+    private(set) var state = State.negotiating { didSet { if state != oldValue { onState?(state) } } }
+    var isAuthenticated: Bool { if case .authenticated = state { return true } else { return false } }
+
+    private let factory: RTCPeerConnectionFactory
+    private let track: RTCVideoTrack
+    private let store: Store
+    private let hostName: String
+    private let maxMbps = 10.0
+    private let fps = 60
+
+    private var pc: RTCPeerConnection?
+    private var transceiver: RTCRtpTransceiver?
+    private var control: RTCDataChannel?
+    private var input: RTCDataChannel?
+    private var motion: RTCDataChannel?
+    private var iceQueue: [RTCIceCandidate] = []
+
+    private var deviceId: String?
+    private var nonce: String?
+    private var authTimer: Timer?
+    /// Un rechazo es definitivo: después de pair.denied no se procesa nada más en esta sesión.
+    private var denied = false
+
+    init(factory: RTCPeerConnectionFactory, track: RTCVideoTrack, store: Store, hostName: String) {
+        self.factory = factory
+        self.track = track
+        self.store = store
+        self.hostName = hostName
+    }
+
+    // MARK: ciclo de vida
+
+    func start() {
+        let rtc = RTCConfiguration()
+        rtc.sdpSemantics = .unifiedPlan
+        rtc.iceServers = [RTCIceServer(urlStrings: ["stun:stun.cloudflare.com:3478"])]
+        rtc.continualGatheringPolicy = .gatherContinually
+        let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+        guard let pc = factory.peerConnection(with: rtc, constraints: constraints, delegate: self) else {
+            close("no se pudo crear la conexión"); return
+        }
+        self.pc = pc
+        control = makeChannel(pc, Channels.control)
+        input = makeChannel(pc, Channels.input)
+        motion = makeChannel(pc, Channels.motion)
+
+        let tinit = RTCRtpTransceiverInit()
+        tinit.direction = .sendOnly
+        tinit.streamIds = ["screen"]
+        transceiver = pc.addTransceiver(with: track, init: tinit)
+        preferH264()
+
+        // Toda la sesión, incluida la autenticación, tiene que terminar a tiempo.
+        authTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
+            guard let self, !self.isAuthenticated else { return }
+            self.deny(.timeout)
+        }
+
+        pc.offer(for: constraints) { [weak self] sdp, err in
+            guard let self, let sdp, err == nil else { self?.close("createOffer falló"); return }
+            pc.setLocalDescription(sdp) { err in
+                DispatchQueue.main.async {
+                    if let err { self.close("setLocalDescription: \(err.localizedDescription)"); return }
+                    self.sendSignal?(.sdp(Sdp(sdp: SessionDescription(type: .offer, sdp: sdp.sdp))))
+                }
+            }
+        }
+    }
+
+    func close(_ reason: String) {
+        if case .closed = state { return }
+        authTimer?.invalidate()
+        for ch in [control, input, motion] { ch?.close() }
+        pc?.close()
+        pc = nil
+        state = .closed(reason)
+        duoLog("sesión cerrada: \(reason)")
+    }
+
+    private func makeChannel(_ pc: RTCPeerConnection, _ spec: ChannelSpec) -> RTCDataChannel? {
+        let c = RTCDataChannelConfiguration()
+        c.isNegotiated = true
+        c.channelId = spec.id
+        c.isOrdered = spec.ordered
+        if let r = spec.maxRetransmits { c.maxRetransmits = r }
+        let ch = pc.dataChannel(forLabel: spec.name, configuration: c)
+        ch?.delegate = self
+        return ch
+    }
+
+    // MARK: señalización entrante
+
+    func handle(_ msg: SignalMessage) {
+        guard let pc else { return }
+        switch msg {
+        case .sdp(let m) where m.sdp.type == .answer:
+            // Una respuesta a una oferta anterior (sesión ya reemplazada) se ignora.
+            guard pc.signalingState == .haveLocalOffer else { duoLog("respuesta fuera de lugar, ignorada"); return }
+            pc.setRemoteDescription(RTCSessionDescription(type: .answer, sdp: mungeAnswer(m.sdp.sdp))) { [weak self] err in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if let err { self.close("setRemoteDescription: \(err.localizedDescription)"); return }
+                    for c in self.iceQueue { pc.add(c) { _ in } }
+                    self.iceQueue = []
+                }
+            }
+        case .ice(let m):
+            guard !m.candidate.candidate.isEmpty else { return }
+            let c = RTCIceCandidate(sdp: m.candidate.candidate, sdpMLineIndex: Int32(m.candidate.sdpMLineIndex ?? 0),
+                                    sdpMid: m.candidate.sdpMid)
+            if pc.remoteDescription == nil { iceQueue.append(c) } else { pc.add(c) { _ in } }
+        default:
+            break
+        }
+    }
+
+    // MARK: autenticación (canal control)
+
+    private func handleControl(_ msg: ControlMessage) {
+        guard !denied else { return }
+        if isAuthenticated, case .pairResponse = msg { return } // no se re-autentica una sesión abierta
+        switch msg {
+        case .hello(let m):
+            guard m.v == Proto.protocolVersion else { deny(.version); return }
+            deviceId = m.deviceId
+            state = .authenticating
+            duoLog("hello de \(m.deviceId.prefix(8))… viewport \(Int(m.client.viewport.w))×\(Int(m.client.viewport.h)) @\(m.client.dpr)x, \(m.client.posture.rawValue)")
+            if store.device(m.deviceId) != nil {
+                sendChallenge()
+            } else {
+                // Desconocido: el pair.register viaja justo detrás del hello. Si no llega, se rechaza pronto.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                    guard let self, self.nonce == nil, !self.isAuthenticated else { return }
+                    self.deny(.unknownDevice)
+                }
+            }
+
+        case .pairRegister(let m):
+            guard m.deviceId == deviceId else { deny(.unknownDevice); return }
+            // Ya registrado con la misma clave (el teléfono no alcanzó a guardar pair.ok): solo se verifica la firma.
+            if let known = store.device(m.deviceId), known.publicKey == m.publicKey {
+                if nonce == nil { sendChallenge() } // si ya hay un desafío pendiente (por el hello), vale ese
+                return
+            }
+            guard let code = pairingCode?(), code.consume(m.code) else {
+                duoLog("pairing rechazado: código inválido o vencido"); deny(.badCode); return
+            }
+            guard let spki = Data(base64URL: m.publicKey), DuoCrypto.isValidPublicKey(spki) else {
+                deny(.badSignature); return
+            }
+            store.add(PairedDevice(deviceId: m.deviceId, name: String(m.name.prefix(60)), publicKey: m.publicKey, addedAt: Date()))
+            duoLog("dispositivo emparejado: \(m.name)")
+            sendChallenge()
+
+        case .pairResponse(let m):
+            guard let nonce, m.deviceId == deviceId, let dev = store.device(m.deviceId),
+                  let spki = Data(base64URL: dev.publicKey), let sig = Data(base64URL: m.sig) else {
+                deny(.unknownDevice); return
+            }
+            guard let hostFp = pc?.localDescription.flatMap({ DuoCrypto.fingerprint(inSDP: $0.sdp) }),
+                  let viewerFp = pc?.remoteDescription.flatMap({ DuoCrypto.fingerprint(inSDP: $0.sdp) }) else {
+                deny(.fingerprint); return
+            }
+            let message = DuoCrypto.authMessage(nonce: nonce, viewerFingerprint: viewerFp, hostFingerprint: hostFp)
+            guard DuoCrypto.verify(publicKeySPKI: spki, signatureRaw: sig, message: message) else {
+                duoLog("firma inválida de \(dev.name)"); deny(.badSignature); return
+            }
+            self.nonce = nil
+            authTimer?.invalidate()
+            store.touch(dev.deviceId)
+            sendControl(.pairOk(PairOk(hostName: hostName)))
+            applyEncodingParameters()
+            state = .authenticated(deviceName: dev.name)
+            duoLog("autenticado: \(dev.name)")
+
+        default:
+            // El resto de los mensajes de control llegan en etapas siguientes.
+            break
+        }
+    }
+
+    private func sendChallenge() {
+        let n = DuoCrypto.randomBytes(32).base64URL
+        nonce = n
+        sendControl(.pairChallenge(PairChallenge(nonce: n)))
+    }
+
+    private func deny(_ reason: PairDeniedReason) {
+        guard !denied else { return }
+        denied = true
+        nonce = nil
+        sendControl(.pairDenied(PairDenied(reason: reason)))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.close("denegado: \(reason.rawValue)") }
+    }
+
+    private func sendControl(_ msg: ControlMessage) {
+        guard let control, let data = try? JSONEncoder().encode(msg) else { return }
+        control.sendData(RTCDataBuffer(data: data, isBinary: false))
+    }
+
+    // MARK: SDP y codificación (ajustes validados en el spike de latencia)
+
+    private func preferH264() {
+        guard let transceiver else { return }
+        let caps = factory.rtpSenderCapabilities(forKind: kRTCMediaStreamTrackKindVideo).codecs
+        let h264 = caps.filter { $0.mimeType.lowercased() == "video/h264" }
+            .sorted { ($0.parameters["profile-level-id"] ?? "").hasPrefix("64") && !($1.parameters["profile-level-id"] ?? "").hasPrefix("64") }
+        let rest = caps.filter { $0.mimeType.lowercased() != "video/h264" }
+        do { try transceiver.setCodecPreferences(h264 + rest, error: ()) } catch { duoLog("setCodecPreferences: \(error)") }
+    }
+
+    /// Safari anuncia H.264 nivel 3.1 (~8 fps a resolución Retina) y libwebrtc limita a ~2.5 Mbps sin
+    /// x-google-max-bitrate: se corrigen los dos en la respuesta (spikes/README.md, corridas 2–5).
+    private func mungeAnswer(_ sdp: String) -> String {
+        var out = DuoCrypto.forceH264Level(sdp, level: "34")
+        let maxK = Int(maxMbps * 1000)
+        out = out.components(separatedBy: "\r\n").map { line in
+            line.hasPrefix("a=fmtp:") && !line.contains("apt=") ? line + ";x-google-max-bitrate=\(maxK)" : line
+        }.joined(separator: "\r\n")
+        return out
+    }
+
+    private func applyEncodingParameters() {
+        guard let sender = transceiver?.sender else { return }
+        let p = sender.parameters
+        if let e = p.encodings.first {
+            e.maxBitrateBps = NSNumber(value: Int(maxMbps * 1e6))
+            e.maxFramerate = NSNumber(value: fps)
+        }
+        p.degradationPreference = NSNumber(value: RTCDegradationPreference.maintainResolution.rawValue)
+        sender.parameters = p
+    }
+
+    // MARK: RTCDataChannelDelegate
+
+    func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {}
+
+    func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
+        let label = dataChannel.label
+        let data = buffer.data
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if label == Channels.control.name {
+                if let msg = try? JSONDecoder().decode(ControlMessage.self, from: data) { self.handleControl(msg) }
+            } else if self.isAuthenticated {
+                // input y motion: E2. Hasta entonces se descartan, y siempre antes de autenticar.
+            }
+        }
+    }
+
+    // MARK: RTCPeerConnectionDelegate
+
+    func peerConnection(_ pc: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
+        let c = IceCandidate(candidate: candidate.sdp, sdpMid: candidate.sdpMid, sdpMLineIndex: Int(candidate.sdpMLineIndex))
+        DispatchQueue.main.async { self.sendSignal?(.ice(Ice(candidate: c))) }
+    }
+
+    func peerConnection(_ pc: RTCPeerConnection, didChange newState: RTCPeerConnectionState) {
+        DispatchQueue.main.async {
+            switch newState {
+            case .failed: self.close("WebRTC falló")
+            case .closed: self.close("WebRTC cerrado")
+            case .disconnected: duoLog("WebRTC desconectado (puede recuperarse)")
+            case .connected: duoLog("WebRTC conectado")
+            default: break
+            }
+        }
+    }
+
+    func peerConnection(_ pc: RTCPeerConnection, didChange stateChanged: RTCSignalingState) {}
+    func peerConnection(_ pc: RTCPeerConnection, didAdd stream: RTCMediaStream) {}
+    func peerConnection(_ pc: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
+    func peerConnectionShouldNegotiate(_ pc: RTCPeerConnection) {}
+    func peerConnection(_ pc: RTCPeerConnection, didChange newState: RTCIceConnectionState) {}
+    func peerConnection(_ pc: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
+    func peerConnection(_ pc: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
+    func peerConnection(_ pc: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
+}

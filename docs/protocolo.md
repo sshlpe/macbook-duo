@@ -1,10 +1,10 @@
 # Protocolo
 
-Versión: **`v1`**. La fuente de verdad será un JSON Schema en `shared/protocol/`, a partir del cual se generan los tipos TS y Swift. Este documento lo define.
+Versión: **`v1`**. La fuente de verdad es [`shared/protocol/schema.json`](../shared/protocol/schema.json). `node shared/protocol/gen.mjs` genera `web/src/lib/protocol.gen.ts`, `cloud/src/protocol.gen.ts` y `host-mac/Sources/DuoCore/Protocol.gen.swift`, con las constantes compartidas (versión, info de HKDF, contexto de autenticación, ids de canales). El build de la web falla si los generados están desactualizados. Este documento explica el porqué; el schema manda en los detalles.
 
 ## 1. Señalización (WebSocket ⇄ Durable Object `Room`)
 
-Endpoint: `wss://<dominio>/signal?role=host|viewer&mac=<macId>&ts=<unix>&sig=<HMAC(roomSecret, macId|role|ts)>`. No hay cuentas: el conocimiento de `roomSecret`, obtenido por el QR, autoriza a entrar al Room. El control real lo autoriza el pairing (ver [seguridad.md](seguridad.md)).
+Endpoint: `wss://<dominio>/signal?role=host|viewer&mac=<macId>&ts=<unix>&sig=<HMAC(signalKey, macId|role|ts)>`. El host agrega la cabecera `X-Duo-Signal-Key` (ver [seguridad.md](seguridad.md#cloudflare)). No hay cuentas: el conocimiento de `roomSecret`, obtenido por el QR, autoriza a entrar al Room. El control real lo autoriza el pairing (ver [seguridad.md](seguridad.md)).
 
 El DO **no interpreta** SDP ni ICE; solo reenvía mensajes y gestiona la presencia. Formato JSON:
 
@@ -17,7 +17,8 @@ El DO **no interpreta** SDP ni ICE; solo reenvía mensajes y gestiona la presenc
 { "t": "ice",  "candidate": { /* RTCIceCandidateInit */ } }
 { "t": "bye",  "reason": "string" }
 
-// Viewer → DO (el DO lo reenvía al host)
+// Viewer → DO (el DO lo reenvía al host). El viewer lo envía cuando recibe presence con host:true y no
+// tiene una sesión en curso: es la única señal para que el Host cree una oferta (una sola por conexión).
 { "t": "join", "viewerId": "uuid" }
 
 // Cliente → Worker (HTTP): credenciales TURN efímeras
@@ -44,18 +45,20 @@ Reglas:
 ## 3. Mensajes `control`
 
 ```jsonc
-// Viewer → Host, inmediatamente tras abrir el canal
-{ "t": "hello", "v": 1,
+// Viewer → Host, inmediatamente tras abrir el canal. deviceId permite al Host decidir si desafía
+// directo (dispositivo conocido) o espera pair.register.
+{ "t": "hello", "v": 1, "deviceId": "uuid",
   "client": { "viewport": { "w": 669, "h": 902 }, "dpr": 2.8,
               "posture": "folded" | "continuous" | "unknown",
               "segments": [ { "x":0,"y":0,"w":669,"h":440 }, ... ] } }
 
 // Pairing (ver seguridad.md)
 { "t": "pair.register",  "deviceId": "uuid", "name": "iPhone Duo",
-  "publicKey": "b64 (SPKI)", "code": "123456" }            // Viewer → Host, solo la 1ª vez
+  "publicKey": "b64url (SPKI DER)", "code": "123456" }     // Viewer → Host, solo la 1ª vez, justo tras hello
 { "t": "pair.challenge", "nonce": "b64" }                 // Host → Viewer
 { "t": "pair.response",  "deviceId": "uuid", "sig": "b64" } // Viewer → Host
-{ "t": "pair.ok" } | { "t": "pair.denied", "reason": "..." }
+{ "t": "pair.ok", "hostName": "MacBook de …" }
+{ "t": "pair.denied", "reason": "version" | "unknown-device" | "bad-code" | "bad-signature" | "fingerprint" | "timeout" }
 
 // Configuración de pantalla
 { "t": "display.request", "mode": "virtual" | "mirror",

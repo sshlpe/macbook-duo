@@ -115,7 +115,7 @@ El detalle de todas las alternativas evaluadas está en [opciones.md](opciones.m
 macbook_duo/
 ├─ README.md
 ├─ docs/
-├─ host-mac/            # Xcode project (Swift)
+├─ host-mac/            # Paquete SwiftPM: DuoCore, DuoHost (.app de barra de menú) y DuoLatency
 ├─ web/                 # PWA (Vite + TS)
 ├─ cloud/               # Worker + Durable Object (wrangler)
 └─ shared/protocol/     # protocolo.md → tipos TS + Swift (fuente única: JSON Schema)
