@@ -11,6 +11,8 @@ let big: AudioBuffer[] = [];
 
 export let soundOn = localStorage.getItem("keySound") !== "0";
 export function setSound(on: boolean) { soundOn = on; localStorage.setItem("keySound", on ? "1" : "0"); }
+export let hapticOn = localStorage.getItem("keyHaptic") !== "0";
+export function setHaptic(on: boolean) { hapticOn = on; localStorage.setItem("keyHaptic", on ? "1" : "0"); }
 
 let macPlayback = false;
 /**
@@ -72,6 +74,14 @@ function ensure(): AudioContext {
   return ctx;
 }
 
+// Al salir de la app iOS deja el contexto "interrupted" y al volver resume() no siempre lo recupera (las teclas
+// quedaban mudas después de ir a Ajustes). Se cierra al salir y el próximo toque arma uno nuevo.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden" || !ctx) return;
+  void ctx.close();
+  ctx = null; small = []; big = [];
+});
+
 // iOS solo deja arrancar el audio dentro de un gesto que active la página (soltar el dedo, clic).
 function unlock() { if (!soundOn) return; const c = ensure(); if (c.state !== "running") void c.resume(); }
 for (const ev of ["touchend", "click"]) document.addEventListener(ev, unlock, { capture: true, passive: true });
@@ -80,7 +90,12 @@ for (const ev of ["touchend", "click"]) document.addEventListener(ev, unlock, { 
 export function tick(size: "small" | "big" = "small") {
   if (!soundOn) return;
   const c = ensure();
-  if (c.state !== "running") { void c.resume(); return; }
+  if (c.state !== "running") {
+    // "interrupted" (llamada, Siri, otra app con audio) sin salir de la app: también se rehace.
+    if ((c.state as string) === "interrupted") { void c.close(); ctx = null; small = []; big = []; ensure().resume(); }
+    else void c.resume();
+    return;
+  }
   const set = size === "big" ? big : small;
   const src = c.createBufferSource();
   src.buffer = set[Math.floor(Math.random() * set.length)];
@@ -92,23 +107,15 @@ export function tick(size: "small" | "big" = "small") {
 
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
-/** Vibración corta. Llamarla desde un evento que active la página (click, pointerup, touchend). */
-let lastHaptic = 0;
+// ---------- vibración ----------
+// iOS no implementa la Vibration API. Probado en el Duo (iOS 26, app instalada): un <input switch> vibra solo
+// cuando el dedo lo toca de verdad; cambiarlo desde código (label.click(), en click, pointerup o touchend) no
+// vibra. Por eso en iPhone cada tecla lleva encima un interruptor invisible (MacKeyboard, `.hz`) y haptic() no
+// hace nada. Fuera de iOS se usa navigator.vibrate.
+export const hapticByTouch = isIOS;
+
+/** Vibración corta donde se pueda hacer desde código (Android). En iPhone, ver hapticByTouch. */
 export function haptic() {
-  if (!soundOn) return;
-  // Se llama desde pointerup y desde click (no está claro cuál acepta iOS): uno solo por toque.
-  const now = performance.now();
-  if (now - lastHaptic < 120) return;
-  lastHaptic = now;
-  if (!isIOS) { navigator.vibrate?.(8); return; }
-  const label = document.createElement("label");
-  label.ariaHidden = "true";
-  label.style.display = "none";
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.setAttribute("switch", "");
-  label.appendChild(input);
-  document.head.appendChild(label);
-  label.click();
-  document.head.removeChild(label);
+  if (!hapticOn || isIOS) return;
+  navigator.vibrate?.(8);
 }

@@ -17,6 +17,10 @@
 }
 
 * { box-sizing: border-box; }
+/* Es una app, no una página: un toque largo no debe seleccionar texto ni abrir el menú de iOS (Copiar,
+   Preguntarle a Siri). Se vuelve a permitir solo donde hay texto que el usuario quiere seleccionar. */
+html { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea, .selectable { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 html, body { margin: 0; background: var(--bg); color: var(--text-1); min-height: 100%; overscroll-behavior: none; }
 /* iOS 26, app instalada: con barra de estado translúcida, la ventana de la app arranca más corta que la
    pantalla justo por el alto de la barra (869 de 951 en el Duo) y lo que esté por debajo no se dibuja, ni

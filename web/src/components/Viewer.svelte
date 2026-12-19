@@ -8,7 +8,7 @@
   import Cursor from "./Cursor.svelte";
   import MacKeyboard from "./MacKeyboard.svelte";
   import Icon from "./Icon.svelte";
-  import { haptic, setMacPlayback, soundOn, setSound, tick } from "../lib/feedback";
+  import { haptic, hapticOn, setHaptic, setMacPlayback, soundOn, setSound, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
   import { Keyboard } from "../lib/keyboard";
   import { SWIPE3, COMMANDS } from "../lib/keys";
@@ -76,6 +76,8 @@
 
   function setDeck(d: Deck) { deck = d; }
   let keySound = $state(soundOn);
+  let keyHaptic = $state(hapticOn);
+  $effect(() => setHaptic(keyHaptic));
   $effect(() => setSound(keySound));
 
   // El teclado de iOS achica la vista visible (visualViewport), no la ventana: la app se ajusta a eso.
@@ -493,7 +495,7 @@
         <!-- Pantalla completa arriba, lejos de donde se sostiene el teléfono (abajo se tocaba sin querer). -->
         <button class="sk icon" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={15} /></button>
       </div>
-      <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} /></div>
+      <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={keyHaptic} /></div>
       {#if !padBeside}
         <div class="padrow">
           <div class="side">
@@ -517,7 +519,7 @@
     <div class="clip" role="dialog" aria-label="Portapapeles">
       <div class="clip-h">Portapapeles <button class="x" onclick={() => (clipOpen = false)} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
       <div class="clip-l">Copiado en el Mac</div>
-      <div class="clip-t" class:empty={!macClip}>{macClip || "Nada todavía: copia algo en el Mac (⌘C)."}</div>
+      <div class="clip-t selectable" class:empty={!macClip}>{macClip || "Nada todavía: copia algo en el Mac (⌘C)."}</div>
       <button class="wide" disabled={!macClip} onclick={copyToPhone}>Copiar al iPhone</button>
       <div class="clip-l">Desde el iPhone</div>
       <div class="clip-b">
@@ -551,10 +553,15 @@
         <button class:on={macSound} onclick={() => setMacSound(true)}>Sí</button>
         <button class:on={!macSound} onclick={() => setMacSound(false)}>No</button>
       </div>
-      <div class="seg-label">Sonido y vibración al tocar una tecla o hacer clic</div>
+      <div class="seg-label">Sonido al tocar una tecla o hacer clic</div>
       <div class="seg">
-        <button class:on={keySound} onclick={() => { keySound = true; tick(); haptic(); }}>Sí</button>
+        <button class:on={keySound} onclick={() => { keySound = true; tick(); }}>Sí</button>
         <button class:on={!keySound} onclick={() => (keySound = false)}>No</button>
+      </div>
+      <div class="seg-label">Vibración al tocar una tecla</div>
+      <div class="seg">
+        <button class:on={keyHaptic} onclick={() => { keyHaptic = true; haptic(); }}>Sí</button>
+        <button class:on={!keyHaptic} onclick={() => (keyHaptic = false)}>No</button>
       </div>
       <div class="seg-label">Pantalla del Mac</div>
       <div class="seg">

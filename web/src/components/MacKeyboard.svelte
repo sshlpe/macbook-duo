@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { haptic, tick } from "../lib/feedback";
+  import { haptic, hapticByTouch, tick } from "../lib/feedback";
   // K2: teclado Mac español ISO dibujado en la web. Multitáctil: se puede mantener ⌘ con un dedo y tocar ⇥ con otro.
   import { onDestroy } from "svelte";
-  import { local, rectOf } from "../lib/coords";
+  import { local, rectOf, stageSize } from "../lib/coords";
   import { ROWS, type KeyDef } from "../lib/keys";
   import type { Keyboard } from "../lib/keyboard";
 
-  let { kb, version, fill = false, keyH }: { kb: Keyboard; version: number; fill?: boolean; keyH?: number } = $props();
+  /** `vibrate`: interruptor invisible sobre cada tecla (ver feedback.ts: en iOS solo vibra un toque real). */
+  let { kb, version, fill = false, keyH, vibrate = false }: { kb: Keyboard; version: number; fill?: boolean; keyH?: number; vibrate?: boolean } = $props();
 
   /** Teclas con dos símbolos (5 y %): se muestran los dos, como en un teclado físico. */
   const dual = (k: KeyDef) => !!k.base && !!k.shift && k.shift !== k.base.toUpperCase() && k.base !== " ";
@@ -20,7 +21,8 @@
   let pressed = $state<Record<number, string>>({}); // pointerId → code (para iluminar)
   let popup = $state<{ x: number; y: number; text: string } | null>(null);
   /** Menú de mantener: los caracteres de la tecla (2 → 2 " @). El dedo se desliza de lado para elegir. */
-  let menu = $state<{ x: number; y: number; w: number; opts: string[]; sel: number; pid: number } | null>(null);
+  /** `left`: borde izquierdo de la fila; `x0`/`sel0`: dónde estaba el dedo y qué opción tenía al abrirse. */
+  let menu = $state<{ left: number; y: number; w: number; opts: string[]; sel: number; sel0: number; x0: number; pid: number } | null>(null);
   const MENU_MS = 380;
   /** Opciones del menú: sin repetidos; las letras sin ⌥ útil no tienen menú (para la mayúscula está deslizar). */
   const options = (k: KeyDef) => k.alt ? [...new Set([k.base!, k.shift!, k.alt].filter(Boolean))] : [];
@@ -41,10 +43,29 @@
     return upper ? k.shift ?? k.base : k.base;
   }
 
-  function down(e: PointerEvent, k: KeyDef) {
+  /** Toque en un hueco (entre teclas, entre filas o en el borde del teclado): va a la tecla más cercana,
+   *  como en el teclado de iOS. Sin esto, escribir sin mirar perdía letras (el dedo cae en los bordes). */
+  function gap(e: PointerEvent) {
+    if ((e.target as Element).closest(".key")) return; // la tecla ya lo manejó
+    const p = local(e.clientX, e.clientY);
+    let best: HTMLElement | null = null, bestD = Infinity;
+    for (const el of (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(".key")) {
+      const r = rectOf(el);
+      const dx = Math.max(r.left - p.x, 0, p.x - (r.left + r.width));
+      const dy = Math.max(r.top - p.y, 0, p.y - (r.top + r.height));
+      const d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = el; }
+    }
+    if (!best || bestD > 24 * 24) return; // lejos de todo: no es un intento de tecla
+    const key = ROWS[Number(best.dataset.r)]?.[Number(best.dataset.c)];
+    if (key) down(e, key, best);
+  }
+
+  function down(e: PointerEvent, k: KeyDef, target?: HTMLElement) {
     e.preventDefault();
+    const el = target ?? (e.currentTarget as HTMLElement);
     tick((k.w ?? 1) >= 1.5 || k.code === "Space" ? "big" : "small");
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    el.setPointerCapture(e.pointerId); // los move/up de este dedo llegan a la tecla, aunque haya caído en un hueco
     pressed = { ...pressed, [e.pointerId]: k.code };
     const t: Press = { key: k };
     timers.set(e.pointerId, t);
@@ -54,26 +75,28 @@
       return;
     }
     if (flickable(k)) {
-      const el = e.currentTarget as HTMLElement;
       t.flick = { y0: Y(e), done: false, el };
       const opts = options(k);
       if (opts.length > 1) {
         const pid = e.pointerId;
+        const x0 = local(e.clientX, e.clientY).x;
         t.menuT = setTimeout(() => {
           if (t.flick?.done) return;
           const r = rectOf(el);
           const sel = Math.max(0, opts.indexOf(label(k) ?? ""));
           popup = null;
-          const w = Math.max(r.width, 40), half = (opts.length * w) / 2 + 4;
-          const x = Math.min(Math.max(r.left + r.width / 2, half), innerWidth - half); // las teclas de los bordes
-          menu = { x, y: r.top, w, opts, sel, pid };
+          // La opción actual queda sobre la tecla (antes la fila se centraba y bajo el dedo quedaba la del
+          // medio: en "a" se elegía "A" sin mover el dedo). Pegada a los bordes si no cabe.
+          const w = Math.max(r.width, 40), total = opts.length * w + 8;
+          const left = Math.min(Math.max(r.left + r.width / 2 - (sel + 0.5) * w - 4, 4), stageSize().w - total - 4);
+          menu = { left, y: r.top, w, opts, sel, sel0: sel, x0, pid };
           tick(); haptic();
         }, MENU_MS);
       }
     }
     else kb.press(k, true);
     if (k.base && k.base !== " " && !kb.has("meta") && !kb.has("ctrl")) {
-      const r = rectOf(e.currentTarget as HTMLElement); // el escenario puede estar girado
+      const r = rectOf(el); // el escenario puede estar girado
       popup = { x: r.left + r.width / 2, y: r.top, text: label(k) ?? "" };
     }
     if (k.repeat) {
@@ -84,10 +107,10 @@
   function move(e: PointerEvent) {
     const t = timers.get(e.pointerId);
     if (menu && menu.pid === e.pointerId) {
-      // Elegir por la posición horizontal del dedo sobre la fila de opciones (centrada en la tecla).
+      // Elegir por cuánto se desliza el dedo desde donde estaba al abrirse (una opción por celda): sin
+      // moverlo queda la letra de la tecla, aunque la fila se haya corrido por estar en un borde.
       const x = local(e.clientX, e.clientY).x;
-      const left = menu.x - (menu.opts.length * menu.w) / 2;
-      const sel = Math.min(menu.opts.length - 1, Math.max(0, Math.floor((x - left) / menu.w)));
+      const sel = Math.min(menu.opts.length - 1, Math.max(0, menu.sel0 + Math.round((x - menu.x0) / menu.w)));
       if (sel !== menu.sel) { menu = { ...menu, sel }; tick(); }
       return;
     }
@@ -103,6 +126,9 @@
     const t = timers.get(e.pointerId);
     if (!t) return;
     timers.delete(e.pointerId);
+    // Al soltar: pointerup activa la página (iOS acepta el tic ahí). El click de la tecla no siempre llega
+    // al escribir con dos pulgares, así que no basta con onclick.
+    if (e.type === "pointerup") haptic();
     clearTimeout(t.menuT);
     clearTimeout(t.hold);
     clearInterval(t.rep);
@@ -139,8 +165,8 @@
   const isDown = (k: KeyDef) => Object.values(pressed).includes(k.code);
 </script>
 
-{#snippet key(k: KeyDef, i: number, extra = "")}
-  <button class="key {modClass(k)} {extra}" class:small={k.small} class:mod={!!k.mod} class:dead={k.dead} class:space={k.code === "Space"}
+{#snippet key(k: KeyDef, i: number, j: number, extra = "")}
+  <div role="button" tabindex="-1" data-r={i} data-c={j} class="key {modClass(k)} {extra}" class:small={k.small} class:mod={!!k.mod} class:dead={k.dead} class:space={k.code === "Space"}
     class:down={isDown(k)} class:enter-low={k.code === "Enter" && i === 2} class:enter-top={k.code === "Enter" && i === 1}
     style:flex-grow={k.w ?? 1}
     onpointerdown={(e) => down(e, k)} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onclick={haptic}>
@@ -152,18 +178,19 @@
       {label(k)}
     {/if}
     {#if k.alt && kb.has("alt") === false && !k.mod && k.base && k.base.length === 1 && /[@#\\|[\]{}~]/.test(k.alt)}<sub>{k.alt}</sub>{/if}
-  </button>
+    {#if vibrate && hapticByTouch}<input class="hz" type="checkbox" switch tabindex="-1" aria-hidden="true" />{/if}
+  </div>
 {/snippet}
 
-<div class="kb" class:fill style:--kh={keyH ? `${keyH}px` : null} role="group" aria-label="Teclado Mac">
+<div class="kb" class:fill style:--kh={keyH ? `${keyH}px` : null} role="group" aria-label="Teclado Mac" onpointerdown={gap}>
   {#each KEY_ROWS as row, i (i)}
     <div class="row">
       {#each row as k, j (k.code + j)}
         {#if k.code === "ArrowUp"}
           <!-- Flechas en T invertida, como en el Mac: ↑ y ↓ apiladas a media altura entre ← y →. -->
-          <div class="vstack">{@render key(k, i, "half")}{@render key(ARROW_DOWN, i, "half")}</div>
+          <div class="vstack">{@render key(k, i, j, "half")}{@render key(ARROW_DOWN, i, row.indexOf(ARROW_DOWN), "half")}</div>
         {:else if k.code !== "ArrowDown"}
-          {@render key(k, i)}
+          {@render key(k, i, j)}
         {/if}
       {/each}
     </div>
@@ -172,7 +199,7 @@
 </div>
 
 {#if menu}
-  <div class="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+  <div class="menu" style:left="{menu.left}px" style:top="{menu.y}px">
     {#each menu.opts as o, i (i)}<span class="opt" class:sel={i === menu.sel} style:width="{menu.w}px">{o}</span>{/each}
   </div>
 {/if}
@@ -194,7 +221,11 @@
   .dual { display: flex; flex-direction: column; align-items: center; line-height: 1.05; }
   .dual .top, .dual .bot { font-size: 12px; color: #8e8e93; }
   .dual .lit { font-size: 16px; color: #f2f2f7; }
+  /* El interruptor que da la vibración: cubre la tecla, casi transparente, y recibe el toque real. Los eventos
+     suben a la tecla, que es la que escribe. (La tecla es un div: un input dentro de un <button> no es válido.) */
+  .hz { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: .01; z-index: 1; }
   .key {
+    font-family: inherit; cursor: pointer; overflow: visible;
     flex: 1 1 0; min-width: 0; height: var(--kh, 40px); padding: 0; border-radius: 8px; position: relative;
     background: linear-gradient(#3a3a3e, #333337); color: #f5f5f7; font-size: 17px; font-weight: 400; line-height: 1;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 0 rgba(0, 0, 0, .7); display: grid; place-items: center;
@@ -217,7 +248,7 @@
   sub { position: absolute; right: 4px; bottom: 3px; font-size: 9px; color: #8e8e93; }
   .dead-hint { position: absolute; right: 8px; top: -22px; font-size: 12px; color: #ffd60a; }
   .menu {
-    position: fixed; transform: translate(-50%, -110%); display: flex; padding: 4px; border-radius: 12px; z-index: 21;
+    position: fixed; transform: translateY(-110%); display: flex; padding: 4px; border-radius: 12px; z-index: 21;
     background: #4a4a4f; pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
   }
   .opt { height: 48px; display: grid; place-items: center; font-size: 24px; color: #fff; border-radius: 8px; }

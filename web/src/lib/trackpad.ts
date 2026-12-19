@@ -5,7 +5,7 @@
 // 3 y 4 dedos son E5.
 import { Momentum, PINCH_RATIO, Velocity, twoFingers, type Pointer, type Zoom } from "./pointer";
 import { swipeDir } from "./touchscreen";
-import { local } from "./coords";
+import { local, stageSize } from "./coords";
 
 /** Coordenadas del toque en el escenario (que puede estar girado; ver coords.ts). */
 const X = (e: PointerEvent) => local(e.clientX, e.clientY).x;
@@ -46,7 +46,10 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
   /** Aceleración: los movimientos lentos son precisos y los rápidos cruzan la pantalla. */
   const gain = (dx: number, dy: number, dt: number) => {
     const speed = Math.hypot(dx, dy) / Math.max(dt, 1); // px/ms
-    const base = pointer.pt.w / Math.max(el.clientWidth, 1) * 0.55; // ~media pantalla por trackpad lento
+    // Referencia fija: el lado corto del escenario (= ancho del trackpad en vertical, donde se calibró). Con el
+    // ancho del propio trackpad, en horizontal (trackpad angosto al lado del video) la ganancia salía 3–4× mayor.
+    const { w, h } = stageSize();
+    const base = pointer.pt.w / Math.max(Math.min(w, h), 1) * 0.55; // ~media pantalla por pasada lenta
     return base * Math.min(1 + speed * 1.6, 4.5);
   };
 
