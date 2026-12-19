@@ -243,9 +243,8 @@
   .key.small, .key.mod { font-size: 13px; color: #c7c7cc; }
   .key.mod { background: linear-gradient(#2b2b2e, #262629); }
   .key.down { background: #58585e; }
-  /* F y J: en un teclado físico tienen relieve para ubicarlas sin mirar. Aquí, un borde naranja (el de Claude)
-     que se ve con el rabillo del ojo, y la rayita del relieve abajo. */
-  .key.home { box-shadow: inset 0 0 0 1.5px rgba(217, 119, 87, .85), 0 1px 0 rgba(0, 0, 0, .7); }
+  /* F y J: en un teclado físico tienen relieve para ubicarlas sin mirar. Aquí, la rayita del relieve en naranja
+     (el de Claude). Un borde naranja completo distraía más de lo que ayudaba. */
   .key.home::after {
     content: ""; position: absolute; left: 50%; bottom: 4px; width: 10px; height: 2px; margin-left: -5px;
     border-radius: 1px; background: #d97757; pointer-events: none;
