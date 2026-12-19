@@ -5,6 +5,7 @@
 // Texto: sin ⌘ ni ⌃ viaja como Unicode (independiente del layout del Mac); con ⌘ o ⌃, como tecla física.
 import { codeForChar, compose, NON_TEXT, type KeyDef, type Mod } from "./keys";
 import type { Session } from "./session";
+import * as predict from "./predict";
 
 export type ModState = "off" | "sticky" | "locked" | "held";
 const MODS: Mod[] = ["meta", "shift", "alt", "ctrl", "fn"];
@@ -75,6 +76,7 @@ export class Keyboard {
     const shortcut = this.has("meta") || this.has("ctrl");
     if (NON_TEXT.has(k.code) || shortcut || !k.base) {
       if (k.code === "CapsLock") { if (down && !repeat) { this.caps = !this.caps; this.changed(); } return; }
+      if (down) this.cursorKey(k.code, shortcut);
       this.session.sendInput({ t: "key", code: k.code, down, mods: this.active() });
       if (!down) this.consume();
       return;
@@ -113,6 +115,7 @@ export class Keyboard {
   /** Texto escrito con el teclado de iOS. Con ⌘ o ⌃ activos, cada carácter es un atajo (⌘C). */
   typed(text: string) {
     if (this.has("meta") || this.has("ctrl")) {
+      predict.endWord();
       for (const ch of text) {
         const code = codeForChar(ch);
         if (!code) continue;
@@ -130,18 +133,28 @@ export class Keyboard {
 
   /** Una tecla física suelta (⌫, ⏎, flechas, esc), con los modificadores activos. */
   tap(code: string) {
+    this.cursorKey(code, this.has("meta") || this.has("ctrl"));
     const mods = this.active();
     this.session.sendInput({ t: "key", code, down: true, mods });
     this.session.sendInput({ t: "key", code, down: false, mods });
     this.consume();
   }
 
+  /** Para la predicción: ⌫ borra una letra de la palabra en curso; flechas, ⏎, atajos, etc. la terminan. */
+  private cursorKey(code: string, shortcut: boolean) {
+    if (code === "Backspace" && !shortcut) predict.backspace();
+    else predict.endWord();
+  }
+
   shortcut(keys: string[]) {
+    predict.endWord();
     this.session.sendInput({ t: "shortcut", keys });
   }
 
   private text(t: string) {
-    if (t) this.session.sendInput({ t: "text.insert", text: t });
+    if (!t) return;
+    predict.typed(t);
+    this.session.sendInput({ t: "text.insert", text: t });
   }
 
   private changed() {

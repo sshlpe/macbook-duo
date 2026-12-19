@@ -1,5 +1,6 @@
 <script lang="ts">
   import { haptic, hapticByTouch, tick } from "../lib/feedback";
+  import { LETTER, loadWords, resolve, type KeyBox } from "../lib/predict";
   // K2: teclado Mac español ISO dibujado en la web. Multitáctil: se puede mantener ⌘ con un dedo y tocar ⇥ con otro.
   import { onDestroy } from "svelte";
   import { local, rectOf, stageSize } from "../lib/coords";
@@ -43,27 +44,29 @@
     return upper ? k.shift ?? k.base : k.base;
   }
 
-  /** Toque en un hueco (entre teclas, entre filas o en el borde del teclado): va a la tecla más cercana,
-   *  como en el teclado de iOS. Sin esto, escribir sin mirar perdía letras (el dedo cae en los bordes). */
-  function gap(e: PointerEvent) {
-    if ((e.target as Element).closest(".key")) return; // la tecla ya lo manejó
+  /**
+   * Todos los toques del teclado pasan por aquí (no por la tecla que iOS dice que se tocó): la tecla se decide por
+   * coordenadas, con la corrección de puntería y la predicción (lib/predict.ts). Un toque en un hueco va a la
+   * tecla más cercana; sin esto, escribir sin mirar perdía letras.
+   */
+  function resolveDown(e: PointerEvent) {
     const p = local(e.clientX, e.clientY);
-    let best: HTMLElement | null = null, bestD = Infinity;
+    const boxes: KeyBox<{ k: KeyDef; el: HTMLElement }>[] = [];
     for (const el of (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(".key")) {
-      const r = rectOf(el);
-      const dx = Math.max(r.left - p.x, 0, p.x - (r.left + r.width));
-      const dy = Math.max(r.top - p.y, 0, p.y - (r.top + r.height));
-      const d = dx * dx + dy * dy;
-      if (d < bestD) { bestD = d; best = el; }
+      const r = Number(el.dataset.r), k = ROWS[r]?.[Number(el.dataset.c)];
+      if (!k) continue;
+      const b = rectOf(el);
+      boxes.push({ key: { k, el }, letter: !k.mod && k.base && LETTER.test(k.base) ? k.base : null, row: r, x: b.left, y: b.top, w: b.width, h: b.height });
     }
-    if (!best || bestD > 24 * 24) return; // lejos de todo: no es un intento de tecla
-    const key = ROWS[Number(best.dataset.r)]?.[Number(best.dataset.c)];
-    if (key) down(e, key, best);
+    // Letras apretadas que todavía no se escriben (se escriben al soltar): son parte de la palabra.
+    const pending = [...timers.values()].filter((t) => t.flick && !t.flick.done && t.key.base && LETTER.test(t.key.base)).map((t) => t.key.base).join("");
+    const plain = !kb.has("meta") && !kb.has("ctrl") && !kb.has("alt");
+    const hit = resolve(boxes, p.x, p.y, pending, plain);
+    if (hit) down(e, hit.key.k, hit.key.el);
   }
 
-  function down(e: PointerEvent, k: KeyDef, target?: HTMLElement) {
+  function down(e: PointerEvent, k: KeyDef, el: HTMLElement) {
     e.preventDefault();
-    const el = target ?? (e.currentTarget as HTMLElement);
     tick((k.w ?? 1) >= 1.5 || k.code === "Space" ? "big" : "small");
     el.setPointerCapture(e.pointerId); // los move/up de este dedo llegan a la tecla, aunque haya caído en un hueco
     pressed = { ...pressed, [e.pointerId]: k.code };
@@ -155,6 +158,7 @@
     kb.press(t.key, false);
   }
 
+  void loadWords();
   onDestroy(() => { for (const t of timers.values()) { clearTimeout(t.hold); clearTimeout(t.menuT); clearInterval(t.rep); } });
 
   const modClass = (k: KeyDef) => { void version; return k.mod ? kb.mods[k.mod] : k.code === "CapsLock" && kb.caps ? "locked" : "off"; };
@@ -166,10 +170,10 @@
 </script>
 
 {#snippet key(k: KeyDef, i: number, j: number, extra = "")}
-  <div role="button" tabindex="-1" data-r={i} data-c={j} class="key {modClass(k)} {extra}" class:small={k.small} class:mod={!!k.mod} class:dead={k.dead} class:space={k.code === "Space"}
+  <div role="button" tabindex="-1" data-r={i} data-c={j} class="key {modClass(k)} {extra}" class:small={k.small} class:mod={!!k.mod} class:dead={k.dead} class:space={k.code === "Space"} class:home={k.code === "KeyF" || k.code === "KeyJ"}
     class:down={isDown(k)} class:enter-low={k.code === "Enter" && i === 2} class:enter-top={k.code === "Enter" && i === 1}
     style:flex-grow={k.w ?? 1}
-    onpointerdown={(e) => down(e, k)} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onclick={haptic}>
+    onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onclick={haptic}>
     {#if k.code === "Space"}
       <span class="space-label">Español</span>
     {:else if dual(k) && !kb.has("alt")}
@@ -182,7 +186,7 @@
   </div>
 {/snippet}
 
-<div class="kb" class:fill style:--kh={keyH ? `${keyH}px` : null} role="group" aria-label="Teclado Mac" onpointerdown={gap}>
+<div class="kb" class:fill style:--kh={keyH ? `${keyH}px` : null} role="group" aria-label="Teclado Mac" onpointerdown={resolveDown}>
   {#each KEY_ROWS as row, i (i)}
     <div class="row">
       {#each row as k, j (k.code + j)}
@@ -239,6 +243,13 @@
   .key.small, .key.mod { font-size: 13px; color: #c7c7cc; }
   .key.mod { background: linear-gradient(#2b2b2e, #262629); }
   .key.down { background: #58585e; }
+  /* F y J: en un teclado físico tienen relieve para ubicarlas sin mirar. Aquí, un borde naranja (el de Claude)
+     que se ve con el rabillo del ojo, y la rayita del relieve abajo. */
+  .key.home { box-shadow: inset 0 0 0 1.5px rgba(217, 119, 87, .85), 0 1px 0 rgba(0, 0, 0, .7); }
+  .key.home::after {
+    content: ""; position: absolute; left: 50%; bottom: 4px; width: 10px; height: 2px; margin-left: -5px;
+    border-radius: 1px; background: #d97757; pointer-events: none;
+  }
   .key.sticky { background: #0a84ff; color: #fff; }
   .key.locked { background: #0a84ff; color: #fff; box-shadow: inset 0 0 0 2px #fff; }
   .key.held { background: #0060df; color: #fff; }

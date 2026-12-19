@@ -8,6 +8,7 @@
   import Cursor from "./Cursor.svelte";
   import MacKeyboard from "./MacKeyboard.svelte";
   import Icon from "./Icon.svelte";
+  import { endWord, forgetWord, PERSONAL_ACTIVE, personalWords, predictOn, resetCalibration, resetPersonal, setPredict } from "../lib/predict";
   import { haptic, hapticOn, setHaptic, setMacPlayback, soundOn, setSound, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
   import { Keyboard } from "../lib/keyboard";
@@ -76,6 +77,11 @@
 
   function setDeck(d: Deck) { deck = d; }
   let keySound = $state(soundOn);
+  let predict = $state(predictOn());
+  /** Lista de palabras aprendidas (Ajustes); null = cerrada. */
+  let myWords = $state<[string, number][] | null>(null);
+  let wipeArmed = $state(false); // "Olvidar todo" pide un segundo toque (sin diálogos del navegador)
+  $effect(() => setPredict(predict));
   let keyHaptic = $state(hapticOn);
   $effect(() => setHaptic(keyHaptic));
   $effect(() => setSound(keySound));
@@ -227,7 +233,7 @@
     kb.onChange = () => (kbVersion = kb.version);
     session.onClipboard = (t) => { if (t !== macClip) { macClip = t; clipNew = true; } };
     let pending = false;
-    pointer.onButton = (_b, down) => { if (down) { clickRing(); tick(); haptic(); } };
+    pointer.onButton = (_b, down) => { if (down) { endWord(); clickRing(); tick(); haptic(); } }; // el clic pudo mover el cursor
     pointer.onChange = () => {
       if (pending) return;
       pending = true;
@@ -529,6 +535,28 @@
       {#if clipMsg}<div class="clip-m">{clipMsg}</div>{/if}
     </div>
   {/if}
+  {#if myWords}
+    <div class="words" role="dialog" aria-label="Palabras aprendidas">
+      <div class="clip-h">Palabras aprendidas ({myWords.length})
+        <button class="x" onclick={() => (myWords = null)} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
+      <p class="words-help">Se guardan solo en este teléfono. Cuentan desde {PERSONAL_ACTIVE} usos (las grises aún no influyen). Toca × para olvidar un error.</p>
+      <div class="words-list">
+        {#each myWords as [w, n] (w)}
+          <div class="w" class:idle={n < PERSONAL_ACTIVE}><span>{w}</span><span class="n">{n}</span>
+            <button class="x" onclick={() => { forgetWord(w); myWords = personalWords(); }} aria-label="Olvidar {w}"><Icon name="close" size={12} /></button></div>
+        {:else}
+          <div class="words-help">Todavía nada: se aprenden al escribir (cada palabra, cuando escribes la siguiente).</div>
+        {/each}
+      </div>
+      <div class="words-foot">
+        <button class="danger" onclick={() => {
+          if (!wipeArmed) { wipeArmed = true; setTimeout(() => (wipeArmed = false), 3000); return; }
+          resetCalibration(); resetPersonal(); myWords = personalWords(); wipeArmed = false; tick();
+        }}>{wipeArmed ? "Toca otra vez para borrar" : "Olvidar todo"}</button>
+        <button class="primary" onclick={() => (myWords = null)}>Cerrar</button>
+      </div>
+    </div>
+  {/if}
   <input type="file" multiple hidden bind:this={fileInput} onchange={(e) => sendFiles((e.currentTarget as HTMLInputElement).files)} />
   {#if upload}
     <div class="upload" class:error={upload.error} role="status">
@@ -557,6 +585,12 @@
       <div class="seg">
         <button class:on={keySound} onclick={() => { keySound = true; tick(); }}>Sí</button>
         <button class:on={!keySound} onclick={() => (keySound = false)}>No</button>
+      </div>
+      <div class="seg-label">Ayuda al escribir (puntería y teclas según la palabra)</div>
+      <div class="seg">
+        <button class:on={predict} onclick={() => (predict = true)}>Sí</button>
+        <button class:on={!predict} onclick={() => (predict = false)}>No</button>
+        <button onclick={() => (myWords = personalWords())}>Mis palabras</button>
       </div>
       <div class="seg-label">Vibración al tocar una tecla</div>
       <div class="seg">
@@ -767,6 +801,23 @@
     box-shadow: 0 10px 40px rgba(0, 0, 0, .5);
   }
   .sheet h2 { font-size: 16px; margin: 0 0 10px; }
+  .words {
+    position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 8px; padding: 14px;
+    /* Dentro de la zona segura: con inset fijo la × quedaba bajo la barra de estado y no se podía salir. */
+    top: calc(env(safe-area-inset-top) + 8px); bottom: calc(env(safe-area-inset-bottom) + 8px);
+    left: calc(env(safe-area-inset-left) + 8px); right: calc(env(safe-area-inset-right) + 8px);
+    background: rgba(30, 30, 32, .96); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-radius: 16px;
+  }
+  .words-help { font-size: 12px; color: var(--text-3); margin: 0; }
+  .words-list { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px; align-content: start; }
+  .words .w { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; background: var(--bg-3); border-radius: 8px; font-size: 14px; }
+  .words .w span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .words .w.idle { color: var(--text-3); }
+  .words .n { font-size: 12px; color: #d97757; font-variant-numeric: tabular-nums; }
+  .words .x { padding: 4px; background: none; color: var(--text-2); }
+  .words-foot { display: flex; gap: 8px; }
+  .words-foot button { flex: 1; padding: 12px; font-size: 15px; }
+  .words-foot .danger { flex: 0 0 auto; background: var(--bg-3); }
   .seg-label { font-size: 12px; color: var(--text-3); margin: 10px 0 6px; }
   .seg { display: flex; background: var(--bg-3); border-radius: 10px; padding: 2px; }
   .seg button { flex: 1; padding: 7px 0; font-size: 14px; border-radius: 8px; background: transparent; color: var(--text-2); }
