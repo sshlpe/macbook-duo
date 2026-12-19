@@ -78,6 +78,10 @@ Reglas:
 { "t": "screenshot.new", "id": "uuid", "thumb": "b64 jpeg", "bytes": 812345 }
 { "t": "screenshot.get", "id": "uuid" }   // Viewer → Host; el archivo se envía troceado por un DataChannel temporal `file`
 
+// Sonido del Mac (E6): la pista de audio (Opus estéreo) siempre va negociada; el Host solo entrega audio
+// del sistema cuando el Viewer lo pide.
+{ "t": "audio.set", "on": true }                            // Viewer → Host
+
 // Archivos del teléfono al Mac (E5). El Viewer abre un DataChannel por archivo, label "file:<id>", confiable
 // y ordenado. En él: 1) texto {"name","size","mime"}; 2) los bytes en mensajes binarios de 64 KiB; 3) texto "end".
 // El Host lo guarda en ~/Downloads (sin sobreescribir: "foto 2.jpg") y responde por control:

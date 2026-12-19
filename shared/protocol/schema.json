@@ -186,6 +186,12 @@
       "properties": { "id": { "type": "string" } },
       "required": ["id"]
     },
+    "audio.set": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": { "on": { "type": "boolean" } },
+      "required": ["on"]
+    },
     "file.saved": {
       "x-channel": "control",
       "type": "object",

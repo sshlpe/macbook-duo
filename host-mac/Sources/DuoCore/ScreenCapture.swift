@@ -6,10 +6,13 @@ import ScreenCaptureKit
 /// el formato que VideoToolbox codifica sin conversión.
 public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     public var onFrame: ((CVPixelBuffer, Int64) -> Void)?
+    /// Audio del sistema (48 kHz, estéreo, float32 no intercalado), sin el de esta app.
+    public var onAudio: ((CMSampleBuffer) -> Void)?
     public private(set) var size = CGSize.zero
 
     private var stream: SCStream?
     private let queue = DispatchQueue(label: "duo.capture", qos: .userInteractive)
+    private let audioQueue = DispatchQueue(label: "duo.capture.audio", qos: .userInteractive)
 
     public override init() { super.init() }
 
@@ -39,9 +42,14 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         cfg.queueDepth = 4
         cfg.showsCursor = showsCursor
         cfg.colorSpaceName = CGColorSpace.sRGB
+        cfg.capturesAudio = onAudio != nil
+        cfg.sampleRate = 48000
+        cfg.channelCount = 2
+        cfg.excludesCurrentProcessAudio = true
 
         let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: cfg, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        if onAudio != nil { try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue) }
         try await stream.startCapture()
         self.stream = stream
         self.displayID = display.displayID
@@ -49,6 +57,7 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+        if type == .audio { if sb.isValid { onAudio?(sb) }; return }
         guard type == .screen, sb.isValid,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let raw = attachments.first?[.status] as? Int,

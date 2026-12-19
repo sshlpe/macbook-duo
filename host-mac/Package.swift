@@ -19,6 +19,8 @@ let package = Package(
     targets: [
         // Declaraciones de la API privada CGVirtualDisplay (pantalla virtual del tamaño del Duo, E4).
         .target(name: "CGVirtualDisplayBridge"),
+        // Header del ADM inyectable de WebRTC, que el paquete no publica para macOS (audio del Mac, E6).
+        .target(name: "WebRTCAudioShim", dependencies: [.product(name: "WebRTC", package: "WebRTC")]),
         .target(
             name: "DuoCore",
             dependencies: ["CGVirtualDisplayBridge", .product(name: "WebRTC", package: "WebRTC")],
@@ -26,7 +28,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "DuoHost",
-            dependencies: ["DuoCore", .product(name: "WebRTC", package: "WebRTC")],
+            dependencies: ["DuoCore", "WebRTCAudioShim", .product(name: "WebRTC", package: "WebRTC")],
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: rpath
         ),

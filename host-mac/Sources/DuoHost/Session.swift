@@ -13,12 +13,14 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     var pairingCode: (() -> PairingCode?)?
     /// El viewer pidió otra pantalla (E4). Lo resuelve HostController, que luego llama a `setDisplay`.
     var onDisplayRequest: ((DisplayRequest) -> Void)?
+    var onAudio: ((Bool) -> Void)?
 
     private(set) var state = State.negotiating { didSet { if state != oldValue { onState?(state) } } }
     var isAuthenticated: Bool { if case .authenticated = state { return true } else { return false } }
 
     private let factory: RTCPeerConnectionFactory
     private let track: RTCVideoTrack
+    private let audioTrack: RTCAudioTrack
     private let store: Store
     private let hostName: String
     private let maxMbps = 10.0
@@ -51,9 +53,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     /// Un rechazo es definitivo: después de pair.denied no se procesa nada más en esta sesión.
     private var denied = false
 
-    init(factory: RTCPeerConnectionFactory, track: RTCVideoTrack, store: Store, hostName: String) {
+    init(factory: RTCPeerConnectionFactory, track: RTCVideoTrack, audioTrack: RTCAudioTrack, store: Store, hostName: String) {
         self.factory = factory
         self.track = track
+        self.audioTrack = audioTrack
         self.store = store
         self.hostName = hostName
     }
@@ -78,6 +81,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         tinit.direction = .sendOnly
         tinit.streamIds = ["screen"]
         transceiver = pc.addTransceiver(with: track, init: tinit)
+        let ainit = RTCRtpTransceiverInit()
+        ainit.direction = .sendOnly
+        ainit.streamIds = ["screen"] // mismo stream que el video: el teléfono lo reproduce en el mismo <video>
+        pc.addTransceiver(with: audioTrack, init: ainit)
         preferH264()
 
         // Toda la sesión, incluida la autenticación, tiene que terminar a tiempo.
@@ -224,6 +231,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         case .stats(let m):
             rxStats = m
 
+        case .audioSet(let m):
+            guard isAuthenticated else { return }
+            onAudio?(m.on)
+
         case .clipboardSet(let m):
             guard isAuthenticated, m.text.utf8.count <= ClipboardSync.maxBytes else { return }
             clipboard.set(m.text)
@@ -350,8 +361,16 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private func mungeAnswer(_ sdp: String) -> String {
         var out = DuoCrypto.forceH264Level(sdp, level: "34")
         let maxK = Int(maxMbps * 1000)
+        // Opus: el teléfono no pide estéreo por defecto; sin stereo=1 el Mac lo mezcla a mono.
+        let opusPT = out.components(separatedBy: "\r\n").compactMap { l -> String? in
+            guard l.hasPrefix("a=rtpmap:"), l.lowercased().contains(" opus/48000") else { return nil }
+            return String(l.dropFirst(9).prefix { $0 != " " })
+        }
         out = out.components(separatedBy: "\r\n").map { line in
-            line.hasPrefix("a=fmtp:") && !line.contains("apt=") ? line + ";x-google-max-bitrate=\(maxK)" : line
+            if opusPT.contains(where: { line.hasPrefix("a=fmtp:\($0) ") }) {
+                return line + ";stereo=1;sprop-stereo=1;maxaveragebitrate=128000"
+            }
+            return line.hasPrefix("a=fmtp:") && !line.contains("apt=") ? line + ";x-google-max-bitrate=\(maxK)" : line
         }.joined(separator: "\r\n")
         return out
     }

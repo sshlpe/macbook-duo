@@ -330,6 +330,15 @@ public struct ScreenshotGet: Codable, Equatable, Sendable {
     }
 }
 
+public struct AudioSet: Codable, Equatable, Sendable {
+    public static let type = "audio.set"
+    public var t: String = "audio.set"
+    public var on: Bool
+    public init(on: Bool) {
+        self.on = on
+    }
+}
+
 public struct FileSaved: Codable, Equatable, Sendable {
     public static let type = "file.saved"
     public var t: String = "file.saved"
@@ -617,6 +626,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
     case capabilities(Capabilities)
     case screenshotNew(ScreenshotNew)
     case screenshotGet(ScreenshotGet)
+    case audioSet(AudioSet)
     case fileSaved(FileSaved)
     case fileError(FileError)
     case clipboardChanged(ClipboardChanged)
@@ -641,6 +651,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case "capabilities": self = .capabilities(try Capabilities(from: decoder))
         case "screenshot.new": self = .screenshotNew(try ScreenshotNew(from: decoder))
         case "screenshot.get": self = .screenshotGet(try ScreenshotGet(from: decoder))
+        case "audio.set": self = .audioSet(try AudioSet(from: decoder))
         case "file.saved": self = .fileSaved(try FileSaved(from: decoder))
         case "file.error": self = .fileError(try FileError(from: decoder))
         case "clipboard.changed": self = .clipboardChanged(try ClipboardChanged(from: decoder))
@@ -665,6 +676,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case .capabilities(let m): try m.encode(to: encoder)
         case .screenshotNew(let m): try m.encode(to: encoder)
         case .screenshotGet(let m): try m.encode(to: encoder)
+        case .audioSet(let m): try m.encode(to: encoder)
         case .fileSaved(let m): try m.encode(to: encoder)
         case .fileError(let m): try m.encode(to: encoder)
         case .clipboardChanged(let m): try m.encode(to: encoder)

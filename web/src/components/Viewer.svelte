@@ -9,7 +9,7 @@
   import MacKeyboard from "./MacKeyboard.svelte";
   import Icon from "./Icon.svelte";
   import { disableLock, enableLock, lockPref, lockSupported } from "../lib/lock";
-  import { haptic, soundOn, setSound, tick } from "../lib/feedback";
+  import { haptic, setMacPlayback, soundOn, setSound, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
   import { Keyboard } from "../lib/keyboard";
   import { SWIPE3, COMMANDS } from "../lib/keys";
@@ -243,7 +243,8 @@
     session.onStream = (s) => {
       if (!video) return;
       video.srcObject = s;
-      if (s) video.play().catch(() => {});
+      // Reconexión con el sonido ya activo: si iOS no deja seguir con sonido, se vuelve a mudo hasta otro toque.
+      if (s) video.play().catch(() => { if (video && !video.muted) { video.muted = true; soundLive = false; void video.play().catch(() => {}); } });
       if (!s) cursor = { ...cursor, visible: false };
     };
     session.start();
@@ -300,6 +301,34 @@
       if (paste) setTimeout(() => (clipOpen = false), 600);
     } catch { clipMsg = "iOS no dejó leer el portapapeles"; }
   }
+
+  // ---- sonido del Mac (E6) ----
+  // iOS solo deja reproducir con sonido dentro de un toque: se activa en ajustes y, al reabrir la app, con el
+  // primer toque en la pantalla. Hasta entonces el video sigue mudo y el Mac no manda audio.
+  let macSound = $state(localStorage.getItem("macAudio") === "1");
+  let soundLive = false;
+  function unmute() {
+    if (!macSound || soundLive || !video || !connected) return;
+    video.muted = false;
+    setMacPlayback(true);
+    video.play().then(() => { soundLive = true; session.setAudio(true); })
+      .catch(() => { if (video) video.muted = true; setMacPlayback(false); });
+  }
+  function setMacSound(on: boolean) {
+    macSound = on;
+    localStorage.setItem("macAudio", on ? "1" : "0");
+    if (on) { unmute(); return; }
+    soundLive = false;
+    if (video) video.muted = true;
+    setMacPlayback(false);
+    session.setAudio(false);
+  }
+  $effect(() => {
+    const h = () => unmute();
+    document.addEventListener("touchend", h, true);
+    document.addEventListener("click", h, true);
+    return () => { document.removeEventListener("touchend", h, true); document.removeEventListener("click", h, true); };
+  });
 
   // ---- bloqueo con Face ID ----
   let faceId = $state(lockPref() === "on");
@@ -531,6 +560,11 @@
 
       <button class="wide" onclick={() => { sheet = false; pickFiles(); }}>Subir fotos o archivos al Mac</button>
 
+      <div class="seg-label">Sonido del Mac en el teléfono</div>
+      <div class="seg">
+        <button class:on={macSound} onclick={() => setMacSound(true)}>Sí</button>
+        <button class:on={!macSound} onclick={() => setMacSound(false)}>No</button>
+      </div>
       {#if lockSupported()}
         <div class="seg-label">Pedir Face ID al abrir</div>
         <div class="seg">

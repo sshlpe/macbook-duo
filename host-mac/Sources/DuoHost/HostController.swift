@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.pwr_mgt
 import ServiceManagement
 import CoreGraphics
 import DuoCore
@@ -14,6 +15,11 @@ final class HostController: NSObject, NSMenuDelegate {
     private let source: RTCVideoSource
     private let capturer: RTCVideoCapturer
     private let track: RTCVideoTrack
+    /// Sonido del Mac: el ADM de WebRTC recibe el audio del sistema en vez del micrófono.
+    private let audioDevice = SystemAudioDevice()
+    private let audioTrack: RTCAudioTrack
+    /// Mientras hay sesión el Mac no se duerme ni apaga la pantalla (si no, el video se corta).
+    private var sleepAssertion: IOPMAssertionID = 0
     private let capture = ScreenCapture()
     private var signaling: SignalingClient!
     private var session: Session?
@@ -39,7 +45,12 @@ final class HostController: NSObject, NSMenuDelegate {
         RTCInitFieldTrialDictionary(["WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:\(maxMs)"])
         duoLog("playout-delay: 0–\(maxMs) ms")
         factory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(),
-                                           decoderFactory: RTCDefaultVideoDecoderFactory())
+                                           decoderFactory: RTCDefaultVideoDecoderFactory(), audioDevice: audioDevice)
+        // Sin el procesamiento de voz (eco, ruido, ganancia): es audio del sistema, no un micrófono.
+        let off = ["googEchoCancellation": "false", "googAutoGainControl": "false", "googNoiseSuppression": "false",
+                   "googHighpassFilter": "false"]
+        audioTrack = factory.audioTrack(with: factory.audioSource(with: RTCMediaConstraints(mandatoryConstraints: off, optionalConstraints: nil)),
+                                        trackId: "audio")
         source = factory.videoSource(forScreenCast: true)
         capturer = RTCVideoCapturer(delegate: source)
         track = factory.videoTrack(with: source, trackId: "screen")
@@ -57,6 +68,10 @@ final class HostController: NSObject, NSMenuDelegate {
             guard let self, self.capturing else { return }
             let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pb), rotation: ._0, timeStampNs: ns)
             self.source.capturer(self.capturer, didCapture: frame)
+        }
+        capture.onAudio = { [weak self] sb in
+            guard let self, self.capturing else { return }
+            self.audioDevice.push(sb)
         }
 
         signaling = SignalingClient(server: server, identity: store.identity)
@@ -92,7 +107,8 @@ final class HostController: NSObject, NSMenuDelegate {
 
     private func startSession() {
         session?.close("reemplazada por una conexión nueva")
-        let s = Session(factory: factory, track: track, store: store, hostName: hostName)
+        let s = Session(factory: factory, track: track, audioTrack: audioTrack, store: store, hostName: hostName)
+        s.onAudio = { [weak self] on in self?.audioDevice.enabled = on; duoLog("audio del Mac: \(on ? "activado" : "desactivado")") }
         s.sendSignal = { [weak self] m in self?.signaling.send(m) }
         s.pairingCode = { [weak self] in self?.pairingCode }
         s.onDisplayRequest = { [weak self, weak s] r in
@@ -124,6 +140,7 @@ final class HostController: NSObject, NSMenuDelegate {
     /// Al autenticar, el viewer manda enseguida su `display.request`. Se le da un momento para no capturar
     /// primero la pantalla real a 2940×1912 y cambiar a la virtual un segundo después.
     private func startCapture() {
+        keepAwake(true)
         displayApplied = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.session?.isAuthenticated == true, !self.displayApplied, !self.displayBusy else { return }
@@ -131,7 +148,24 @@ final class HostController: NSObject, NSMenuDelegate {
         }
     }
 
+    /// Pantalla encendida y Mac despierto mientras hay sesión (como caffeinate -d). Sin esto, el reposo por
+    /// inactividad corta el video y el teléfono ya no puede volver a conectar hasta despertar el Mac a mano.
+    private func keepAwake(_ on: Bool) {
+        if on, sleepAssertion == 0 {
+            let r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                                                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                                "MacBook Duo: sesión activa desde el teléfono" as CFString, &sleepAssertion)
+            duoLog(r == kIOReturnSuccess ? "reposo: bloqueado mientras dure la sesión" : "reposo: no se pudo bloquear (\(r))")
+        } else if !on, sleepAssertion != 0 {
+            IOPMAssertionRelease(sleepAssertion)
+            sleepAssertion = 0
+            duoLog("reposo: liberado")
+        }
+    }
+
     private func stopCapture() {
+        keepAwake(false)
+        audioDevice.enabled = false
         capturing = false
         pendingDisplay = nil
         displayApplied = false

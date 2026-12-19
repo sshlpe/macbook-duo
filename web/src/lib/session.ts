@@ -267,6 +267,7 @@ export class Session {
         }
         this.setPhase({ kind: "connected", hostName: msg.hostName ?? this.pairing.hostName });
         this.startStats();
+        if (this.audioWanted) this.sendControl({ t: "audio.set", on: true });
         break;
       case "display.state":
         this.onDisplay(msg);
@@ -293,6 +294,13 @@ export class Session {
         this.ws?.close(1000);
         break;
     }
+  }
+
+  /** Sonido del Mac: se recuerda para pedirlo de nuevo en cada reconexión. */
+  private audioWanted = false;
+  setAudio(on: boolean) {
+    this.audioWanted = on;
+    this.sendControl({ t: "audio.set", on });
   }
 
   /** Pone texto en el portapapeles del Mac; con paste, además pulsa ⌘V. */

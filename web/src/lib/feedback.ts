@@ -10,10 +10,21 @@ let buf: AudioBuffer | null = null;
 export let soundOn = localStorage.getItem("keySound") !== "0";
 export function setSound(on: boolean) { soundOn = on; localStorage.setItem("keySound", on ? "1" : "0"); }
 
+let macPlayback = false;
+/**
+ * Con el sonido del Mac activo la sesión pasa a "playback": si no, el modo silencio lo apagaría y otra app
+ * con música lo cortaría. Sin él se vuelve a "ambient" (el tic de las teclas no molesta).
+ */
+export function setMacPlayback(on: boolean) {
+  macPlayback = on;
+  const nav = navigator as Navigator & { audioSession?: { type: string } };
+  if (nav.audioSession) nav.audioSession.type = on ? "playback" : "ambient";
+}
+
 function ensure(): AudioContext {
   if (ctx) return ctx;
   const nav = navigator as Navigator & { audioSession?: { type: string } };
-  if (nav.audioSession) nav.audioSession.type = "ambient";
+  if (nav.audioSession && !macPlayback) nav.audioSession.type = "ambient";
   ctx = new AudioContext();
   // ~18 ms: un golpe de ruido muy amortiguado más un tono de 1.8 kHz, parecido al teclado de iOS.
   const sr = ctx.sampleRate, n = Math.round(sr * 0.018);
