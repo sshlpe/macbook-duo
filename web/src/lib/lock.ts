@@ -17,9 +17,9 @@ export function lockSupported(): boolean {
   return typeof PublicKeyCredential !== "undefined" && !!navigator.credentials;
 }
 
-export function lockPref(): "on" | "off" | "unset" {
-  const v = localStorage.getItem(PREF);
-  return v === "1" && localStorage.getItem(CRED) ? "on" : v === "0" ? "off" : "unset";
+/** Obligatorio: "on" si ya hay credencial; si no, "unset" (se pide activarlo antes de conectar). */
+export function lockPref(): "on" | "unset" {
+  return localStorage.getItem(PREF) === "1" && localStorage.getItem(CRED) ? "on" : "unset";
 }
 
 /** Crea la credencial (pide Face ID una vez). Debe llamarse desde un toque: iOS lo exige. */

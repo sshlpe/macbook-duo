@@ -7,7 +7,7 @@
   import { disableLock, lockPref, lockSupported, RELOCK_MS } from "./lib/lock";
 
   // Bloqueo (Face ID): mientras está bloqueada no se monta el visor, así que no hay conexión con el Mac.
-  let locked = $state(lockSupported() && lockPref() !== "off");
+  let locked = $state(lockSupported()); // obligatorio donde el navegador lo soporta
   let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }

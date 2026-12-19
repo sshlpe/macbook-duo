@@ -8,7 +8,6 @@
   import Cursor from "./Cursor.svelte";
   import MacKeyboard from "./MacKeyboard.svelte";
   import Icon from "./Icon.svelte";
-  import { disableLock, enableLock, lockPref, lockSupported } from "../lib/lock";
   import { haptic, setMacPlayback, soundOn, setSound, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
   import { Keyboard } from "../lib/keyboard";
@@ -330,17 +329,6 @@
     return () => { document.removeEventListener("touchend", h, true); document.removeEventListener("click", h, true); };
   });
 
-  // ---- bloqueo con Face ID ----
-  let faceId = $state(lockPref() === "on");
-  let lockMsg = $state("");
-  async function setFaceId(on: boolean) {
-    lockMsg = "";
-    if (on === faceId) return;
-    if (!on) { disableLock(); faceId = false; return; }
-    try { await enableLock(); faceId = true; }
-    catch (e) { lockMsg = (e as Error).name === "NotAllowedError" ? "Se canceló." : (e as Error).message; }
-  }
-
   // ---- archivos al Mac (E5): el selector de iOS (Fotos, cámara, Archivos) → ~/Downloads ----
   let fileInput = $state<HTMLInputElement>();
   let upload = $state<{ text: string; pct?: number; error?: boolean } | null>(null);
@@ -558,21 +546,11 @@
     <div class="sheet" role="dialog">
       <h2>{pairing.hostName}</h2>
 
-      <button class="wide" onclick={() => { sheet = false; pickFiles(); }}>Subir fotos o archivos al Mac</button>
-
       <div class="seg-label">Sonido del Mac en el teléfono</div>
       <div class="seg">
         <button class:on={macSound} onclick={() => setMacSound(true)}>Sí</button>
         <button class:on={!macSound} onclick={() => setMacSound(false)}>No</button>
       </div>
-      {#if lockSupported()}
-        <div class="seg-label">Pedir Face ID al abrir</div>
-        <div class="seg">
-          <button class:on={faceId} onclick={() => setFaceId(true)}>Sí</button>
-          <button class:on={!faceId} onclick={() => setFaceId(false)}>No</button>
-        </div>
-        {#if lockMsg}<div class="seg-label">{lockMsg}</div>{/if}
-      {/if}
       <div class="seg-label">Sonido y vibración al tocar una tecla o hacer clic</div>
       <div class="seg">
         <button class:on={keySound} onclick={() => { keySound = true; tick(); haptic(); }}>Sí</button>
@@ -600,6 +578,8 @@
         </div>
       {/if}
 
+      <details class="diag">
+      <summary>Detalles de conexión</summary>
       <dl>
         <dt>Estado</dt><dd>{connected ? "Conectado" : message}</dd>
         {#if hasPosture}<dt>Modo</dt><dd>{MODE_NAMES[mode]}</dd>{/if}
@@ -614,6 +594,7 @@
           <dt>Envío (Mac)</dt><dd>{stats.tx?.fps != null ? `${Math.round(stats.tx.fps)} fps · encode ${(stats.tx.encodeMs ?? 0).toFixed(1)} ms · ${stats.tx.limitedBy ?? "?"}` : "—"}</dd>
         {/if}
       </dl>
+      </details>
       <div class="actions">
         {#if connected}<button onclick={disconnect}>Desconectar</button>{:else}<button onclick={retry}>Reconectar</button>{/if}
         <button class="danger" onclick={forget}>Olvidar este Mac</button>
@@ -786,6 +767,8 @@
   dt { color: var(--text-3); }
   dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
   .actions { display: flex; flex-direction: column; gap: 8px; }
-  .sheet .wide { width: 100%; padding: 10px; font-size: 14px; border-radius: 10px; background: #0a84ff; color: #fff; margin-bottom: 4px; }
+  .diag { margin: 14px 0 12px; }
+  .diag summary { font-size: 13.5px; color: var(--text-3); cursor: pointer; }
+  .diag dl { margin-top: 10px; }
   .danger { color: var(--red); }
 </style>

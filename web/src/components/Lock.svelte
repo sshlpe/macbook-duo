@@ -1,7 +1,7 @@
 <script lang="ts">
   // Pantalla de bloqueo: Face ID antes de conectar con el Mac. La primera vez se ofrece activarlo.
   import { onMount } from "svelte";
-  import { disableLock, enableLock, unlock } from "../lib/lock";
+  import { enableLock, unlock } from "../lib/lock";
 
   let { offer, hostName, onUnlocked, onRepair }: { offer: boolean; hostName: string; onUnlocked: () => void; onRepair: () => void } = $props();
   let busy = $state(false);
@@ -31,7 +31,6 @@
     busy = false;
   }
 
-  function skip() { disableLock(); onUnlocked(); }
 
   // Al abrir se intenta directo; si iOS pide un toque, queda el botón.
   onMount(() => { if (!offer) tryUnlock(); });
@@ -43,9 +42,8 @@
   </svg>
   {#if offer}
     <h1>Protege el acceso a tu Mac</h1>
-    <p>Pide Face ID (o el código del teléfono) al abrir MacBook Duo, y al volver tras más de 5 minutos fuera.</p>
+    <p>MacBook Duo pide Face ID (o el código del teléfono) al abrir, y al volver tras más de 5 minutos fuera.</p>
     <button class="primary" disabled={busy} onclick={activate}>Activar Face ID</button>
-    <button class="link" disabled={busy} onclick={skip}>Ahora no</button>
   {:else}
     <h1>MacBook Duo</h1>
     <p>{hostName}</p>
