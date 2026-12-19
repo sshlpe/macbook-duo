@@ -23,7 +23,11 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private let audioTrack: RTCAudioTrack
     private let store: Store
     private let hostName: String
-    private let maxMbps = 10.0
+    // Margen para las ráfagas (Mission Control, cambio de escritorio): con tope 10 la estimación se quedaba en
+    // ~6 Mbps y un cuadro grande tardaba ~150 ms en llegar, lo que inflaba el buffer del teléfono (2026-12-19).
+    private let maxMbps = 25.0
+    private let minMbps = 1.5
+    private let startMbps = 8.0
     private let fps = 60
 
     private var pc: RTCPeerConnection?
@@ -48,7 +52,11 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private(set) var viewportPx: CGSize?
     /// Lo último que reportó el teléfono (jitter buffer, decode, descartados) y los contadores del envío.
     private var rxStats: Stats?
-    private var prevTx: (frames: Double, encode: Double, huge: Double, bytes: Double, key: Double, t: Date)?
+    private var prevTx: (frames: Double, encode: Double, huge: Double, bytes: Double, key: Double, qp: Double, sent: Double, cap: Int, t: Date)?
+    /// Cuadros que entregó la captura (HostController): si son muchos más que los encodados, el cuello está
+    /// en el encoder o en el control de tasa, no en la captura.
+    var capturedFrames: () -> Int = { 0 }
+    private let latencyMarker = LatencyMarker()
     private var lastCursor: (x: Double, y: Double, shape: String)?
     /// Un rechazo es definitivo: después de pair.denied no se procesa nada más en esta sesión.
     private var denied = false
@@ -120,6 +128,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         statsTimer?.invalidate()
         for f in files.values { f.cancel("sesión cerrada") }
         clipboard.stop()
+        latencyMarker.handle(LatencyProbe(id: 0, phase: .stop), display: 0) // si la sesión se corta a mitad de prueba
         files = [:]
         injector?.releaseAll() // nunca dejar un botón ni una tecla apretados en el Mac
         keys.releaseAll()
@@ -237,6 +246,15 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard isAuthenticated else { return }
             onDisplayRequest?(m)
 
+        case .latencyProbe(let m):
+            guard isAuthenticated, let inj = injector else { return }
+            sendControl(.latencyAck(LatencyAck(id: m.id, size: Double(LatencyMarker.size))))
+            latencyMarker.handle(m, display: inj.displayID)
+
+        case .latencyReport(let m):
+            duoLog(String(format: "latencia (%@): total %.0f ms p50 · %.0f ms p90 · red ida y vuelta %.0f ms · %d pruebas, %d perdidas",
+                          m.mode, m.totalP50, m.totalP90, m.netP50, m.n, m.lost))
+
         case .stats(let m):
             rxStats = m
 
@@ -282,6 +300,11 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard let self else { return }
             var out: [String: NSObject]?
             for s in report.statistics.values where s.type == "outbound-rtp" && (s.values["kind"] as? String) == "video" { out = s.values }
+            // Estimación de ancho de banda de la ruta elegida (lo que el control de congestión cree que cabe).
+            var bwe: Double?
+            if let t = report.statistics.values.first(where: { $0.type == "transport" }),
+               let pid = t.values["selectedCandidatePairId"] as? String,
+               let v = report.statistics[pid]?.values["availableOutgoingBitrate"] as? NSNumber { bwe = v.doubleValue / 1e6 }
             let relayed = Self.isRelayed(report)
             if relayed != self.relayed {
                 DispatchQueue.main.async {
@@ -294,7 +317,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard let o = out else { return }
             func num(_ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
             let now = Date()
-            let cur = (frames: num("framesEncoded"), encode: num("totalEncodeTime"), huge: num("hugeFramesSent"), bytes: num("bytesSent"), key: num("keyFramesEncoded"), t: now)
+            let cur = (frames: num("framesEncoded"), encode: num("totalEncodeTime"), huge: num("hugeFramesSent"), bytes: num("bytesSent"),
+                       key: num("keyFramesEncoded"), qp: num("qpSum"), sent: num("framesSent"), cap: self.capturedFrames(), t: now)
+            let target = num("targetBitrate") / 1e6
             let limited = o["qualityLimitationReason"] as? String ?? "?"
             let encoder = o["encoderImplementation"] as? String
             DispatchQueue.main.async {
@@ -307,11 +332,13 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
                 let mbps = (cur.bytes - p.bytes) * 8 / dt / 1e6
                 let huge = Int(cur.huge - p.huge)
                 let keys = Int(cur.key - p.key)
+                let capFps = Double(cur.cap - p.cap) / dt
+                let qp = frames > 0 ? (cur.qp - p.qp) / frames : 0
                 self.sendControl(.stats(Stats(fps: fps, kbps: mbps * 1000, encoder: encoder, encodeMs: encodeMs, limitedBy: limited)))
                 guard fps >= 5 || huge > 0 || keys > 0 else { return } // pantalla quieta: nada que registrar
                 let rx = self.rxStats
                 func f(_ v: Double?, _ d: Int = 0) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "–" }
-                duoLog("tx \(f(fps)) fps · encode \(f(encodeMs, 1)) ms · \(f(mbps, 1)) Mbps · \(limited)\(huge > 0 ? " · \(huge) enormes" : "")\(keys > 0 ? " · \(keys) keyframes" : "")"
+                duoLog("cap \(f(capFps)) fps · qp \(f(qp)) · objetivo \(f(target, 1)) · bwe \(f(bwe, 1)) Mbps · tx \(f(fps)) fps · encode \(f(encodeMs, 1)) ms · \(f(mbps, 1)) Mbps · \(limited)\(huge > 0 ? " · \(huge) enormes" : "")\(keys > 0 ? " · \(keys) keyframes" : "")"
                     + " | rx \(f(rx?.fps)) fps · buffer \(f(rx?.jitterMs)) ms · decode \(f(rx?.decodeMs, 1)) ms · descartados \(f(rx?.dropped)) · rtt \(f(rx?.rttMs)) ms")
             }
         }
@@ -385,6 +412,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private func mungeAnswer(_ sdp: String) -> String {
         var out = DuoCrypto.forceH264Level(sdp, level: "34")
         let maxK = Int(maxMbps * 1000)
+        let minK = Int(min(minMbps, relayMaxMbps) * 1000), startK = Int(startMbps * 1000)
         // Opus: el teléfono no pide estéreo por defecto; sin stereo=1 el Mac lo mezcla a mono.
         let opusPT = out.components(separatedBy: "\r\n").compactMap { l -> String? in
             guard l.hasPrefix("a=rtpmap:"), l.lowercased().contains(" opus/48000") else { return nil }
@@ -394,7 +422,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             if opusPT.contains(where: { line.hasPrefix("a=fmtp:\($0) ") }) {
                 return line + ";stereo=1;sprop-stereo=1;maxaveragebitrate=128000"
             }
-            return line.hasPrefix("a=fmtp:") && !line.contains("apt=") ? line + ";x-google-max-bitrate=\(maxK)" : line
+            // Piso y arranque: con la pantalla quieta la estimación de ancho de banda decae, y el primer cuadro al
+            // volver el movimiento salía con muy poco bitrate (borroso) mientras la estimación volvía a subir.
+            return line.hasPrefix("a=fmtp:") && !line.contains("apt=")
+                ? line + ";x-google-max-bitrate=\(maxK);x-google-min-bitrate=\(minK);x-google-start-bitrate=\(startK)" : line
         }.joined(separator: "\r\n")
         return out
     }

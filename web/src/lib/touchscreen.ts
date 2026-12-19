@@ -10,7 +10,7 @@
 //   Como un trackpad (2+ dedos):
 //     2 dedos: tap = clic secundario · deslizar = scroll de la ventana (con inercia; horizontal = atrás/adelante)
 //     3–4 dedos: escritorios, Mission Control… (E5)
-import { Momentum, PINCH_RATIO, Velocity, twoFingers, type Pointer, type Zoom } from "./pointer";
+import { Momentum, Velocity, twoFingers, type Pointer, type Zoom } from "./pointer";
 import { local, stageSize } from "./coords";
 
 /** Coordenadas del toque en el escenario (que puede estar girado; ver coords.ts). */
@@ -21,6 +21,10 @@ const SLOP = 10;             // px: moverse más que esto ya no es un tap
 const HOLD_MS = 350;
 const MULTI_TAP_MS = 300;
 const MULTI_TAP_RADIUS = 22;
+/** px de movimiento (avance del centro o cambio de separación) antes de decidir entre scroll y pellizco. */
+const DECIDE_PX = 12;
+/** Pellizco si la separación de los dedos cambia al menos esta fracción de lo que avanza su centro. */
+const PINCH_VS_TRAVEL = 0.7;
 const EDGE = 24;              // cerca del borde de la pantalla, iOS tiene sus gestos
 
 export interface TouchscreenView {
@@ -173,9 +177,16 @@ export function touchscreen(el: HTMLElement, pointer: Pointer, view: Touchscreen
         vel.add(f.cx, f.cy, now);
         const k = view.ptPerPx();
         if (!twoKind) {
-          // Se decide una vez: pellizco si cambia la distancia entre los dedos; si se deslizan, scroll.
-          if (d0 && Math.abs(f.d / d0 - 1) > PINCH_RATIO) { twoKind = "pinch"; dPrev = f.d; return; }
-          if (Math.hypot(f.cx - c0.x, f.cy - c0.y) <= SLOP) return;
+          // Se decide una vez, cuando ya hubo movimiento claro. Antes ganaba el primer umbral cruzado y el del
+          // pellizco era relativo (8 %): con los dedos juntos para hacer scroll (~40 px) bastaban 3 px de
+          // temblor entre ellos para hacer zoom. Ahora se compara cuánto cambia la separación de los dedos con
+          // cuánto avanza su centro: en un scroll la separación casi no cambia (< ~30 % del avance); en un
+          // pellizco cambia tanto o más que el avance, aunque un dedo se mueva más que el otro o la mano se
+          // corra (no se exige que vayan en sentidos opuestos: al cerrar los dedos eso fallaba).
+          const travel = Math.hypot(f.cx - c0.x, f.cy - c0.y);
+          const spread = Math.abs(f.d - d0);
+          if (Math.max(travel, spread) < DECIDE_PX) return;
+          if (spread >= 8 && spread > travel * PINCH_VS_TRAVEL) { twoKind = "pinch"; dPrev = f.d; return; }
           twoKind = "scroll";
           moveCursorTo(f.cx, f.cy); // macOS manda el scroll a la ventana bajo el cursor
           pointer.scroll((f.cx - c0.x) * k, (f.cy - c0.y) * k, "began");
@@ -251,10 +262,20 @@ export function touchscreen(el: HTMLElement, pointer: Pointer, view: Touchscreen
     reset();
   };
 
+  // Dedos fantasma (ver trackpad.ts): sin dedos sobre la pantalla según iOS, lo que quede en `touches` sobra.
+  let ghostT: ReturnType<typeof setTimeout> | undefined;
+  const touchEnd = (e: TouchEvent) => {
+    if (e.targetTouches.length > 0) return;
+    clearTimeout(ghostT);
+    ghostT = setTimeout(() => { for (const id of [...touches.keys()]) cancel({ pointerId: id } as PointerEvent); }, 80);
+  };
+
   el.addEventListener("pointerdown", down);
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", up);
   el.addEventListener("pointercancel", cancel);
+  el.addEventListener("touchend", touchEnd, { passive: true });
+  el.addEventListener("touchcancel", touchEnd, { passive: true });
   return () => {
     clearHold();
     momentum.stop();
@@ -262,5 +283,8 @@ export function touchscreen(el: HTMLElement, pointer: Pointer, view: Touchscreen
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
     el.removeEventListener("pointercancel", cancel);
+    el.removeEventListener("touchend", touchEnd);
+    el.removeEventListener("touchcancel", touchEnd);
+    clearTimeout(ghostT);
   };
 }

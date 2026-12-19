@@ -172,6 +172,31 @@
       },
       "required": ["mode", "px", "uiScale", "fps"]
     },
+    "latency.probe": {
+      "x-channel": "control",
+      "description": "teléfono → host: prueba de latencia de punta a punta. start muestra un cuadro negro en la esquina de arriba a la izquierda de la pantalla transmitida, flip lo pone blanco (id impar) o negro (id par), stop lo quita. El host contesta cada uno con latency.ack.",
+      "type": "object",
+      "properties": { "id": { "type": "integer" }, "phase": { "enum": ["start", "flip", "stop"] } },
+      "required": ["id", "phase"]
+    },
+    "latency.ack": {
+      "x-channel": "control",
+      "description": "host → teléfono: recibió la prueba id (mide la ida y vuelta de la red).",
+      "type": "object",
+      "properties": { "id": { "type": "integer" }, "size": { "type": "number", "description": "lado del cuadro en puntos" } },
+      "required": ["id", "size"]
+    },
+    "latency.report": {
+      "x-channel": "control",
+      "description": "teléfono → host: resultado de la prueba, para el log del Mac.",
+      "type": "object",
+      "properties": {
+        "n": { "type": "integer" }, "lost": { "type": "integer" },
+        "totalP50": { "type": "number" }, "totalP90": { "type": "number" },
+        "netP50": { "type": "number" }, "mode": { "type": "string" }
+      },
+      "required": ["n", "lost", "totalP50", "totalP90", "netP50", "mode"]
+    },
     "display.list": {
       "x-channel": "control",
       "description": "host → teléfono: los monitores del Mac, al autenticar y cada vez que cambian (se conecta o desconecta uno).",

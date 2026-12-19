@@ -194,10 +194,28 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
     }
   };
 
+  // Dedos fantasma: si iOS no manda pointerup ni pointercancel (el sistema se quedó con el toque), el dedo
+  // seguía en `touches` y el siguiente toque de un dedo contaba como dos (scroll pegado). Cuando iOS dice que
+  // ya no queda ningún dedo sobre el trackpad, lo que siga en `touches` es fantasma. Se espera un poco porque
+  // pointerup puede llegar después de touchend.
+  let ghostT: ReturnType<typeof setTimeout> | undefined;
+  const touchEnd = (e: TouchEvent) => {
+    if (e.targetTouches.length > 0) return;
+    clearTimeout(ghostT);
+    ghostT = setTimeout(() => {
+      if (!touches.size) return;
+      for (const id of [...touches.keys()]) cancel({ pointerId: id } as PointerEvent);
+    }, 80);
+  };
+  const lost = (e: PointerEvent) => { if (touches.has(e.pointerId)) cancel(e); };
+
   el.addEventListener("pointerdown", down);
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", up);
   el.addEventListener("pointercancel", cancel);
+  el.addEventListener("lostpointercapture", lost);
+  el.addEventListener("touchend", touchEnd, { passive: true });
+  el.addEventListener("touchcancel", touchEnd, { passive: true });
   return () => {
     momentum.stop();
     clearHold();
@@ -205,5 +223,9 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
     el.removeEventListener("pointercancel", cancel);
+    el.removeEventListener("lostpointercapture", lost);
+    el.removeEventListener("touchend", touchEnd);
+    el.removeEventListener("touchcancel", touchEnd);
+    clearTimeout(ghostT);
   };
 }

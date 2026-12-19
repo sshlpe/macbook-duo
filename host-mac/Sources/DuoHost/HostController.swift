@@ -48,7 +48,7 @@ final class HostController: NSObject, NSMenuDelegate {
         let maxMs = UserDefaults.standard.object(forKey: "playoutMaxMs") as? Int ?? 40
         RTCInitFieldTrialDictionary(["WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:\(maxMs)"])
         duoLog("playout-delay: 0–\(maxMs) ms")
-        factory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(),
+        factory = RTCPeerConnectionFactory(encoderFactory: LowLatencyEncoderFactory(),
                                            decoderFactory: RTCDefaultVideoDecoderFactory(), audioDevice: audioDevice)
         // Sin el procesamiento de voz (eco, ruido, ganancia): es audio del sistema, no un micrófono.
         let off = ["googEchoCancellation": "false", "googAutoGainControl": "false", "googNoiseSuppression": "false",
@@ -122,6 +122,7 @@ final class HostController: NSObject, NSMenuDelegate {
         let s = Session(factory: factory, track: track, audioTrack: audioTrack, store: store, hostName: hostName, iceServers: iceServers)
         s.onAudio = { [weak self] on in self?.audioDevice.enabled = on; duoLog("audio del Mac: \(on ? "activado" : "desactivado")") }
         s.sendSignal = { [weak self] m in self?.signaling.send(m) }
+        s.capturedFrames = { [weak self] in self?.capture.framesDelivered ?? 0 }
         s.pairingCode = { [weak self] in self?.pairingCode }
         s.onDisplayRequest = { [weak self, weak s] r in
             guard let self, let s, s === self.session else { return }

@@ -166,6 +166,32 @@ export interface DisplayRequest {
   target?: number;
 }
 
+export type LatencyProbePhase = "start" | "flip" | "stop";
+/** teléfono → host: prueba de latencia de punta a punta. start muestra un cuadro negro en la esquina de arriba a la izquierda de la pantalla transmitida, flip lo pone blanco (id impar) o negro (id par), stop lo quita. El host contesta cada uno con latency.ack. */
+export interface LatencyProbe {
+  t: "latency.probe";
+  id: number;
+  phase: LatencyProbePhase;
+}
+
+/** host → teléfono: recibió la prueba id (mide la ida y vuelta de la red). */
+export interface LatencyAck {
+  t: "latency.ack";
+  id: number;
+  size: number;
+}
+
+/** teléfono → host: resultado de la prueba, para el log del Mac. */
+export interface LatencyReport {
+  t: "latency.report";
+  n: number;
+  lost: number;
+  totalP50: number;
+  totalP90: number;
+  netP50: number;
+  mode: string;
+}
+
 /** host → teléfono: los monitores del Mac, al autenticar y cada vez que cambian (se conecta o desconecta uno). */
 export interface DisplayList {
   t: "display.list";
@@ -335,8 +361,8 @@ export interface ReleaseAll {
 
 export type SignalMessage = Presence | Turn | Join | Sdp | Ice | Bye;
 export const SIGNAL_TYPES = ["presence","turn","join","sdp","ice","bye"] as const;
-export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | DisplayList | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
-export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","display.list","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
+export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | LatencyProbe | LatencyAck | LatencyReport | DisplayList | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
+export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","latency.probe","latency.ack","latency.report","display.list","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
 export type InputMessage = PointerSync | Button | Key | TextInsert | Shortcut | SysKey | Gesture | Action | ReleaseAll;
 export const INPUT_TYPES = ["pointer.sync","button","key","text.insert","shortcut","sysKey","gesture","action","release.all"] as const;
 export type MotionMessage = Move | MoveTo | Scroll;

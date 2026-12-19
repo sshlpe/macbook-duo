@@ -9,6 +9,9 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Audio del sistema (48 kHz, estéreo, float32 no intercalado), sin el de esta app.
     public var onAudio: ((CMSampleBuffer) -> Void)?
     public private(set) var size = CGSize.zero
+    /// Cuadros entregados desde el arranque (para las estadísticas: captura vs encode). Se escribe en la cola
+    /// de captura y se lee aproximado desde otra; para un contador de diagnóstico basta.
+    public private(set) var framesDelivered = 0
 
     private var stream: SCStream?
     private let queue = DispatchQueue(label: "duo.capture", qos: .userInteractive)
@@ -68,6 +71,7 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         // PTS de ScreenCaptureKit en el reloj del host (mach), el mismo que usa libwebrtc.
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         let ns = pts.isValid ? Int64(CMTimeGetSeconds(pts) * 1e9) : Int64(CACurrentMediaTime() * 1e9)
+        framesDelivered += 1
         onFrame?(pb, ns)
     }
 

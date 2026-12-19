@@ -3,6 +3,7 @@
   import { Session, type Phase, type Stats } from "../lib/session";
   import type { Pairing } from "../lib/pairing";
   import type { MacDisplay } from "../lib/protocol.gen";
+  import { measureLatency, type LatencyResult } from "../lib/latency";
   import { Pointer, clamp, type Zoom } from "../lib/pointer";
   import { trackpad } from "../lib/trackpad";
   import { touchscreen } from "../lib/touchscreen";
@@ -62,6 +63,19 @@
   /** Monitor elegido en espejo: el guardado si sigue conectado, si no el principal. */
   const mirrorTarget = $derived(macDisplays.find((d) => d.id === displayTarget) ?? macDisplays.find((d) => d.main));
   let screenPicker = $state(false);
+  // Prueba de latencia (lib/latency.ts).
+  let lat = $state<{ done: number; total: number; result?: LatencyResult; error?: string } | null>(null);
+  async function runLatency() {
+    sheet = false;
+    lat = { done: 0, total: 20 };
+    try {
+      const mode = displayState?.mode === "virtual" ? "a la medida" : (macDisplays.find((d) => d.id === displayState?.id)?.name ?? "espejo");
+      const result = await measureLatency(session, video!, displayState?.w ?? 0, mode, (done, total) => { if (lat) lat = { ...lat, done, total }; });
+      lat = { done: 20, total: 20, result };
+    } catch (e) {
+      lat = { done: 0, total: 20, error: (e as Error).message };
+    }
+  }
   function chooseDisplay(id: number | "virtual") {
     tick();
     if (id === "virtual") displayPref = "virtual";
@@ -616,6 +630,26 @@
       {#if clipMsg}<div class="clip-m">{clipMsg}</div>{/if}
     </div>
   {/if}
+  {#if lat}
+    <div class="clip" role="dialog" aria-label="Latencia">
+      <div class="clip-h">Latencia de punta a punta
+        {#if lat.result || lat.error}<button class="x" onclick={() => (lat = null)} aria-label="Cerrar"><Icon name="close" size={16} /></button>{/if}</div>
+      {#if lat.error}
+        <div class="clip-m">{lat.error}</div>
+      {:else if lat.result}
+        {@const r = lat.result}
+        {#if r.n}
+          <div class="lat-big">{Math.round(r.totalP50)} ms <span>mediana · peor {Math.round(r.totalP90)} ms (p90)</span></div>
+          <div class="clip-l">Red (ida y vuelta): {Math.round(r.netP50)} ms · Mac + video + teléfono: {Math.round(r.totalP50 - r.netP50)} ms</div>
+          <div class="clip-l">{r.n} pruebas{r.lost ? `, ${r.lost} sin ver el cambio` : ""}. Quedó también en el log del Mac.</div>
+        {:else}
+          <div class="clip-m">No se vio ningún cambio en {r.lost} pruebas.</div>
+        {/if}
+      {:else}
+        <div class="clip-l">Midiendo… {lat.done}/{lat.total}. Verás un cuadro parpadear arriba a la izquierda del Mac.</div>
+      {/if}
+    </div>
+  {/if}
   {#if screenPicker}
     <div class="clip picker" role="dialog" aria-label="Pantalla del Mac">
       <div class="clip-h">Pantalla del Mac <button class="x" onclick={() => (screenPicker = false)} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
@@ -718,6 +752,8 @@
         <button class:on={keyHaptic} onclick={() => { keyHaptic = true; haptic(); }}>Sí</button>
         <button class:on={!keyHaptic} onclick={() => (keyHaptic = false)}>No</button>
       </div>
+      <div class="seg-label">Diagnóstico</div>
+      <div class="seg"><button onclick={runLatency} disabled={!connected || !!(lat && !lat.result && !lat.error)}>Medir latencia</button></div>
       <div class="seg-label">Pantalla del Mac</div>
       <div class="seg">
         {@render displayOptions()}
@@ -987,6 +1023,8 @@
     left: calc(env(safe-area-inset-left) + 8px); right: calc(env(safe-area-inset-right) + 8px);
     background: rgba(30, 30, 32, .96); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-radius: 16px;
   }
+  .lat-big { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .lat-big span { font-size: 13px; font-weight: 400; color: var(--text-2); }
   .words-help { font-size: 12px; color: var(--text-3); margin: 0; }
   .words-list { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px; align-content: start; }
   .words .w { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; background: var(--bg-3); border-radius: 8px; font-size: 14px; }

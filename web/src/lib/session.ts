@@ -36,6 +36,8 @@ export class Session {
   onDisplay: (d: DisplayState) => void = () => {};
   /** Monitores del Mac (al conectar y cuando se conecta o desconecta uno). */
   onDisplays: (d: MacDisplay[]) => void = () => {};
+  /** Prueba de latencia (lib/latency.ts): el host recibió la prueba id. */
+  onLatencyAck: (id: number) => void = () => {};
   onCursor: (c: Cursor) => void = () => {};
   /** Texto nuevo en el portapapeles del Mac. */
   onClipboard: (text: string) => void = () => {};
@@ -289,6 +291,9 @@ export class Session {
       case "display.list":
         this.onDisplays(msg.displays);
         break;
+      case "latency.ack":
+        this.onLatencyAck(msg.id);
+        break;
       case "cursor":
         this.onCursor(msg);
         break;
@@ -323,6 +328,11 @@ export class Session {
   /** Pone texto en el portapapeles del Mac; con paste, además pulsa ⌘V. */
   setClipboard(text: string, paste: boolean) {
     this.sendControl({ t: "clipboard.set", text, paste });
+  }
+
+  latencyProbe(id: number, phase: "start" | "flip" | "stop") { this.sendControl({ t: "latency.probe", id, phase }); }
+  latencyReport(r: { n: number; lost: number; totalP50: number; totalP90: number; netP50: number; mode: string }) {
+    this.sendControl({ t: "latency.report", ...r });
   }
 
   /** Pide al Host la pantalla con la forma del área de video (E4). Solo con la sesión autenticada. */

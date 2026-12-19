@@ -288,6 +288,56 @@ public struct DisplayRequest: Codable, Equatable, Sendable {
     }
 }
 
+public enum LatencyProbePhase: String, Codable, Equatable, Sendable {
+    case start = "start"
+    case flip = "flip"
+    case stop = "stop"
+}
+
+/// teléfono → host: prueba de latencia de punta a punta. start muestra un cuadro negro en la esquina de arriba a la izquierda de la pantalla transmitida, flip lo pone blanco (id impar) o negro (id par), stop lo quita. El host contesta cada uno con latency.ack.
+public struct LatencyProbe: Codable, Equatable, Sendable {
+    public static let type = "latency.probe"
+    public var t: String = "latency.probe"
+    public var id: Int
+    public var phase: LatencyProbePhase
+    public init(id: Int, phase: LatencyProbePhase) {
+        self.id = id
+        self.phase = phase
+    }
+}
+
+/// host → teléfono: recibió la prueba id (mide la ida y vuelta de la red).
+public struct LatencyAck: Codable, Equatable, Sendable {
+    public static let type = "latency.ack"
+    public var t: String = "latency.ack"
+    public var id: Int
+    public var size: Double
+    public init(id: Int, size: Double) {
+        self.id = id
+        self.size = size
+    }
+}
+
+/// teléfono → host: resultado de la prueba, para el log del Mac.
+public struct LatencyReport: Codable, Equatable, Sendable {
+    public static let type = "latency.report"
+    public var t: String = "latency.report"
+    public var n: Int
+    public var lost: Int
+    public var totalP50: Double
+    public var totalP90: Double
+    public var netP50: Double
+    public var mode: String
+    public init(n: Int, lost: Int, totalP50: Double, totalP90: Double, netP50: Double, mode: String) {
+        self.n = n
+        self.lost = lost
+        self.totalP50 = totalP50
+        self.totalP90 = totalP90
+        self.netP50 = netP50
+        self.mode = mode
+    }
+}
+
 /// host → teléfono: los monitores del Mac, al autenticar y cada vez que cambian (se conecta o desconecta uno).
 public struct DisplayList: Codable, Equatable, Sendable {
     public static let type = "display.list"
@@ -676,6 +726,9 @@ public enum ControlMessage: Codable, Equatable, Sendable {
     case pairOk(PairOk)
     case pairDenied(PairDenied)
     case displayRequest(DisplayRequest)
+    case latencyProbe(LatencyProbe)
+    case latencyAck(LatencyAck)
+    case latencyReport(LatencyReport)
     case displayList(DisplayList)
     case displayState(DisplayState)
     case streamKeyframe(StreamKeyframe)
@@ -702,6 +755,9 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case "pair.ok": self = .pairOk(try PairOk(from: decoder))
         case "pair.denied": self = .pairDenied(try PairDenied(from: decoder))
         case "display.request": self = .displayRequest(try DisplayRequest(from: decoder))
+        case "latency.probe": self = .latencyProbe(try LatencyProbe(from: decoder))
+        case "latency.ack": self = .latencyAck(try LatencyAck(from: decoder))
+        case "latency.report": self = .latencyReport(try LatencyReport(from: decoder))
         case "display.list": self = .displayList(try DisplayList(from: decoder))
         case "display.state": self = .displayState(try DisplayState(from: decoder))
         case "stream.keyframe": self = .streamKeyframe(try StreamKeyframe(from: decoder))
@@ -728,6 +784,9 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case .pairOk(let m): try m.encode(to: encoder)
         case .pairDenied(let m): try m.encode(to: encoder)
         case .displayRequest(let m): try m.encode(to: encoder)
+        case .latencyProbe(let m): try m.encode(to: encoder)
+        case .latencyAck(let m): try m.encode(to: encoder)
+        case .latencyReport(let m): try m.encode(to: encoder)
         case .displayList(let m): try m.encode(to: encoder)
         case .displayState(let m): try m.encode(to: encoder)
         case .streamKeyframe(let m): try m.encode(to: encoder)
