@@ -39,6 +39,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private var cursorTimer: Timer?
     private var statsTimer: Timer?
     private var files: [String: FileReceiver] = [:]
+    private lazy var clipboard = ClipboardSync { [weak self] text in
+        self?.sendControl(.clipboardChanged(ClipboardChanged(text: text)))
+    }
     /// Pantalla del teléfono en píxeles (del hello): tope de la captura si el viewer no pide pantalla.
     private(set) var viewportPx: CGSize?
     /// Lo último que reportó el teléfono (jitter buffer, decode, descartados) y los contadores del envío.
@@ -100,6 +103,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         cursorTimer?.invalidate()
         statsTimer?.invalidate()
         for f in files.values { f.cancel("sesión cerrada") }
+        clipboard.stop()
         files = [:]
         injector?.releaseAll() // nunca dejar un botón ni una tecla apretados en el Mac
         keys.releaseAll()
@@ -211,6 +215,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             startInput()
             prevTx = nil
             statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.pollStats() }
+            clipboard.start()
 
         case .displayRequest(let m):
             guard isAuthenticated else { return }
@@ -218,6 +223,12 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
 
         case .stats(let m):
             rxStats = m
+
+        case .clipboardSet(let m):
+            guard isAuthenticated, m.text.utf8.count <= ClipboardSync.maxBytes else { return }
+            clipboard.set(m.text)
+            duoLog("portapapeles: \(m.text.count) caracteres del teléfono\(m.paste == true ? ", pegados" : "")")
+            if m.paste == true { keys.handle(.shortcut(Shortcut(keys: ["meta", "KeyV"]))) }
 
         default:
             // El resto de los mensajes de control llegan en etapas siguientes.

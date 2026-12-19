@@ -33,6 +33,8 @@ export class Session {
   onStats: (s: Stats) => void = () => {};
   onDisplay: (d: DisplayState) => void = () => {};
   onCursor: (c: Cursor) => void = () => {};
+  /** Texto nuevo en el portapapeles del Mac. */
+  onClipboard: (text: string) => void = () => {};
 
   private ws: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
@@ -245,6 +247,9 @@ export class Session {
       case "cursor":
         this.onCursor(msg);
         break;
+      case "clipboard.changed":
+        this.onClipboard(msg.text);
+        break;
       case "file.saved":
         this.uploads.get(msg.id)?.ok(msg.name);
         break;
@@ -261,6 +266,11 @@ export class Session {
         this.ws?.close(1000);
         break;
     }
+  }
+
+  /** Pone texto en el portapapeles del Mac; con paste, además pulsa ⌘V. */
+  setClipboard(text: string, paste: boolean) {
+    this.sendControl({ t: "clipboard.set", text, paste });
   }
 
   /** Pide al Host la pantalla con la forma del área de video (E4). Solo con la sesión autenticada. */

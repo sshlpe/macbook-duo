@@ -365,8 +365,10 @@ public struct ClipboardSet: Codable, Equatable, Sendable {
     public static let type = "clipboard.set"
     public var t: String = "clipboard.set"
     public var text: String
-    public init(text: String) {
+    public var paste: Bool?
+    public init(text: String, paste: Bool? = nil) {
         self.text = text
+        self.paste = paste
     }
 }
 

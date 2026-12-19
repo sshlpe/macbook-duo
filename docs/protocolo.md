@@ -85,8 +85,8 @@ Reglas:
 { "t": "file.error", "id": "uuid", "reason": "..." }        // Host → Viewer
 
 // Portapapeles (solo texto en v1)
-{ "t": "clipboard.changed", "text": "..." }                 // Host → Viewer
-{ "t": "clipboard.set", "text": "..." }                     // Viewer → Host
+{ "t": "clipboard.changed", "text": "..." }                 // Host → Viewer: al conectar y cada vez que cambia (máx. 256 KiB)
+{ "t": "clipboard.set", "text": "...", "paste": true }      // Viewer → Host; paste: además pulsa ⌘V
 
 // Cursor (el Host envía la forma y la posición para dibujarlo en el cliente, sin esperar al video)
 { "t": "cursor", "x": 0.42, "y": 0.18, "shape": "arrow" | "ibeam" | "hand" | ... }

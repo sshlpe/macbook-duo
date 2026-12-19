@@ -223,6 +223,7 @@
     pointer = new Pointer(session);
     kb = new Keyboard(session);
     kb.onChange = () => (kbVersion = kb.version);
+    session.onClipboard = (t) => { if (t !== macClip) { macClip = t; clipNew = true; } };
     let pending = false;
     pointer.onButton = (_b, down) => { if (down) { clickRing(); tick(); haptic(); } };
     pointer.onChange = () => {
@@ -276,6 +277,28 @@
   ];
   const shortcutRow = SHORTCUTS.map((s) => ({ ...s, cmd: COMMANDS.find((c) => c.id === s.id)! })).filter((s) => s.cmd);
   function runShortcut(keys: string[]) { tick(); haptic(); kb.shortcut(keys); }
+
+  // ---- portapapeles (E5) ----
+  // Lo que se copia en el Mac llega solo y marca el botón; pasarlo al iPhone necesita un toque, porque Safari
+  // solo deja escribir en el portapapeles dentro de un gesto. Leer el del iPhone muestra el globo "Pegar" de iOS.
+  let macClip = $state("");
+  let clipNew = $state(false);
+  let clipOpen = $state(false);
+  let clipMsg = $state("");
+  function openClip() { tick(); clipOpen = !clipOpen; clipNew = false; clipMsg = ""; }
+  async function copyToPhone() {
+    try { await navigator.clipboard.writeText(macClip); clipMsg = "Copiado en el iPhone"; }
+    catch { clipMsg = "iOS no dejó copiar: intenta de nuevo"; }
+  }
+  async function pasteToMac(paste: boolean) {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) { clipMsg = "El portapapeles del iPhone no tiene texto"; return; }
+      session.setClipboard(text, paste);
+      clipMsg = paste ? "Pegado en el Mac" : "Copiado en el Mac";
+      if (paste) setTimeout(() => (clipOpen = false), 600);
+    } catch { clipMsg = "iOS no dejó leer el portapapeles"; }
+  }
 
   // ---- archivos al Mac (E5): el selector de iOS (Fotos, cámara, Archivos) → ~/Downloads ----
   let fileInput = $state<HTMLInputElement>();
@@ -434,7 +457,10 @@
         {/each}
         <button class="sk" onclick={() => { tick(); palette = true; }} aria-label="Todos los atajos"><span>⌘ Más</span></button>
         <!-- En horizontal el trackpad va al lado de la pantalla: subir viene aquí. -->
-        {#if padBeside}<button class="sk icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={15} /></button>{/if}
+        {#if padBeside}
+          <button class="sk icon" class:new={clipNew} onclick={openClip} aria-label="Portapapeles"><Icon name="paste" size={15} /></button>
+          <button class="sk icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={15} /></button>
+        {/if}
         <!-- Pantalla completa arriba, lejos de donde se sostiene el teléfono (abajo se tocaba sin querer). -->
         <button class="sk icon" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={15} /></button>
       </div>
@@ -447,6 +473,8 @@
           </div>
           <div class="pad" bind:this={padEl}><span>Trackpad</span></div>
           <div class="side">
+            <button class="round" class:new={clipNew} onclick={openClip} aria-label="Portapapeles"><Icon name="paste" size={20} /></button>
+            <span class="cap">Copiar</span>
             <button class="round" onclick={() => { tick(); sheet = true; }} aria-label="Ajustes"><Icon name="gear" size={20} /></button>
             <span class="cap">Ajustes</span>
           </div>
@@ -455,6 +483,20 @@
     </div>
   {:else if connected}
     <button class="kb-fab" onclick={() => { tick(); setDeck("kbpad"); }} aria-label="Mostrar teclado y trackpad"><Icon name="kbpad" size={22} /></button>
+  {/if}
+  {#if clipOpen}
+    <div class="clip" role="dialog" aria-label="Portapapeles">
+      <div class="clip-h">Portapapeles <button class="x" onclick={() => (clipOpen = false)} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
+      <div class="clip-l">Copiado en el Mac</div>
+      <div class="clip-t" class:empty={!macClip}>{macClip || "Nada todavía: copia algo en el Mac (⌘C)."}</div>
+      <button class="wide" disabled={!macClip} onclick={copyToPhone}>Copiar al iPhone</button>
+      <div class="clip-l">Desde el iPhone</div>
+      <div class="clip-b">
+        <button class="wide" onclick={() => pasteToMac(true)}>Pegar en el Mac</button>
+        <button class="wide alt" onclick={() => pasteToMac(false)}>Solo copiar</button>
+      </div>
+      {#if clipMsg}<div class="clip-m">{clipMsg}</div>{/if}
+    </div>
   {/if}
   <input type="file" multiple hidden bind:this={fileInput} onchange={(e) => sendFiles((e.currentTarget as HTMLInputElement).files)} />
   {#if upload}
@@ -589,6 +631,29 @@
   }
   .round:active { background: #58585e; }
   .side { gap: 4px; }
+  .side .cap + .round { margin-top: 10px; }
+  .round.new, .sk.new { position: relative; }
+  .round.new::after, .sk.new::after {
+    content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: #0a84ff;
+  }
+  .clip {
+    position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 16px); transform: translateX(-50%); z-index: 25;
+    width: min(92%, 420px); padding: 14px; border-radius: 18px; display: flex; flex-direction: column; gap: 8px;
+    background: rgba(30, 30, 32, .94); backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px); box-shadow: 0 10px 40px rgba(0, 0, 0, .6);
+  }
+  .clip-h { display: flex; justify-content: space-between; align-items: center; font-size: 16px; font-weight: 600; }
+  .clip-h .x { padding: 4px; background: none; color: var(--text-2); }
+  .clip-l { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+  .clip-t {
+    max-height: 96px; overflow: auto; padding: 8px 10px; border-radius: 10px; background: var(--bg-3); font-size: 14px;
+    white-space: pre-wrap; word-break: break-word; -webkit-user-select: text; user-select: text;
+  }
+  .clip-t.empty { color: var(--text-3); }
+  .clip-b { display: flex; gap: 8px; }
+  .clip .wide { width: 100%; padding: 10px; font-size: 15px; border-radius: 10px; background: #0a84ff; color: #fff; }
+  .clip .wide:disabled { opacity: .4; }
+  .clip .wide.alt { background: #3a3a3c; }
+  .clip-m { font-size: 13px; color: var(--text-2); text-align: center; }
   .cap { font-size: 10px; color: var(--text-3); }
   .kbwrap { flex: 0 0 auto; }
   /* En vertical el teclado se lleva ~72 % del alto de los controles y el trackpad el resto (mín. 96 px). */

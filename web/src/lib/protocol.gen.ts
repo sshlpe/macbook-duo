@@ -206,6 +206,7 @@ export interface ClipboardChanged {
 export interface ClipboardSet {
   t: "clipboard.set";
   text: string;
+  paste?: boolean;
 }
 
 export interface Cursor {

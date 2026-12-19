@@ -207,7 +207,7 @@
     "clipboard.set": {
       "x-channel": "control",
       "type": "object",
-      "properties": { "text": { "type": "string" } },
+      "properties": { "text": { "type": "string" }, "paste": { "type": "boolean" } },
       "required": ["text"]
     },
     "cursor": {
