@@ -11,7 +11,7 @@
   import { haptic, soundOn, setSound, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
   import { Keyboard } from "../lib/keyboard";
-  import { SWIPE3 } from "../lib/keys";
+  import { SWIPE3, COMMANDS } from "../lib/keys";
   import { detectMode, foldPosition, hasPosture, onModeChange, type Mode } from "../lib/layout";
   import { rectOf, setRotation, stageTransform, type Rotation } from "../lib/coords";
 
@@ -269,6 +269,14 @@
   });
   onDestroy(() => session?.stop());
 
+  // ---- fila de atajos sobre el teclado (reemplaza la barra "⌘ Atajos") ----
+  const SHORTCUTS: { id: string; label: string }[] = [
+    { id: "spotlight", label: "Buscar" }, { id: "mission", label: "Ventanas" }, { id: "app-switch", label: "Apps" },
+    { id: "undo", label: "Deshacer" }, { id: "redo", label: "Rehacer" },
+  ];
+  const shortcutRow = SHORTCUTS.map((s) => ({ ...s, cmd: COMMANDS.find((c) => c.id === s.id)! })).filter((s) => s.cmd);
+  function runShortcut(keys: string[]) { tick(); haptic(); kb.shortcut(keys); }
+
   // ---- archivos al Mac (E5): el selector de iOS (Fotos, cámara, Archivos) → ~/Downloads ----
   let fileInput = $state<HTMLInputElement>();
   let upload = $state<{ text: string; pct?: number; error?: boolean } | null>(null);
@@ -420,13 +428,30 @@
   {#if connected && deck !== "full"}
     <div class="deck">
       <div class="kbar">
-        <button onclick={() => (palette = true)}>⌘ Atajos</button>
-        <span class="grow"></span>
-        <button class="hide" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={16} /></button>
-        <button class="hide" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={16} /></button>
+        <button class="sk esc" onclick={() => runShortcut(["Escape"])}>esc</button>
+        {#each shortcutRow as s (s.id)}
+          <button class="sk" onclick={() => runShortcut(s.cmd.keys)} aria-label={s.cmd.title}><Icon name={s.cmd.icon} size={14} /><span>{s.label}</span></button>
+        {/each}
+        <button class="sk" onclick={() => { tick(); palette = true; }} aria-label="Todos los atajos"><span>⌘ Más</span></button>
+        <!-- En horizontal el trackpad va al lado de la pantalla: subir viene aquí. -->
+        {#if padBeside}<button class="sk icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={15} /></button>{/if}
+        <!-- Pantalla completa arriba, lejos de donde se sostiene el teléfono (abajo se tocaba sin querer). -->
+        <button class="sk icon" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={15} /></button>
       </div>
       <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} /></div>
-      {#if !padBeside}<div class="pad" bind:this={padEl}><span>Trackpad</span></div>{/if}
+      {#if !padBeside}
+        <div class="padrow">
+          <div class="side">
+            <button class="round" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={20} /></button>
+            <span class="cap">Subir</span>
+          </div>
+          <div class="pad" bind:this={padEl}><span>Trackpad</span></div>
+          <div class="side">
+            <button class="round" onclick={() => { tick(); sheet = true; }} aria-label="Ajustes"><Icon name="gear" size={20} /></button>
+            <span class="cap">Ajustes</span>
+          </div>
+        </div>
+      {/if}
     </div>
   {:else if connected}
     <button class="kb-fab" onclick={() => { tick(); setDeck("kbpad"); }} aria-label="Mostrar teclado y trackpad"><Icon name="kbpad" size={22} /></button>
@@ -543,13 +568,32 @@
   /* Con el teclado de iOS abierto o un teclado acoplado, la pantalla toma el espacio que quede. */
   /* Con el teclado de iOS arriba, el trackpad (si está activo) queda como una franja: sirve para el hover. */
   /* Con el teclado de iOS arriba, la zona segura inferior la ocupa el teclado: sin relleno extra. */
-  .kbar { display: flex; gap: 6px; padding: 0 4px; }
-  .kbar button { padding: 5px 10px; font-size: 13px; font-weight: 500; border-radius: 8px; background: #1f1f22; color: var(--text-2); }
-  .kbar .grow { flex: 1; }
+  /* Fila de atajos: teclas del mismo estilo que el teclado, con ícono y nombre corto. */
+  .kbar { display: flex; gap: 4px; padding: 0 4px; }
+  .kbar .sk {
+    flex: 1 1 0; min-width: 0; height: 32px; padding: 0 4px; display: flex; align-items: center; justify-content: center; gap: 4px;
+    border-radius: 8px; background: linear-gradient(#2b2b2e, #262629); color: #c7c7cc; font-size: 11.5px; font-weight: 500;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 1px 0 rgba(0, 0, 0, .7); white-space: nowrap; overflow: hidden;
+  }
+  .kbar .sk span { overflow: hidden; text-overflow: ellipsis; }
+  .kbar .sk.esc { flex: .7 1 0; font-size: 13px; }
+  .kbar .sk.icon { flex: .6 1 0; }
+  .kbar .sk:active { background: #58585e; }
+  /* Trackpad con columnas de botones a los lados (subir, pantalla completa, ajustes). */
+  .padrow { flex: 1; min-height: 96px; display: flex; gap: 10px; align-items: stretch; }
+  .padrow .pad { min-height: 0; }
+  .side { flex: 0 0 48px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; }
+  .round {
+    width: 46px; height: 46px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: #c7c7cc;
+    background: linear-gradient(#2e2e32, #262629); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 2px rgba(0, 0, 0, .6);
+  }
+  .round:active { background: #58585e; }
+  .side { gap: 4px; }
+  .cap { font-size: 10px; color: var(--text-3); }
   .kbwrap { flex: 0 0 auto; }
   /* En vertical el teclado se lleva ~72 % del alto de los controles y el trackpad el resto (mín. 96 px). */
   .kbwrap.fill { flex: 2.6 1 0; min-height: 0; }
-  .kbar button.hide { display: grid; place-items: center; padding: 5px 12px; }
+  .deck { background: #0a0a0b; }
   .upload {
     position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 10px); transform: translateX(-50%); z-index: 30;
     width: min(92%, 420px); padding: 10px 14px; border-radius: 12px; font-size: 14px; color: var(--text-1);
@@ -566,7 +610,8 @@
     background: rgba(30, 30, 32, .78); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   }
   .pad {
-    flex: 1; min-height: 96px; border-radius: 14px; background: linear-gradient(#1b1b1e, #161618); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
+    flex: 1; min-height: 96px; border-radius: 16px; background: linear-gradient(#232327, #1d1d20);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), inset 0 1px 0 rgba(255, 255, 255, .05);
     display: grid; place-items: center; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
   .pad span { color: var(--text-3); font-size: 13px; letter-spacing: .04em; pointer-events: none; }

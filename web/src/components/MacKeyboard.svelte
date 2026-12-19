@@ -132,27 +132,39 @@
   onDestroy(() => { for (const t of timers.values()) { clearTimeout(t.hold); clearTimeout(t.menuT); clearInterval(t.rep); } });
 
   const modClass = (k: KeyDef) => { void version; return k.mod ? kb.mods[k.mod] : k.code === "CapsLock" && kb.caps ? "locked" : "off"; };
-  // Sin fila de funciones (F1–F12): lo que aportaba son atajos, y están en la paleta. esc pasa a la fila
-  // de los números.
-  const KEY_ROWS: KeyDef[][] = [[{ code: "Escape", label: "esc", small: true, w: 1.2 }, ...ROWS[0]], ...ROWS.slice(1)];
+  // Sin fila de funciones (F1–F12): lo que aportaba son atajos, y están en la paleta. esc va en la fila de
+  // atajos de arriba del teclado (Viewer).
+  const KEY_ROWS: KeyDef[][] = ROWS;
+  const ARROW_DOWN = ROWS[ROWS.length - 1].find((k) => k.code === "ArrowDown")!;
   const isDown = (k: KeyDef) => Object.values(pressed).includes(k.code);
 </script>
+
+{#snippet key(k: KeyDef, i: number, extra = "")}
+  <button class="key {modClass(k)} {extra}" class:small={k.small} class:mod={!!k.mod} class:dead={k.dead} class:space={k.code === "Space"}
+    class:down={isDown(k)} class:enter-low={k.code === "Enter" && i === 2} class:enter-top={k.code === "Enter" && i === 1}
+    style:flex-grow={k.w ?? 1}
+    onpointerdown={(e) => down(e, k)} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onclick={haptic}>
+    {#if k.code === "Space"}
+      <span class="space-label">Español</span>
+    {:else if dual(k) && !kb.has("alt")}
+      <span class="dual"><span class="top" class:lit={shiftLit()}>{k.shift}</span><span class="bot" class:lit={!shiftLit()}>{k.base}</span></span>
+    {:else}
+      {label(k)}
+    {/if}
+    {#if k.alt && kb.has("alt") === false && !k.mod && k.base && k.base.length === 1 && /[@#\\|[\]{}~]/.test(k.alt)}<sub>{k.alt}</sub>{/if}
+  </button>
+{/snippet}
 
 <div class="kb" class:fill style:--kh={keyH ? `${keyH}px` : null} role="group" aria-label="Teclado Mac">
   {#each KEY_ROWS as row, i (i)}
     <div class="row">
       {#each row as k, j (k.code + j)}
-        <button class="key {modClass(k)}" class:small={k.small} class:mod={!!k.mod} class:dead={k.dead}
-          class:down={isDown(k)} class:enter-low={k.code === "Enter" && i === 2} class:enter-top={k.code === "Enter" && i === 1}
-          style:flex-grow={k.w ?? 1}
-          onpointerdown={(e) => down(e, k)} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onclick={haptic}>
-          {#if dual(k) && !kb.has("alt")}
-            <span class="dual"><span class="top" class:lit={shiftLit()}>{k.shift}</span><span class="bot" class:lit={!shiftLit()}>{k.base}</span></span>
-          {:else}
-            {label(k)}
-          {/if}
-          {#if k.alt && kb.has("alt") === false && !k.mod && k.base && k.base.length === 1 && /[@#\\|[\]{}~]/.test(k.alt)}<sub>{k.alt}</sub>{/if}
-        </button>
+        {#if k.code === "ArrowUp"}
+          <!-- Flechas en T invertida, como en el Mac: ↑ y ↓ apiladas a media altura entre ← y →. -->
+          <div class="vstack">{@render key(k, i, "half")}{@render key(ARROW_DOWN, i, "half")}</div>
+        {:else if k.code !== "ArrowDown"}
+          {@render key(k, i)}
+        {/if}
       {/each}
     </div>
   {/each}
@@ -183,14 +195,19 @@
   .dual .top, .dual .bot { font-size: 12px; color: #8e8e93; }
   .dual .lit { font-size: 16px; color: #f2f2f7; }
   .key {
-    flex: 1 1 0; min-width: 0; height: var(--kh, 40px); padding: 0; border-radius: 6px; position: relative;
-    background: #2c2c2f; color: #f2f2f7; font-size: 17px; font-weight: 400; line-height: 1;
-    box-shadow: 0 1px 0 rgba(0, 0, 0, .6); display: grid; place-items: center;
+    flex: 1 1 0; min-width: 0; height: var(--kh, 40px); padding: 0; border-radius: 8px; position: relative;
+    background: linear-gradient(#3a3a3e, #333337); color: #f5f5f7; font-size: 17px; font-weight: 400; line-height: 1;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 0 rgba(0, 0, 0, .7); display: grid; place-items: center;
   }
+  /* ↑ y ↓ a media altura, apiladas. */
+  .vstack { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .key.half { flex: 1 1 0; height: calc((var(--kh, 40px) - 2px) / 2); font-size: 11px; border-radius: 6px; }
+  .kb.fill .vstack .key.half { height: auto; }
+  .space-label { font-size: 11px; color: #6e6e73; letter-spacing: .02em; }
   .key:active { opacity: 1; }
   .key.small, .key.mod { font-size: 13px; color: #c7c7cc; }
-  .key.mod { background: #222225; }
-  .key.down { background: #4a4a4f; }
+  .key.mod { background: linear-gradient(#2b2b2e, #262629); }
+  .key.down { background: #58585e; }
   .key.sticky { background: #0a84ff; color: #fff; }
   .key.locked { background: #0a84ff; color: #fff; box-shadow: inset 0 0 0 2px #fff; }
   .key.held { background: #0060df; color: #fff; }
