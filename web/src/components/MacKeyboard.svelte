@@ -43,7 +43,7 @@
 
   function down(e: PointerEvent, k: KeyDef) {
     e.preventDefault();
-    tick();
+    tick((k.w ?? 1) >= 1.5 || k.code === "Space" ? "big" : "small");
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     pressed = { ...pressed, [e.pointerId]: k.code };
     const t: Press = { key: k };

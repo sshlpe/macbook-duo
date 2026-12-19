@@ -110,6 +110,19 @@ Cada etapa termina en algo que se prueba en el Duo. El orden pone primero lo que
 
 **Se prueba:** una hora de uso con datos móviles y bloqueos del teléfono de por medio.
 
+### Estado al cerrar la primera versión (2026-12-19)
+
+**E5, hecho:** subir fotos y archivos a `~/Downloads`, portapapeles de texto en los dos sentidos. **Descartado:** capturas al teléfono (no hacían falta) y K4 (dependía del teclado de iOS, que se quitó). **Parcial:** gestos de 3 dedos con atajos fijos; falta leer `com.apple.symbolichotkeys` y los de 4 dedos.
+
+**E6, hecho:** reconexión automática (latido por los stats de control), encode a la resolución del teléfono y tope al jitter buffer con playout-delay (buffer de 150–230 ms a 15–50 ms con movimiento), sonido del Mac (ADM propio + Opus estéreo), Mac despierto durante la sesión, bloqueo con Face ID (WebAuthn local), arranque al iniciar sesión. **No hace falta por ahora:** encoder propio (encode medido en 8–13 ms).
+
+**Pendiente para después:**
+- TURN de Cloudflare (redes que bloquean la conexión directa; con wifi de casa y datos móviles conecta directo).
+- Gestos de 3/4 dedos con los atajos configurados del Mac.
+- Silenciar los parlantes del Mac mientras el teléfono recibe el sonido; bloquear el Mac al terminar la sesión.
+- Vibración al tocar: el truco del interruptor no dio resultado en la PWA instalada (revisar con "Vibración del sistema" activada).
+- La passkey del bloqueo se perdió una vez (iOS dijo que no había llave para el sitio); causa sin confirmar. La salida es volver a emparejar.
+
 Los gestos N3 (que siguen al dedo, con API privada) quedan para después del MVP, como experimento opcional.
 
 ## Decisiones de esta etapa

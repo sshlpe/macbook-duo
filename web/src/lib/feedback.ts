@@ -5,7 +5,9 @@
 // expone navigator.vibrate sin que haga nada, así que en iPhone no se usa aunque exista.
 // Sesión de audio "ambient": respeta el modo silencio del iPhone y no corta la música de otras apps.
 let ctx: AudioContext | null = null;
-let buf: AudioBuffer | null = null;
+/** Variantes de la tecla normal y de las grandes (espacio, ⏎, ⌫, ⇧): se elige una al azar en cada toque. */
+let small: AudioBuffer[] = [];
+let big: AudioBuffer[] = [];
 
 export let soundOn = localStorage.getItem("keySound") !== "0";
 export function setSound(on: boolean) { soundOn = on; localStorage.setItem("keySound", on ? "1" : "0"); }
@@ -21,18 +23,51 @@ export function setMacPlayback(on: boolean) {
   if (nav.audioSession) nav.audioSession.type = on ? "playback" : "ambient";
 }
 
+/**
+ * Tecla mecánica "thocky/creamy" por síntesis modal: modos amortiguados (frecuencia, caída, nivel) excitados
+ * por un golpe corto. Graves y medios redondos (la caja), un "clac" de fondo de recorrido muy breve y filtrado,
+ * y casi nada de agudos (sin "ping" de resorte ni siseo). `pitch` y `body` varían por variante y por tamaño.
+ */
+function keySound(c: AudioContext, pitch: number, body: number): AudioBuffer {
+  const sr = c.sampleRate, dur = 0.07 * body, n = Math.round(sr * dur);
+  const b = c.createBuffer(1, n, sr);
+  const d = b.getChannelData(0);
+  const modes: [number, number, number][] = [
+    [190, 0.022, 0.55],  // caja: el "thock"
+    [430, 0.012, 0.60],  // cuerpo de la tecla
+    [780, 0.006, 0.30],
+    [1650, 0.0025, 0.16], // fondo de recorrido: el "clac", muy corto
+    [3100, 0.0009, 0.05],
+  ];
+  const ph = modes.map(() => Math.random() * 0.3);
+  let noise = 0, peak = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const attack = Math.min(1, t / 0.0007);
+    let v = 0;
+    for (let m = 0; m < modes.length; m++) {
+      const [f, tau, a] = modes[m];
+      v += a * Math.sin(2 * Math.PI * f * pitch * t + ph[m]) * Math.exp(-t / (tau * body));
+    }
+    noise += ((Math.random() * 2 - 1) - noise) * 0.12; // ruido con paso bajo: el roce, sin siseo
+    v += noise * 0.5 * Math.exp(-t / 0.002);
+    d[i] = v * attack;
+    peak = Math.max(peak, Math.abs(d[i]));
+  }
+  for (let i = 0; i < n; i++) d[i] /= peak || 1; // misma sonoridad en todas las variantes
+  return b;
+}
+
 function ensure(): AudioContext {
   if (ctx) return ctx;
   const nav = navigator as Navigator & { audioSession?: { type: string } };
   if (nav.audioSession && !macPlayback) nav.audioSession.type = "ambient";
   ctx = new AudioContext();
-  // ~18 ms: un golpe de ruido muy amortiguado más un tono de 1.8 kHz, parecido al teclado de iOS.
-  const sr = ctx.sampleRate, n = Math.round(sr * 0.018);
-  buf = ctx.createBuffer(1, n, sr);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < n; i++) {
-    const t = i / sr;
-    d[i] = ((Math.random() * 2 - 1) * 0.5 + Math.sin(2 * Math.PI * 1800 * t) * 0.5) * Math.exp(-t / 0.0035);
+  // 6 variantes por tamaño (±4 % de tono): escribir rápido no suena a ametralladora.
+  for (let i = 0; i < 6; i++) {
+    const jitter = 0.96 + Math.random() * 0.08;
+    small.push(keySound(ctx, jitter, 1));
+    big.push(keySound(ctx, jitter * 0.82, 1.35)); // con estabilizador: más grave y largo
   }
   return ctx;
 }
@@ -41,15 +76,16 @@ function ensure(): AudioContext {
 function unlock() { if (!soundOn) return; const c = ensure(); if (c.state !== "running") void c.resume(); }
 for (const ev of ["touchend", "click"]) document.addEventListener(ev, unlock, { capture: true, passive: true });
 
-/** Un tic. Se puede llamar al apoyar el dedo: si el audio aún no se desbloqueó, ese primer toque es mudo. */
-export function tick() {
+/** Un toque de tecla (`big`: espacio, ⏎, ⌫, ⇧). Si el audio aún no se desbloqueó, ese primer toque es mudo. */
+export function tick(size: "small" | "big" = "small") {
   if (!soundOn) return;
   const c = ensure();
   if (c.state !== "running") { void c.resume(); return; }
+  const set = size === "big" ? big : small;
   const src = c.createBufferSource();
-  src.buffer = buf;
+  src.buffer = set[Math.floor(Math.random() * set.length)];
   const g = c.createGain();
-  g.gain.value = 0.35;
+  g.gain.value = (size === "big" ? 0.5 : 0.42) * (0.9 + Math.random() * 0.2);
   src.connect(g).connect(c.destination);
   src.start();
 }

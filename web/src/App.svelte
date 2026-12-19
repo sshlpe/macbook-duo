@@ -4,7 +4,7 @@
   import Setup from "./components/Setup.svelte";
   import Viewer from "./components/Viewer.svelte";
   import Lock from "./components/Lock.svelte";
-  import { lockPref, lockSupported, RELOCK_MS } from "./lib/lock";
+  import { disableLock, lockPref, lockSupported, RELOCK_MS } from "./lib/lock";
 
   // Bloqueo (Face ID): mientras está bloqueada no se monta el visor, así que no hay conexión con el Mac.
   let locked = $state(lockSupported() && lockPref() !== "off");
@@ -49,7 +49,8 @@
 {#if loading}
   <div class="center"><div class="spinner"></div></div>
 {:else if pairing && locked}
-  <Lock offer={lockPref() === "unset"} hostName={pairing.hostName} onUnlocked={() => (locked = false)} />
+  <Lock offer={lockPref() === "unset"} hostName={pairing.hostName} onUnlocked={() => (locked = false)}
+    onRepair={async () => { disableLock(); localStorage.removeItem("lock"); locked = false; await forget(); }} />
 {:else if pairing}
   <Viewer {pairing} onForget={forget} />
 {:else}

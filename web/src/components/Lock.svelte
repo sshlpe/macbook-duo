@@ -3,19 +3,23 @@
   import { onMount } from "svelte";
   import { disableLock, enableLock, unlock } from "../lib/lock";
 
-  let { offer, hostName, onUnlocked }: { offer: boolean; hostName: string; onUnlocked: () => void } = $props();
+  let { offer, hostName, onUnlocked, onRepair }: { offer: boolean; hostName: string; onUnlocked: () => void; onRepair: () => void } = $props();
   let busy = $state(false);
   let error = $state("");
+  /** Tras un intento fallido se ofrece la salida: volver a emparejar (exige el QR del Mac, no se salta el bloqueo). */
+  let failed = $state(false);
+  let confirmRepair = $state(false);
 
   async function tryUnlock() {
     if (busy) return;
     busy = true; error = "";
     try {
       if (await unlock()) onUnlocked();
-      else error = "No se pudo verificar. Intenta de nuevo.";
+      else { error = "No se pudo verificar. Intenta de nuevo."; failed = true; }
     } catch (e) {
-      // NotAllowedError: se canceló, o iOS no dejó pedirlo sin un toque (queda el botón).
+      // NotAllowedError: se canceló, o iOS no encontró la llave (p. ej. se borró de Contraseñas).
       error = (e as Error).name === "NotAllowedError" ? "" : (e as Error).message;
+      failed = true;
     }
     busy = false;
   }
@@ -46,6 +50,13 @@
     <h1>MacBook Duo</h1>
     <p>{hostName}</p>
     <button class="primary" disabled={busy} onclick={tryUnlock}>Desbloquear con Face ID</button>
+    {#if failed && !confirmRepair}
+      <button class="link" onclick={() => (confirmRepair = true)}>¿No funciona Face ID?</button>
+    {:else if confirmRepair}
+      <p class="small">Si iOS no encuentra la llave de MacBook Duo (por ejemplo, se borró de Contraseñas), hay que
+        emparejar de nuevo: en el Mac, menú de MacBook Duo → Emparejar dispositivo… y escanear el código.</p>
+      <button class="link danger" onclick={onRepair}>Emparejar de nuevo</button>
+    {/if}
   {/if}
   {#if error}<p class="err">{error}</p>{/if}
 </div>
@@ -62,4 +73,6 @@
   .primary:disabled { opacity: .5; }
   .link { background: none; color: var(--text-2); font-size: 15px; padding: 8px; }
   .err { color: #ff9f0a; font-size: 14px; }
+  .small { font-size: 13.5px; color: var(--text-3); margin-top: 8px; }
+  .danger { color: #ff453a; }
 </style>
