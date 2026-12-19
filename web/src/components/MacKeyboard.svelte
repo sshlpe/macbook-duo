@@ -231,27 +231,43 @@
   .key {
     font-family: inherit; cursor: pointer; overflow: visible;
     flex: 1 1 0; min-width: 0; height: var(--kh, 40px); padding: 0; border-radius: 8px; position: relative;
-    background: linear-gradient(#3a3a3e, #333337); color: #f5f5f7; font-size: 17px; font-weight: 400; line-height: 1;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 0 rgba(0, 0, 0, .7); display: grid; place-items: center;
+    color: #f5f5f7; font-size: 17px; font-weight: 400; line-height: 1; display: grid; place-items: center;
+    /* Material de tecla: color sólido (para poder animarlo) + un brillo arriba, el canto de abajo y una sombra
+       corta que la despega del fondo. Solo pintura: nada que cambie la caja, que es la que usa la puntería. */
+    background-color: var(--key, #38383c);
+    background-image: linear-gradient(rgba(255, 255, 255, .045), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, .05));
+    box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .22), 0 1px 0 rgba(0, 0, 0, .85), 0 2px 4px rgba(0, 0, 0, .28);
+    /* Al soltar, la luz se apaga en ~180 ms (como una tecla que vuelve); al apretar es instantánea (.down). */
+    transition: background-color .18s ease-out, box-shadow .18s ease-out, color .18s ease-out;
   }
   /* ↑ y ↓ a media altura, apiladas. */
   .vstack { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .key.half { flex: 1 1 0; height: calc((var(--kh, 40px) - 2px) / 2); font-size: 11px; border-radius: 6px; }
   .kb.fill .vstack .key.half { height: auto; }
-  .space-label { font-size: 11px; color: #6e6e73; letter-spacing: .02em; }
+  .space-label { font-size: 10.5px; color: #636366; letter-spacing: .06em; text-transform: uppercase; }
   .key:active { opacity: 1; }
-  .key.small, .key.mod { font-size: 13px; color: #c7c7cc; }
-  .key.mod { background: linear-gradient(#2b2b2e, #262629); }
-  .key.down { background: #58585e; }
+  .key.small, .key.mod { font-size: 13px; color: #aeaeb2; }
+  .key.mod { --key: #28282b; }
+  /* Apretada: se ilumina y se "hunde" (sombra hacia adentro, sin la de afuera). */
+  .key.down {
+    transition: none; background-color: #636368; color: #fff;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35), 0 .5px 0 rgba(0, 0, 0, .6);
+  }
   /* F y J: en un teclado físico tienen relieve para ubicarlas sin mirar. Aquí, la rayita del relieve en naranja
      (el de Claude). Un borde naranja completo distraía más de lo que ayudaba. */
   .key.home::after {
     content: ""; position: absolute; left: 50%; bottom: 4px; width: 10px; height: 2px; margin-left: -5px;
     border-radius: 1px; background: #d97757; pointer-events: none;
   }
-  .key.sticky { background: #0a84ff; color: #fff; }
-  .key.locked { background: #0a84ff; color: #fff; box-shadow: inset 0 0 0 2px #fff; }
-  .key.held { background: #0060df; color: #fff; }
+  /* Modificadores: sticky (vale para la próxima tecla) = tinte azul; mantenido = azul lleno; bloqueado (doble
+     toque, o bloq mayús) = la lucecita verde del bloq mayús del Mac, que se entiende sin explicación. */
+  .key.sticky { --key: #1d3557; color: #64b0ff; box-shadow: inset 0 0 0 1px rgba(10, 132, 255, .55), 0 1px 0 rgba(0, 0, 0, .85); }
+  .key.held { background-color: #0a84ff; color: #fff; } /* gana a .down: mantenido siempre está apretado */
+  .key.locked { color: #fff; }
+  .key.locked::before {
+    content: ""; position: absolute; left: 6px; top: 6px; width: 5px; height: 5px; border-radius: 50%;
+    background: #32d74b; box-shadow: 0 0 6px rgba(50, 215, 75, .8); pointer-events: none;
+  }
   .key.dead { color: #ffd60a; }
   .key.enter-top { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
   .key.enter-low { border-top-left-radius: 0; border-top-right-radius: 0; margin-top: -5px; height: calc(var(--kh, 40px) + 5px); }
@@ -259,13 +275,14 @@
   .dead-hint { position: absolute; right: 8px; top: -22px; font-size: 12px; color: #ffd60a; }
   .menu {
     position: fixed; transform: translateY(-110%); display: flex; padding: 4px; border-radius: 12px; z-index: 21;
-    background: #4a4a4f; pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
+    background: #4a4a4f; pointer-events: none;
+    box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .18), 0 0 0 .5px rgba(0, 0, 0, .5), 0 10px 28px rgba(0, 0, 0, .55);
   }
   .opt { height: 48px; display: grid; place-items: center; font-size: 24px; color: #fff; border-radius: 8px; }
   .opt.sel { background: #0a84ff; }
   .popup {
     position: fixed; transform: translate(-50%, -110%); min-width: 44px; padding: 8px 12px; border-radius: 10px; z-index: 20;
     background: #4a4a4f; color: #fff; font-size: 28px; text-align: center; pointer-events: none;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
+    box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .18), 0 0 0 .5px rgba(0, 0, 0, .5), 0 10px 28px rgba(0, 0, 0, .55);
   }
 </style>

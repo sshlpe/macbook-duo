@@ -15,7 +15,7 @@
   import { Keyboard } from "../lib/keyboard";
   import { SWIPE3, COMMANDS } from "../lib/keys";
   import { detectMode, foldPosition, hasPosture, onModeChange, type Mode } from "../lib/layout";
-  import { rectOf, setRotation, stageTransform, type Rotation } from "../lib/coords";
+  import { local, rectOf, setRotation, stageTransform, type Rotation } from "../lib/coords";
 
   let { pairing, onForget }: { pairing: Pairing; onForget: () => void } = $props();
 
@@ -118,6 +118,8 @@
    *  alta (≥ 70 px, como en el Duo, que deja ~82 px con la hora y el wifi a la derecha) y sin giro: en un
    *  iPhone normal (~59 px, hora a la izquierda) chocaría con la hora; ahí sigue la pastilla flotante. */
   const topbar = $derived(rotation === 0 && safeTop >= 70);
+  /** Calidad de la conexión por la ida y vuelta de red: colorea el punto de estado. */
+  const quality = $derived(stats.rttMs == null ? "good" : stats.rttMs <= 60 ? "good" : stats.rttMs <= 140 ? "fair" : "poor");
   const fullH = $derived(Math.max(vh, vvH));
   /** Pliegue medido por los segmentos (laptop: y, libro: x); si no hay, la mitad del viewport. */
   let foldAt = $state<number | null>(foldPosition(detectMode()));
@@ -434,6 +436,36 @@
     return () => ro.disconnect();
   });
 
+  // Brillo bajo cada dedo en el trackpad: solo visual, con sus propios listeners pasivos (trackpad.ts no se
+  // toca). Con la captura de puntero que pone trackpad.ts, los eventos siguen llegando a este mismo elemento.
+  let glows = $state<{ id: number; x: number; y: number; on: boolean }[]>([]);
+  $effect(() => {
+    const el = padEl;
+    if (!el) return;
+    const at = (e: PointerEvent) => { const p = local(e.clientX, e.clientY), r = rectOf(el); return { x: p.x - r.left, y: p.y - r.top }; };
+    const down = (e: PointerEvent) => { glows = [...glows.filter((g) => g.id !== e.pointerId), { id: e.pointerId, ...at(e), on: true }]; };
+    const move = (e: PointerEvent) => {
+      const i = glows.findIndex((g) => g.id === e.pointerId && g.on);
+      if (i >= 0) glows[i] = { ...glows[i], ...at(e) };
+    };
+    const up = (e: PointerEvent) => {
+      const g = glows.find((g) => g.id === e.pointerId && g.on);
+      if (!g) return;
+      g.on = false; // se apaga con transición y después se quita
+      setTimeout(() => (glows = glows.filter((x) => x.id !== e.pointerId || x.on)), 260);
+    };
+    const opts = { passive: true };
+    el.addEventListener("pointerdown", down, opts);
+    el.addEventListener("pointermove", move, opts);
+    for (const t of ["pointerup", "pointercancel", "lostpointercapture"] as const) el.addEventListener(t, up, opts);
+    return () => {
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointermove", move);
+      for (const t of ["pointerup", "pointercancel", "lostpointercapture"] as const) el.removeEventListener(t, up);
+      glows = [];
+    };
+  });
+
   // Gestos: la pantalla es táctil (o trackpad en "completa + trackpad"); el área inferior, trackpad.
   $effect(() => {
     if (phase.kind !== "connected" || !screenEl) return;
@@ -528,7 +560,7 @@
       </div>
     {/if}
   </div>
-  {#if connected && padBeside}<div class="pad pad-beside" bind:this={padEl}><span>Trackpad</span></div>{/if}
+  {#if connected && padBeside}<div class="pad pad-beside" bind:this={padEl}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>{/if}
   </div>
 
   {#if connected && deck !== "full"}
@@ -557,7 +589,7 @@
             <button class="round" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={20} /></button>
             <span class="cap">Subir</span>
           </div>
-          <div class="pad" bind:this={padEl}><span>Trackpad</span></div>
+          <div class="pad" bind:this={padEl}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>
           <div class="side">
             <button class="round" class:new={clipNew} onclick={openClip} aria-label="Portapapeles"><Icon name="paste" size={20} /></button>
             <span class="cap">Copiar</span>
@@ -613,7 +645,7 @@
     </div>
   {/if}
   <input type="file" multiple hidden bind:this={fileInput} onchange={(e) => sendFiles((e.currentTarget as HTMLInputElement).files)} />
-  {#if upload}
+  {#if upload && !topbar}
     <div class="upload" class:error={upload.error} role="status">
       <span>{upload.text}</span>
       {#if upload.pct != null}<div class="bar"><div style:width="{upload.pct}%"></div></div>{/if}
@@ -627,16 +659,32 @@
     <!-- Barra propia en la franja de la barra de estado: el video queda sin nada encima. Los botones van
          pegados al borde de abajo de la franja, lejos del borde de la pantalla que iOS usa para sus gestos. -->
     <div class="topbar">
+      <!-- El estado es información, no un botón más: texto como el título de una ventana, sin fondo. -->
       <button class="tb-status" class:ok={connected} onclick={() => { tick(); sheet = !sheet; }} aria-label="Ajustes y estado">
-        <span class="dot"></span><span class="tb-name">{connected ? pairing.hostName : "Sin conexión"}</span>
+        <span class="dot {connected ? quality : ''}"></span><span class="tb-name">{connected ? pairing.hostName : "Sin conexión"}</span>
         {#if connected && stats.rttMs != null}<span class="tb-rtt">{Math.round(stats.rttMs)} ms</span>{/if}
+        <span class="tb-chev"><Icon name="right" size={11} /></span>
       </button>
-      {#if connected}
-        <button class="tb-btn" onclick={() => {
-          if (macDisplays.length > 1) { tick(); screenPicker = !screenPicker; }
-          else chooseDisplay(displayPref === "virtual" ? (mirrorTarget?.id ?? displayTarget) : "virtual");
-        }} aria-label="Pantalla del Mac"><Icon name="monitor" size={14} /><span>{displayPref === "virtual" ? "A la medida" : "Espejo"}</span></button>
-        <button class="tb-btn icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={14} /></button>
+      {#if upload}
+        <!-- Subidas en la propia barra, no en un aviso encima del video. -->
+        <div class="tb-upload" class:error={upload.error} role="status">
+          <span>{upload.text}</span>
+          {#if upload.pct != null}<div class="bar"><div style:width="{upload.pct}%"></div></div>{/if}
+        </div>
+      {:else if connected}
+        <!-- Segmentado: muestra el modo actual sin ambigüedad, y tocar el activo no hace nada (el Mac no
+             reacomoda ventanas por un toque sin querer). Con varios monitores, "Espejo" abre el selector. -->
+        <div class="tb-seg" role="group" aria-label="Pantalla del Mac">
+          <button class:on={displayPref === "virtual"} onclick={() => { if (displayPref !== "virtual") chooseDisplay("virtual"); }}>Medida</button>
+          <button class:on={displayPref === "mirror"} onclick={() => {
+            if (macDisplays.length > 1) { tick(); screenPicker = !screenPicker; }
+            else if (displayPref !== "mirror") chooseDisplay(mirrorTarget?.id ?? displayTarget);
+          }}>{displayPref === "mirror" && macDisplays.length > 1 ? (mirrorTarget?.name ?? "Espejo") : "Espejo"}</button>
+        </div>
+        <!-- Subir ya está junto al trackpad; aquí solo cuando los controles de abajo están escondidos. -->
+        {#if deck === "full" || padBeside}
+          <button class="tb-btn icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={14} /></button>
+        {/if}
       {/if}
     </div>
   {:else}
@@ -763,22 +811,27 @@
   .kbar { display: flex; gap: 4px; padding: 0 4px; }
   .kbar .sk {
     flex: 1 1 0; min-width: 0; height: 32px; padding: 0 4px; display: flex; align-items: center; justify-content: center; gap: 4px;
-    border-radius: 8px; background: linear-gradient(#2b2b2e, #262629); color: #c7c7cc; font-size: 11.5px; font-weight: 500;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 1px 0 rgba(0, 0, 0, .7); white-space: nowrap; overflow: hidden;
+    border-radius: 8px; color: #aeaeb2; font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden;
+    /* Mismo material que los modificadores del teclado (MacKeyboard). */
+    background-color: #28282b; background-image: linear-gradient(rgba(255, 255, 255, .045), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, .05));
+    box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .22), 0 1px 0 rgba(0, 0, 0, .85), 0 2px 4px rgba(0, 0, 0, .28);
+    transition: background-color .18s ease-out;
   }
   .kbar .sk span { overflow: hidden; text-overflow: ellipsis; }
   .kbar .sk.esc { flex: .7 1 0; font-size: 13px; }
   .kbar .sk.icon { flex: .6 1 0; }
-  .kbar .sk:active { background: #58585e; }
+  .kbar .sk:active { background-color: #636368; color: #fff; transition: none; }
   /* Trackpad con columnas de botones a los lados (subir, pantalla completa, ajustes). */
   .padrow { flex: 1; min-height: 112px; display: flex; gap: 10px; align-items: stretch; }
   .padrow .pad { min-height: 0; }
   .side { flex: 0 0 48px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; }
   .round {
-    width: 46px; height: 46px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: #c7c7cc;
-    background: linear-gradient(#2e2e32, #262629); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 2px rgba(0, 0, 0, .6);
+    width: 46px; height: 46px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: #aeaeb2;
+    background-color: #28282b; background-image: linear-gradient(rgba(255, 255, 255, .045), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, .05));
+    box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .22), 0 1px 0 rgba(0, 0, 0, .85), 0 2px 4px rgba(0, 0, 0, .28);
+    transition: background-color .18s ease-out;
   }
-  .round:active { background: #58585e; }
+  .round:active { background-color: #636368; color: #fff; transition: none; }
   /* Dos botones con su nombre deben caber en el alto mínimo del trackpad (~110 px): botones de 40 px. */
   .side { gap: 2px; justify-content: space-evenly; min-height: 0; overflow: hidden; }
   .side .round { width: 40px; height: 40px; flex: 0 0 auto; }
@@ -825,12 +878,26 @@
     display: grid; place-items: center; width: 50px; height: 50px; padding: 0; border-radius: 50%; color: var(--text-1); opacity: .85;
     background: rgba(30, 30, 32, .78); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   }
+  /* Superficie de vidrio oscuro, como un Magic Trackpad negro: un brillo muy leve de arriba hacia abajo, un
+     reflejo diagonal apenas visible, borde fino de luz y asentada en el chasis (sombra hacia adentro arriba).
+     Sin el rótulo "Trackpad": la forma ya lo dice. */
   .pad {
-    flex: 1; min-height: 96px; border-radius: 16px; background: linear-gradient(#232327, #1d1d20);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), inset 0 1px 0 rgba(255, 255, 255, .05);
-    display: grid; place-items: center; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    flex: 1; min-height: 96px; border-radius: 16px; position: relative; overflow: hidden;
+    background-color: #1c1c1f;
+    background-image:
+      linear-gradient(155deg, rgba(255, 255, 255, .035) 0%, rgba(255, 255, 255, 0) 38%),
+      linear-gradient(rgba(255, 255, 255, .025), rgba(0, 0, 0, .06));
+    box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .14), inset 0 1px 0 rgba(255, 255, 255, .06),
+      inset 0 2px 6px rgba(0, 0, 0, .35), 0 1px 0 rgba(255, 255, 255, .04);
+    touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
-  .pad span { color: var(--text-3); font-size: 13px; letter-spacing: .04em; pointer-events: none; }
+  /* Brillo bajo el dedo: aparece al tocar, sigue al dedo y se apaga al soltar. */
+  .glow {
+    position: absolute; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, rgba(255, 255, 255, .10) 0%, rgba(255, 255, 255, .04) 35%, rgba(255, 255, 255, 0) 70%);
+    opacity: 0; transition: opacity .25s ease-out;
+  }
+  .glow.on { opacity: 1; transition: opacity .08s; }
 
   .ring {
     position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; pointer-events: none;
@@ -870,18 +937,37 @@
     display: flex; align-items: flex-end; gap: 6px; padding-bottom: 6px; z-index: 5; pointer-events: none;
   }
   .topbar > * { pointer-events: auto; }
-  .tb-status, .tb-btn {
-    height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 999px;
-    font-size: 12.5px; font-weight: 600; color: var(--text-1); background: #1c1c1e; white-space: nowrap;
+  /* Mismo lenguaje que la fila de atajos del teclado: teclas con degradado, no pastillas. */
+  .tb-btn, .tb-seg {
+    height: 28px; border-radius: 8px;
+    background-color: #28282b; background-image: linear-gradient(rgba(255, 255, 255, .045), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, .05));
+    box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .22), 0 1px 0 rgba(0, 0, 0, .85);
   }
-  .tb-status { min-width: 0; flex: 0 1 auto; }
+  .tb-btn { flex: 0 0 auto; width: 30px; padding: 0; display: grid; place-items: center; color: #c7c7cc; }
+  .tb-btn:active { background-color: #636368; }
+  .tb-status {
+    min-width: 0; flex: 0 1 auto; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 2px;
+    background: none; color: var(--text-1); font-size: 13px; font-weight: 600; white-space: nowrap; border-radius: 8px;
+  }
+  .tb-status:active { background: #1c1c1e; }
   .tb-name { overflow: hidden; text-overflow: ellipsis; }
-  .tb-rtt { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .tb-rtt { color: var(--text-3); font-weight: 500; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .tb-chev { display: grid; color: var(--text-3); transform: rotate(90deg); }
   .tb-status .dot { flex: 0 0 auto; }
-  .tb-status.ok .dot { background: var(--green); }
-  .tb-btn { flex: 0 0 auto; color: #c7c7cc; font-weight: 500; }
-  .tb-btn.icon { width: 28px; padding: 0; justify-content: center; }
-  .tb-status:active, .tb-btn:active { background: #3a3a3c; }
+  .tb-status.ok .dot.good { background: var(--green); }
+  .tb-status.ok .dot.fair { background: var(--yellow); }
+  .tb-status.ok .dot.poor { background: #ff9f0a; }
+  .tb-seg { flex: 0 0 auto; display: flex; padding: 2px; gap: 2px; margin-left: auto; }
+  .tb-seg button {
+    height: 24px; padding: 0 9px; border-radius: 6px; background: none; color: var(--text-3);
+    font-size: 12px; font-weight: 500; white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tb-seg button.on { background: #48484c; color: var(--text-1); }
+  .tb-upload { flex: 1 1 0; min-width: 0; height: 28px; display: flex; flex-direction: column; justify-content: center; gap: 4px; font-size: 12px; color: var(--text-2); }
+  .tb-upload span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tb-upload.error { color: #ff9f0a; }
+  .tb-upload .bar { height: 3px; border-radius: 2px; background: #3a3a3c; overflow: hidden; }
+  .tb-upload .bar div { height: 100%; background: #0a84ff; transition: width .2s; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); }
   .pill.ok .dot { background: var(--green); }
 
