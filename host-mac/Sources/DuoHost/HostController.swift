@@ -32,6 +32,12 @@ final class HostController: NSObject, NSMenuDelegate {
     init(server: URL) {
         self.server = server
         RTCInitializeSSL()
+        // Cada paquete de video lleva la extensión playout-delay con un máximo: le pide al receptor (Safari) que
+        // no retenga cuadros en su jitter buffer más que eso. Sin esto, tras un cambio de escritorio el buffer
+        // sube a 150–230 ms y tarda segundos en bajar. Ajustable: defaults write dev.macbookduo.host playoutMaxMs -int N.
+        let maxMs = UserDefaults.standard.object(forKey: "playoutMaxMs") as? Int ?? 40
+        RTCInitFieldTrialDictionary(["WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:\(maxMs)"])
+        duoLog("playout-delay: 0–\(maxMs) ms")
         factory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(),
                                            decoderFactory: RTCDefaultVideoDecoderFactory())
         source = factory.videoSource(forScreenCast: true)
@@ -182,8 +188,11 @@ final class HostController: NSObject, NSMenuDelegate {
             // Se encoda a los píxeles que el video ocupa en el teléfono, no al Retina completo: el encode escala con
             // los píxeles y es lo que más pesa cuando cambia toda la pantalla (cambio de escritorio, scroll).
             var scale = 1.0
-            if case .request(let r) = t, r.px.w > 0, r.px.h > 0, let m = CGDisplayCopyDisplayMode(target) {
-                scale = max(1, max(Double(m.pixelWidth) / r.px.w, Double(m.pixelHeight) / r.px.h) * 0.98)
+            var px: CGSize?
+            if case .request(let r) = t, r.px.w > 0, r.px.h > 0 { px = CGSize(width: r.px.w, height: r.px.h) }
+            else if let v = session?.viewportPx { px = v } // el video se ajusta dentro de la pantalla del teléfono
+            if let px, let m = CGDisplayCopyDisplayMode(target) {
+                scale = max(1, max(Double(m.pixelWidth) / px.width, Double(m.pixelHeight) / px.height) * 0.98)
             }
             try await capture.start(displayID: target, fps: 60, scale: scale, showsCursor: false) // el cursor lo dibuja el teléfono
             guard session?.isAuthenticated == true else { // la sesión se cerró mientras arrancaba

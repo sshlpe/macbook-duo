@@ -278,7 +278,9 @@
   $effect(() => {
     void lw; void lh; void rotation; void screenBasis;
     const req = { mode: displayPref, uiScale, connected: phase.kind === "connected" };
-    if (!req.connected || !kbShown || !stageEl || !screenEl) return;
+    // Con el teclado escondido se mide igual, pero solo si aún no se pidió nada en esta conexión (p. ej. se
+    // reconectó en pantalla completa): si no, el Mac se quedaba en la pantalla real a 2940×1912.
+    if (!req.connected || !stageEl || !screenEl || (!kbShown && lastDisplayKey !== "")) return;
     const t = setTimeout(() => {
       const { width: w, height: h } = rectOf(screenEl!);
       if (w < 100 || h < 100) return;

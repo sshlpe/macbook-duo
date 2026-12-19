@@ -38,9 +38,11 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private let keys = KeyInjector()
     private var cursorTimer: Timer?
     private var statsTimer: Timer?
+    /// Pantalla del teléfono en píxeles (del hello): tope de la captura si el viewer no pide pantalla.
+    private(set) var viewportPx: CGSize?
     /// Lo último que reportó el teléfono (jitter buffer, decode, descartados) y los contadores del envío.
     private var rxStats: Stats?
-    private var prevTx: (frames: Double, encode: Double, huge: Double, bytes: Double, t: Date)?
+    private var prevTx: (frames: Double, encode: Double, huge: Double, bytes: Double, key: Double, t: Date)?
     private var lastCursor: (x: Double, y: Double, shape: String)?
     /// Un rechazo es definitivo: después de pair.denied no se procesa nada más en esta sesión.
     private var denied = false
@@ -125,6 +127,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         case .sdp(let m) where m.sdp.type == .answer:
             // Una respuesta a una oferta anterior (sesión ya reemplazada) se ignora.
             guard pc.signalingState == .haveLocalOffer else { duoLog("respuesta fuera de lugar, ignorada"); return }
+            duoLog("respuesta: playout-delay \(m.sdp.sdp.contains("rtp-hdrext/playout-delay") ? "aceptado" : "NO aceptado por el teléfono")")
             pc.setRemoteDescription(RTCSessionDescription(type: .answer, sdp: mungeAnswer(m.sdp.sdp))) { [weak self] err in
                 DispatchQueue.main.async {
                     guard let self else { return }
@@ -153,6 +156,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard m.v == Proto.protocolVersion else { deny(.version); return }
             deviceId = m.deviceId
             state = .authenticating
+            viewportPx = CGSize(width: m.client.viewport.w * m.client.dpr, height: m.client.viewport.h * m.client.dpr)
             duoLog("hello de \(m.deviceId.prefix(8))… viewport \(Int(m.client.viewport.w))×\(Int(m.client.viewport.h)) @\(m.client.dpr)x, \(m.client.posture.rawValue)")
             if store.device(m.deviceId) != nil {
                 sendChallenge()
@@ -241,7 +245,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard let o = out else { return }
             func num(_ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
             let now = Date()
-            let cur = (frames: num("framesEncoded"), encode: num("totalEncodeTime"), huge: num("hugeFramesSent"), bytes: num("bytesSent"), t: now)
+            let cur = (frames: num("framesEncoded"), encode: num("totalEncodeTime"), huge: num("hugeFramesSent"), bytes: num("bytesSent"), key: num("keyFramesEncoded"), t: now)
             let limited = o["qualityLimitationReason"] as? String ?? "?"
             let encoder = o["encoderImplementation"] as? String
             DispatchQueue.main.async {
@@ -253,11 +257,12 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
                 let encodeMs = frames > 0 ? (cur.encode - p.encode) / frames * 1000 : 0
                 let mbps = (cur.bytes - p.bytes) * 8 / dt / 1e6
                 let huge = Int(cur.huge - p.huge)
+                let keys = Int(cur.key - p.key)
                 self.sendControl(.stats(Stats(fps: fps, kbps: mbps * 1000, encoder: encoder, encodeMs: encodeMs, limitedBy: limited)))
-                guard fps >= 5 || huge > 0 else { return } // pantalla quieta: nada que registrar
+                guard fps >= 5 || huge > 0 || keys > 0 else { return } // pantalla quieta: nada que registrar
                 let rx = self.rxStats
                 func f(_ v: Double?, _ d: Int = 0) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "–" }
-                duoLog("tx \(f(fps)) fps · encode \(f(encodeMs, 1)) ms · \(f(mbps, 1)) Mbps · \(limited)\(huge > 0 ? " · \(huge) enormes" : "")"
+                duoLog("tx \(f(fps)) fps · encode \(f(encodeMs, 1)) ms · \(f(mbps, 1)) Mbps · \(limited)\(huge > 0 ? " · \(huge) enormes" : "")\(keys > 0 ? " · \(keys) keyframes" : "")"
                     + " | rx \(f(rx?.fps)) fps · buffer \(f(rx?.jitterMs)) ms · decode \(f(rx?.decodeMs, 1)) ms · descartados \(f(rx?.dropped)) · rtt \(f(rx?.rttMs)) ms")
             }
         }
