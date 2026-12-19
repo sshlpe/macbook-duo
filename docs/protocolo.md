@@ -68,7 +68,8 @@ Reglas:
 
 // Calidad
 { "t": "stream.keyframe" }                                  // Viewer → Host
-{ "t": "stats", "rttMs": 12, "fps": 60, "kbps": 8000 }      // ambos sentidos, cada 2 s
+{ "t": "stats", "rttMs": 12, "fps": 60, "kbps": 8000, "jitterMs": 30, "decodeMs": 6, "dropped": 0 }  // Viewer → Host, cada 1 s (el Host lo registra)
+{ "t": "stats", "fps": 60, "encodeMs": 12, "limitedBy": "none", "encoder": "…" }  // Host → Viewer, cada 1 s
 
 // Capacidades: el Host informa qué acciones o gestos están disponibles (según symbolic hotkeys y soporte N3)
 { "t": "capabilities", "actions": ["missionControl", ...], "gestures": { "continuous": false } }

@@ -37,6 +37,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private var injector: InputInjector?
     private let keys = KeyInjector()
     private var cursorTimer: Timer?
+    private var statsTimer: Timer?
+    /// Lo último que reportó el teléfono (jitter buffer, decode, descartados) y los contadores del envío.
+    private var rxStats: Stats?
+    private var prevTx: (frames: Double, encode: Double, huge: Double, bytes: Double, t: Date)?
     private var lastCursor: (x: Double, y: Double, shape: String)?
     /// Un rechazo es definitivo: después de pair.denied no se procesa nada más en esta sesión.
     private var denied = false
@@ -91,6 +95,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         if case .closed = state { return }
         authTimer?.invalidate()
         cursorTimer?.invalidate()
+        statsTimer?.invalidate()
         injector?.releaseAll() // nunca dejar un botón ni una tecla apretados en el Mac
         keys.releaseAll()
         injector = nil
@@ -197,10 +202,15 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             state = .authenticated(deviceName: dev.name)
             duoLog("autenticado: \(dev.name)")
             startInput()
+            prevTx = nil
+            statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.pollStats() }
 
         case .displayRequest(let m):
             guard isAuthenticated else { return }
             onDisplayRequest?(m)
+
+        case .stats(let m):
+            rxStats = m
 
         default:
             // El resto de los mensajes de control llegan en etapas siguientes.
@@ -216,6 +226,41 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         sendControl(.displayState(DisplayState(mode: mode, px: Size(w: px.width, h: px.height),
                                                pt: Size(w: b.width, h: b.height), displayId: Int(id))))
         pollCursor(force: true)
+    }
+
+    // MARK: estadísticas (latencia)
+
+    /// Cada segundo: contadores del envío (encode, fps, cuadros enormes, motivo de la limitación). Van al
+    /// teléfono, y al log junto a lo que reportó el teléfono cuando hubo movimiento, para ver de una mirada
+    /// dónde se va el tiempo (encode en el Mac, jitter buffer o decode en el teléfono).
+    private func pollStats() {
+        pc?.statistics { [weak self] report in
+            guard let self else { return }
+            var out: [String: NSObject]?
+            for s in report.statistics.values where s.type == "outbound-rtp" && (s.values["kind"] as? String) == "video" { out = s.values }
+            guard let o = out else { return }
+            func num(_ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
+            let now = Date()
+            let cur = (frames: num("framesEncoded"), encode: num("totalEncodeTime"), huge: num("hugeFramesSent"), bytes: num("bytesSent"), t: now)
+            let limited = o["qualityLimitationReason"] as? String ?? "?"
+            let encoder = o["encoderImplementation"] as? String
+            DispatchQueue.main.async {
+                defer { self.prevTx = cur }
+                guard let p = self.prevTx else { return }
+                let dt = max(now.timeIntervalSince(p.t), 0.001)
+                let frames = cur.frames - p.frames
+                let fps = frames / dt
+                let encodeMs = frames > 0 ? (cur.encode - p.encode) / frames * 1000 : 0
+                let mbps = (cur.bytes - p.bytes) * 8 / dt / 1e6
+                let huge = Int(cur.huge - p.huge)
+                self.sendControl(.stats(Stats(fps: fps, kbps: mbps * 1000, encoder: encoder, encodeMs: encodeMs, limitedBy: limited)))
+                guard fps >= 5 || huge > 0 else { return } // pantalla quieta: nada que registrar
+                let rx = self.rxStats
+                func f(_ v: Double?, _ d: Int = 0) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "–" }
+                duoLog("tx \(f(fps)) fps · encode \(f(encodeMs, 1)) ms · \(f(mbps, 1)) Mbps · \(limited)\(huge > 0 ? " · \(huge) enormes" : "")"
+                    + " | rx \(f(rx?.fps)) fps · buffer \(f(rx?.jitterMs)) ms · decode \(f(rx?.decodeMs, 1)) ms · descartados \(f(rx?.dropped)) · rtt \(f(rx?.rttMs)) ms")
+            }
+        }
     }
 
     // MARK: input (E2)

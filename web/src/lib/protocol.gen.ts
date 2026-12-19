@@ -163,6 +163,9 @@ export interface Stats {
   encoder?: string;
   encodeMs?: number;
   limitedBy?: string;
+  jitterMs?: number;
+  decodeMs?: number;
+  dropped?: number;
 }
 
 export interface Capabilities {

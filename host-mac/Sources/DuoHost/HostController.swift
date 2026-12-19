@@ -179,7 +179,13 @@ final class HostController: NSObject, NSMenuDelegate {
         }
         guard session?.isAuthenticated == true else { return }
         do {
-            try await capture.start(displayID: target, fps: 60, scale: 1, showsCursor: false) // el cursor lo dibuja el teléfono
+            // Se encoda a los píxeles que el video ocupa en el teléfono, no al Retina completo: el encode escala con
+            // los píxeles y es lo que más pesa cuando cambia toda la pantalla (cambio de escritorio, scroll).
+            var scale = 1.0
+            if case .request(let r) = t, r.px.w > 0, r.px.h > 0, let m = CGDisplayCopyDisplayMode(target) {
+                scale = max(1, max(Double(m.pixelWidth) / r.px.w, Double(m.pixelHeight) / r.px.h) * 0.98)
+            }
+            try await capture.start(displayID: target, fps: 60, scale: scale, showsCursor: false) // el cursor lo dibuja el teléfono
             guard session?.isAuthenticated == true else { // la sesión se cerró mientras arrancaba
                 await capture.stop(); await releaseVirtualDisplay(); return
             }

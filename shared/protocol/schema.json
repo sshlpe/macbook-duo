@@ -160,7 +160,8 @@
       "type": "object",
       "properties": {
         "rttMs": { "type": "number" }, "fps": { "type": "number" }, "kbps": { "type": "number" },
-        "encoder": { "type": "string" }, "encodeMs": { "type": "number" }, "limitedBy": { "type": "string" }
+        "encoder": { "type": "string" }, "encodeMs": { "type": "number" }, "limitedBy": { "type": "string" },
+        "jitterMs": { "type": "number" }, "decodeMs": { "type": "number" }, "dropped": { "type": "number" }
       },
       "required": []
     },

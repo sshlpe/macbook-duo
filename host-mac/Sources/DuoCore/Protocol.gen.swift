@@ -281,13 +281,19 @@ public struct Stats: Codable, Equatable, Sendable {
     public var encoder: String?
     public var encodeMs: Double?
     public var limitedBy: String?
-    public init(rttMs: Double? = nil, fps: Double? = nil, kbps: Double? = nil, encoder: String? = nil, encodeMs: Double? = nil, limitedBy: String? = nil) {
+    public var jitterMs: Double?
+    public var decodeMs: Double?
+    public var dropped: Double?
+    public init(rttMs: Double? = nil, fps: Double? = nil, kbps: Double? = nil, encoder: String? = nil, encodeMs: Double? = nil, limitedBy: String? = nil, jitterMs: Double? = nil, decodeMs: Double? = nil, dropped: Double? = nil) {
         self.rttMs = rttMs
         self.fps = fps
         self.kbps = kbps
         self.encoder = encoder
         self.encodeMs = encodeMs
         self.limitedBy = limitedBy
+        self.jitterMs = jitterMs
+        self.decodeMs = decodeMs
+        self.dropped = dropped
     }
 }
 

@@ -20,6 +20,10 @@ export type Phase =
 
 export interface Stats {
   rttMs?: number; fps?: number; width?: number; height?: number; kbps?: number; route?: string; codec?: string;
+  /** Receptor, por intervalo: espera en el jitter buffer y decode por cuadro (ms), cuadros descartados. */
+  jitterMs?: number; decodeMs?: number; dropped?: number;
+  /** Emisor (lo reporta el Mac): fps enviados, encode por cuadro, motivo de la limitación. */
+  tx?: { fps?: number; encodeMs?: number; limitedBy?: string; encoder?: string };
 }
 
 export class Session {
@@ -42,6 +46,8 @@ export class Session {
   private hostPresent = false;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private prevBytes: number | null = null;
+  private prevIn: { jb: number; jbn: number; dec: number; decn: number; drop: number } | null = null;
+  private lastTx: Stats["tx"];
   private watchdog: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private pairing: Pairing, private origin = location.origin) {
@@ -235,6 +241,9 @@ export class Session {
       case "cursor":
         this.onCursor(msg);
         break;
+      case "stats":
+        this.lastTx = { fps: msg.fps, encodeMs: msg.encodeMs, limitedBy: msg.limitedBy, encoder: msg.encoder };
+        break;
       case "pair.denied":
         this.stopped = true;
         this.setPhase({ kind: "denied", reason: msg.reason });
@@ -259,6 +268,7 @@ export class Session {
   private startStats() {
     if (this.statsTimer) clearInterval(this.statsTimer);
     this.prevBytes = null;
+    this.prevIn = null;
     this.statsTimer = setInterval(async () => {
       const pc = this.pc;
       if (!pc) return;
@@ -267,8 +277,16 @@ export class Session {
       report.forEach((r) => {
         if (r.type === "inbound-rtp" && r.kind === "video") {
           s.fps = r.framesPerSecond; s.width = r.frameWidth; s.height = r.frameHeight;
-          if (this.prevBytes != null) s.kbps = ((r.bytesReceived - this.prevBytes) * 8) / 1000 / 2;
+          if (this.prevBytes != null) s.kbps = ((r.bytesReceived - this.prevBytes) * 8) / 1000;
           this.prevBytes = r.bytesReceived;
+          const cur = { jb: r.jitterBufferDelay ?? 0, jbn: r.jitterBufferEmittedCount ?? 0, dec: r.totalDecodeTime ?? 0, decn: r.framesDecoded ?? 0, drop: r.framesDropped ?? 0 };
+          const p = this.prevIn;
+          if (p) {
+            if (cur.jbn > p.jbn) s.jitterMs = ((cur.jb - p.jb) / (cur.jbn - p.jbn)) * 1000;
+            if (cur.decn > p.decn) s.decodeMs = ((cur.dec - p.dec) / (cur.decn - p.decn)) * 1000;
+            s.dropped = cur.drop - p.drop;
+          }
+          this.prevIn = cur;
           const codec = report.get(r.codecId);
           if (codec) s.codec = codec.mimeType.replace("video/", "");
         }
@@ -279,8 +297,13 @@ export class Session {
           if (local) s.route = local.candidateType === "relay" ? "relay" : local.candidateType === "host" ? "red local" : "internet directo";
         }
       });
+      s.tx = this.lastTx;
       this.onStats(s);
-    }, 2000);
+      // El Mac lo registra junto a sus números de encode: así se ve en un solo log dónde se va el tiempo.
+      if (this.control?.readyState === "open") {
+        this.control.send(JSON.stringify({ t: "stats", rttMs: s.rttMs, fps: s.fps, kbps: s.kbps, jitterMs: s.jitterMs, decodeMs: s.decodeMs, dropped: s.dropped }));
+      }
+    }, 1000);
   }
 
   private setPhase(p: Phase) {

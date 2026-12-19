@@ -448,6 +448,8 @@
           <dt>Ida y vuelta de red</dt><dd>{stats.rttMs != null ? `${Math.round(stats.rttMs)} ms` : "—"}</dd>
           <dt>Video</dt><dd>{stats.width ? `${stats.width}×${stats.height} · ${Math.round(stats.fps ?? 0)} fps` : "—"}</dd>
           <dt>Bitrate</dt><dd>{stats.kbps != null ? `${(stats.kbps / 1000).toFixed(1)} Mbps` : "—"}</dd>
+          <dt>Recepción</dt><dd>{stats.jitterMs != null ? `buffer ${Math.round(stats.jitterMs)} ms · decode ${(stats.decodeMs ?? 0).toFixed(1)} ms · ${stats.dropped ?? 0} descartados` : "—"}</dd>
+          <dt>Envío (Mac)</dt><dd>{stats.tx?.fps != null ? `${Math.round(stats.tx.fps)} fps · encode ${(stats.tx.encodeMs ?? 0).toFixed(1)} ms · ${stats.tx.limitedBy ?? "?"}` : "—"}</dd>
         {/if}
       </dl>
       <div class="actions">
