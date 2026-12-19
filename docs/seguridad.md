@@ -40,7 +40,18 @@ El Mac Host **da control total del Mac** a quien conecte, así que la seguridad 
 
 ## Cloudflare
 
-- `/signal` exige `sig = HMAC-SHA256(signalKey, "macId|role|ts")` con una ventana de ±60 s, donde `signalKey = HKDF-SHA256(roomSecret, salt vacío, info "duo-signal-v1")`. El DO la recibe del Host en su primer registro por la cabecera `X-Duo-Signal-Key` (TOFU) y nunca ve `roomSecret`. Un host que después presente otra clave recibe 409: para cambiar de clave, el Mac regenera su identidad (`macId` nuevo). Pendiente: rate limiting por IP en el Worker (E6).
+- `/signal` exige `sig = HMAC-SHA256(signalKey, "macId|role|ts")` con una ventana de ±60 s, donde `signalKey = HKDF-SHA256(roomSecret, salt vacío, info "duo-signal-v1")`. El DO la recibe del Host en su primer registro por la cabecera `X-Duo-Signal-Key` (TOFU) y nunca ve `roomSecret`. Un host que después presente otra clave recibe 409: para cambiar de clave, el Mac regenera su identidad (`macId` nuevo).
+- **Límites contra abuso.** No hay cuentas, así que cualquiera puede crear su propia sala; sin límites, dos sockets propios en una sala convierten el Worker en un túnel de datos gratis para el atacante y pagado por quien lo hospeda. La señalización real son ~25 mensajes y ~15 KB por conexión, así que los topes no tocan el uso legítimo:
+
+  | Límite | Valor | Al pasarlo |
+  |---|---|---|
+  | Conexiones a `/signal` por IP | 60/min (binding Rate Limiting) | 429 |
+  | Salas nuevas (registro de un Mac) por IP | 5/min (binding Rate Limiting) | 429 |
+  | Conexiones a una misma sala | 30/min | 429 |
+  | Mensajes por socket | 200/min y 512 KB/min | `bye` `rate-limited`, cierre 4008 y ese rol queda fuera de la sala 60 s (429) |
+  | Tamaño por tipo | `sdp` 16 KB, `ice` 2 KB, `join`/`bye` 1 KB | se descarta |
+
+  Solo se reenvían `join`, `sdp`, `ice` y `bye`. Los contadores por sala viven en memoria del Durable Object: se pierden al hibernar, y no importa, porque un objeto hibernado no genera costo. Los bindings de Rate Limiting son opcionales en el código: un despliegue sin ellos sigue funcionando, solo sin los topes por IP.
 - **Opcional en tu instancia:** Cloudflare Access delante de todo, con policy de solo tu email. Es una capa extra, no un reemplazo del pairing.
 - Las credenciales TURN son efímeras (TTL de 1 h) y las genera el Worker. Nunca se incluyen en el código de la PWA.
 - Secretos con `wrangler secret` y nunca en el repo.

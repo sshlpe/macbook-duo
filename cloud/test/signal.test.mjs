@@ -1,5 +1,5 @@
 // Prueba de la señalización contra `wrangler dev` (por defecto) o una URL: node test/signal.test.mjs [baseURL]
-// Cubre: TOFU del host, firma, ventana de tiempo, viewer sin host, reenvío, presencia y desplazamiento.
+// Cubre: TOFU del host, firma, ventana de tiempo, viewer sin host, reenvío, presencia, desplazamiento y límites.
 import { createHmac, hkdfSync, randomBytes } from "node:crypto";
 import WebSocket from "ws";
 
@@ -20,7 +20,9 @@ function open(u, headers = {}) {
     const ws = new WebSocket(u, { headers });
     const inbox = [];
     ws.on("message", (d) => inbox.push(JSON.parse(d.toString())));
-    ws.on("open", () => resolve({ ok: true, ws, inbox }));
+    const r = { ok: true, ws, inbox, closeCode: null };
+    ws.on("close", (code) => { r.closeCode = code; });
+    ws.on("open", () => resolve(r));
     ws.on("unexpected-response", (_, res) => resolve({ ok: false, status: res.statusCode }));
     ws.on("error", () => resolve({ ok: false, status: "error" }));
   });
@@ -74,6 +76,26 @@ check("segundo viewer desplaza al primero (bye)", viewer2.ok && viewer.inbox.som
 viewer2.ws.close();
 await wait(500);
 check("al cerrar el viewer, presencia viewer=false", host.inbox.at(-1)?.t === "presence" && host.inbox.at(-1).viewer === false, JSON.stringify(host.inbox.at(-1)));
+
+// Tamaño por tipo: un "sdp" de 20 KB no se reenvía (el máximo es 16 KB).
+const v3 = await open(url("viewer"));
+await wait(300);
+const before = host.inbox.length;
+v3.ws.send(JSON.stringify({ t: "sdp", sdp: { type: "answer", sdp: "x".repeat(20 * 1024) } }));
+v3.ws.send(JSON.stringify({ t: "ice", candidate: "y".repeat(3 * 1024) }));
+await wait(400);
+check("sdp/ice más grandes que su máximo no se reenvían", !host.inbox.slice(before).some((m) => m.t === "sdp" || m.t === "ice"));
+
+// Ritmo: 250 mensajes en un segundo superan los 200/min → bye rate-limited, cierre 4008 y 429 al reconectar.
+for (let i = 0; i < 250; i++) v3.ws.send(JSON.stringify({ t: "ice", candidate: { candidate: `c${i}` } }));
+await wait(800);
+check("inundación del viewer → bye rate-limited", v3.inbox.some((m) => m.t === "bye" && m.reason === "rate-limited"));
+check("… y cierre 4008", v3.closeCode === 4008, v3.closeCode);
+const relayed = host.inbox.filter((m) => m.t === "ice").length;
+check("… y solo pasan los primeros ~200", relayed <= 200, relayed);
+r = await open(url("viewer"));
+check("el viewer queda fuera un minuto → 429", !r.ok && r.status === 429, r.status);
+check("el host sigue conectado", host.ws.readyState === WebSocket.OPEN);
 
 host.ws.close();
 await wait(200);

@@ -4,6 +4,9 @@
 //   signalKey = HKDF-SHA256(roomSecret, info = SIGNAL_HKDF_INFO). El DO nunca ve roomSecret: aprende
 //   signalKey la primera vez que se registra el host (TOFU, cabecera X-Duo-Signal-Key) y después
 //   solo verifica firmas. Ver docs/seguridad.md.
+//
+// Límites contra abuso (docs/seguridad.md § Límites): la señalización real son unas decenas de mensajes chicos por
+// conexión. Todo lo que pase de eso se corta, para que nadie use el Worker como túnel de datos ni lo inunde.
 
 import { DurableObject } from "cloudflare:workers";
 import { SIGNAL_SKEW_S, SIGNAL_TYPES } from "./protocol.gen";
@@ -11,10 +14,24 @@ import { SIGNAL_SKEW_S, SIGNAL_TYPES } from "./protocol.gen";
 interface Env {
   ROOM: DurableObjectNamespace<Room>;
   ASSETS: Fetcher;
+  /** Rate Limiting de Workers (wrangler.jsonc). Opcionales: sin ellos (otro despliegue, tests) no se aplican. */
+  SIGNAL_PER_IP?: RateLimit;
+  NEW_ROOM_PER_IP?: RateLimit;
 }
 
 type Role = "host" | "viewer";
-const MAX_MESSAGE = 64 * 1024;
+
+/** Tamaño máximo por tipo de mensaje. Un SDP con audio y video ronda los 5 KB; un candidato ICE, 300 B. */
+const MAX_BY_TYPE: Record<string, number> = { sdp: 16 * 1024, ice: 2 * 1024, join: 1024, bye: 1024 };
+const MAX_MESSAGE = 16 * 1024;
+/** Por socket y por minuto. Una conexión completa (join + SDP + ~20 ICE) son ~25 mensajes y ~15 KB. */
+const MSGS_PER_MIN = 200;
+const BYTES_PER_MIN = 512 * 1024;
+/** Conexiones nuevas a una sala por minuto (las dos puntas juntas). La PWA reconecta, con suerte, cada pocos segundos. */
+const CONNECTS_PER_MIN = 30;
+/** Tras pasarse del límite, ese rol queda fuera de la sala por este tiempo. */
+const PENALTY_MS = 60_000;
+const CLOSE_RATE = 4008;
 const FORWARDED = new Set<string>(SIGNAL_TYPES.filter((t) => t !== "presence"));
 
 const MAC_RE = /^[0-9a-f]{32}$/;
@@ -47,14 +64,32 @@ export default {
     if (Math.abs(Date.now() / 1000 - ts) > SIGNAL_SKEW_S) return text(401, "hora fuera de rango");
     if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") return text(426, "se esperaba WebSocket");
 
+    // Por IP, antes de tocar el Durable Object: corta scripts que abren conexiones en bucle.
+    const ip = req.headers.get("CF-Connecting-IP") ?? "local";
+    if (env.SIGNAL_PER_IP && !(await env.SIGNAL_PER_IP.limit({ key: ip })).success) {
+      return text(429, "demasiadas conexiones; espera un minuto");
+    }
     return env.ROOM.get(env.ROOM.idFromName(mac)).fetch(req);
   },
 } satisfies ExportedHandler<Env>;
 
+/** Contadores en memoria: se pierden al hibernar, y está bien, porque un DO hibernado no está gastando. */
+interface Usage { windowStart: number; msgs: number; bytes: number }
+
 export class Room extends DurableObject<Env> {
+  private usage = new Map<WebSocket, Usage>();
+  private connects: number[] = [];
+  private penaltyUntil: Partial<Record<Role, number>> = {};
+
   async fetch(req: Request): Promise<Response> {
     const p = new URL(req.url).searchParams;
     const role = p.get("role") as Role;
+    const now = Date.now();
+    if ((this.penaltyUntil[role] ?? 0) > now) return text(429, "límite de mensajes superado; espera un minuto");
+    this.connects = this.connects.filter((t) => now - t < 60_000);
+    if (this.connects.length >= CONNECTS_PER_MIN) return text(429, "demasiadas conexiones a este Mac; espera un minuto");
+    this.connects.push(now);
+
     const mac = p.get("mac")!;
     const ts = p.get("ts")!;
     const sig = p.get("sig")!;
@@ -65,6 +100,11 @@ export class Room extends DurableObject<Env> {
     if (!stored) {
       // Primer registro: solo el host puede fijar la clave.
       if (role !== "host" || !offered || !B64URL_RE.test(offered)) return text(404, "Mac desconocido");
+      // Salas nuevas por IP: registrar un Mac es una vez por instalación, no algo que se repita.
+      const ip = req.headers.get("CF-Connecting-IP") ?? "local";
+      if (this.env.NEW_ROOM_PER_IP && !(await this.env.NEW_ROOM_PER_IP.limit({ key: ip })).success) {
+        return text(429, "demasiados Macs nuevos desde esta red; espera un minuto");
+      }
       key = offered;
     } else if (role === "host" && offered && offered !== stored) {
       return text(409, "este Mac ya tiene otra clave; regenera el Mac (macId nuevo)");
@@ -88,24 +128,50 @@ export class Room extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, msg: string | ArrayBuffer) {
+    const role = this.ctx.getTags(ws)[0] as Role;
+    const size = typeof msg === "string" ? msg.length : msg.byteLength;
+    if (!this.withinBudget(ws, role, size)) return;
+
     if (typeof msg !== "string" || msg.length > MAX_MESSAGE) return;
     let t: unknown;
     try { t = JSON.parse(msg)?.t; } catch { return; }
-    if (typeof t !== "string" || !FORWARDED.has(t)) return;
+    if (typeof t !== "string" || !FORWARDED.has(t) || msg.length > (MAX_BY_TYPE[t] ?? MAX_MESSAGE)) return;
 
-    const role = this.ctx.getTags(ws)[0] as Role;
     const target: Role = role === "host" ? "viewer" : "host";
     for (const other of this.open(target)) {
       try { other.send(msg); } catch {}
     }
   }
 
+  /** Cuenta todo lo que entra (también lo que luego se descarta). Al pasarse: cierra y deja fuera a ese rol un rato. */
+  private withinBudget(ws: WebSocket, role: Role, size: number): boolean {
+    const now = Date.now();
+    // Mientras dura la penalización no hay sockets legítimos de ese rol (se rechazan con 429): lo que llegue
+    // es lo que el socket cortado ya tenía en camino.
+    if ((this.penaltyUntil[role] ?? 0) > now) return false;
+    let u = this.usage.get(ws);
+    if (!u || now - u.windowStart >= 60_000) { u = { windowStart: now, msgs: 0, bytes: 0 }; this.usage.set(ws, u); }
+    u.msgs++; u.bytes += size;
+    if (u.msgs <= MSGS_PER_MIN && u.bytes <= BYTES_PER_MIN) return true;
+    this.penaltyUntil[role] = now + PENALTY_MS;
+    this.usage.delete(ws);
+    console.log(`límite superado (${role}: ${u.msgs} mensajes, ${u.bytes} B en el minuto)`);
+    try {
+      ws.send(JSON.stringify({ t: "bye", reason: "rate-limited" }));
+      ws.close(CLOSE_RATE, "límite de mensajes");
+    } catch {}
+    this.broadcastPresence(ws);
+    return false;
+  }
+
   async webSocketClose(ws: WebSocket, code: number) {
+    this.usage.delete(ws);
     try { ws.close(code === 1005 ? 1000 : code, "cerrado"); } catch {}
     this.broadcastPresence(ws);
   }
 
   async webSocketError(ws: WebSocket) {
+    this.usage.delete(ws);
     this.broadcastPresence(ws);
   }
 
