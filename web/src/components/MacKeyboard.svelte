@@ -19,9 +19,14 @@
 
   let pressed = $state<Record<number, string>>({}); // pointerId → code (para iluminar)
   let popup = $state<{ x: number; y: number; text: string } | null>(null);
+  /** Menú de mantener: los caracteres de la tecla (2 → 2 " @). El dedo se desliza de lado para elegir. */
+  let menu = $state<{ x: number; y: number; w: number; opts: string[]; sel: number; pid: number } | null>(null);
+  const MENU_MS = 380;
+  /** Opciones del menú: sin repetidos; las letras sin ⌥ útil no tienen menú (para la mayúscula está deslizar). */
+  const options = (k: KeyDef) => k.alt ? [...new Set([k.base!, k.shift!, k.alt].filter(Boolean))] : [];
   type Press = { hold?: ReturnType<typeof setTimeout>; rep?: ReturnType<typeof setInterval>; mod?: boolean; held?: boolean; key: KeyDef;
     /** Tecla con símbolo arriba: se escribe al soltar; deslizar hacia abajo escribe el de arriba (como en iPad). */
-    flick?: { y0: number; done: boolean; el: HTMLElement } };
+    flick?: { y0: number; done: boolean; el: HTMLElement }; menuT?: ReturnType<typeof setTimeout> };
   const timers = new Map<number, Press>();
   const FLICK_PX = 20; // al escribir rápido el dedo resbala un poco: menos que esto no es deslizar
   const Y = (e: PointerEvent) => local(e.clientX, e.clientY).y;
@@ -48,7 +53,24 @@
       t.hold = setTimeout(() => { t.held = true; kb.holdMod(k.mod!, true); }, HOLD_MS);
       return;
     }
-    if (flickable(k)) t.flick = { y0: Y(e), done: false, el: e.currentTarget as HTMLElement };
+    if (flickable(k)) {
+      const el = e.currentTarget as HTMLElement;
+      t.flick = { y0: Y(e), done: false, el };
+      const opts = options(k);
+      if (opts.length > 1) {
+        const pid = e.pointerId;
+        t.menuT = setTimeout(() => {
+          if (t.flick?.done) return;
+          const r = rectOf(el);
+          const sel = Math.max(0, opts.indexOf(label(k) ?? ""));
+          popup = null;
+          const w = Math.max(r.width, 40), half = (opts.length * w) / 2 + 4;
+          const x = Math.min(Math.max(r.left + r.width / 2, half), innerWidth - half); // las teclas de los bordes
+          menu = { x, y: r.top, w, opts, sel, pid };
+          tick(); haptic();
+        }, MENU_MS);
+      }
+    }
     else kb.press(k, true);
     if (k.base && k.base !== " " && !kb.has("meta") && !kb.has("ctrl")) {
       const r = rectOf(e.currentTarget as HTMLElement); // el escenario puede estar girado
@@ -61,6 +83,14 @@
 
   function move(e: PointerEvent) {
     const t = timers.get(e.pointerId);
+    if (menu && menu.pid === e.pointerId) {
+      // Elegir por la posición horizontal del dedo sobre la fila de opciones (centrada en la tecla).
+      const x = local(e.clientX, e.clientY).x;
+      const left = menu.x - (menu.opts.length * menu.w) / 2;
+      const sel = Math.min(menu.opts.length - 1, Math.max(0, Math.floor((x - left) / menu.w)));
+      if (sel !== menu.sel) { menu = { ...menu, sel }; tick(); }
+      return;
+    }
     const f = t?.flick;
     if (!t || !f || f.done || Y(e) - f.y0 < FLICK_PX) return;
     f.done = true;
@@ -73,11 +103,18 @@
     const t = timers.get(e.pointerId);
     if (!t) return;
     timers.delete(e.pointerId);
+    clearTimeout(t.menuT);
     clearTimeout(t.hold);
     clearInterval(t.rep);
     const { [e.pointerId]: _, ...rest } = pressed;
     pressed = rest;
     popup = null;
+    if (menu && menu.pid === e.pointerId) {
+      const ch = menu.opts[menu.sel];
+      menu = null;
+      if (e.type !== "pointercancel") kb.choose(ch); // cancelado con el menú abierto: no se elige nada
+      return;
+    }
     if (t.mod) {
       if (t.held) kb.holdMod(t.key.mod!, false);
       else kb.tapMod(t.key.mod!);
@@ -92,7 +129,7 @@
     kb.press(t.key, false);
   }
 
-  onDestroy(() => { for (const t of timers.values()) { clearTimeout(t.hold); clearInterval(t.rep); } });
+  onDestroy(() => { for (const t of timers.values()) { clearTimeout(t.hold); clearTimeout(t.menuT); clearInterval(t.rep); } });
 
   const modClass = (k: KeyDef) => { void version; return k.mod ? kb.mods[k.mod] : k.code === "CapsLock" && kb.caps ? "locked" : "off"; };
   // Sin fila de funciones (F1–F12): lo que aportaba son atajos, y están en la paleta. esc pasa a la fila
@@ -121,6 +158,12 @@
   {/each}
   {#if kb.dead}<div class="dead-hint">{kb.dead} …</div>{/if}
 </div>
+
+{#if menu}
+  <div class="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+    {#each menu.opts as o, i (i)}<span class="opt" class:sel={i === menu.sel} style:width="{menu.w}px">{o}</span>{/each}
+  </div>
+{/if}
 
 {#if popup}
   <div class="popup" style:left="{popup.x}px" style:top="{popup.y}px">{popup.text}</div>
@@ -156,6 +199,12 @@
   .key.enter-low { border-top-left-radius: 0; border-top-right-radius: 0; margin-top: -5px; height: calc(var(--kh, 40px) + 5px); }
   sub { position: absolute; right: 4px; bottom: 3px; font-size: 9px; color: #8e8e93; }
   .dead-hint { position: absolute; right: 8px; top: -22px; font-size: 12px; color: #ffd60a; }
+  .menu {
+    position: fixed; transform: translate(-50%, -110%); display: flex; padding: 4px; border-radius: 12px; z-index: 21;
+    background: #4a4a4f; pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
+  }
+  .opt { height: 48px; display: grid; place-items: center; font-size: 24px; color: #fff; border-radius: 8px; }
+  .opt.sel { background: #0a84ff; }
   .popup {
     position: fixed; transform: translate(-50%, -110%); min-width: 44px; padding: 8px 12px; border-radius: 10px; z-index: 20;
     background: #4a4a4f; color: #fff; font-size: 28px; text-align: center; pointer-events: none;

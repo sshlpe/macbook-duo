@@ -102,6 +102,12 @@ export class Keyboard {
     this.consume();
   }
 
+  /** Carácter elegido en el menú de mantener (2 → " o @): se escribe tal cual, sin pasar por ⌥ ni ⇧. */
+  choose(ch: string) {
+    if (this.dead) { this.text(compose(this.dead, ch)); this.dead = null; this.changed(); } else this.text(ch);
+    this.consume();
+  }
+
   // ---------- texto del teclado de iOS (K1) ----------
 
   /** Texto escrito con el teclado de iOS. Con ⌘ o ⌃ activos, cada carácter es un atajo (⌘C). */
