@@ -322,6 +322,7 @@ final class HostController: NSObject, NSMenuDelegate {
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
         menu.addItem(item("Abrir la app web", #selector(openWeb)))
+        menu.addItem(item("Cambiar servidor…", #selector(changeServer)))
         menu.addItem(.separator())
         menu.addItem(item("Salir de MacBook Duo", #selector(quit)))
     }
@@ -421,5 +422,19 @@ final class HostController: NSObject, NSMenuDelegate {
     }
 
     @objc private func openWeb() { NSWorkspace.shared.open(server) }
+
+    /// Otro Worker = otra sala de señalización: se guarda y se reinicia la app para empezar limpio.
+    @objc private func changeServer() {
+        guard let u = ServerSetting.ask(current: server, message: "Al cambiarlo, la app se reinicia. Los dispositivos emparejados se conservan, pero tienen que abrir la app web del servidor nuevo."),
+              u != server else { return }
+        UserDefaults.standard.set(u.absoluteString, forKey: "server")
+        duoLog("servidor cambiado a \(u.absoluteString): reiniciando")
+        let path = Bundle.main.bundlePath
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1; open \"$0\"", path]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
     @objc private func quit() { NSApp.terminate(nil) }
 }

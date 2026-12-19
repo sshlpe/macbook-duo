@@ -33,6 +33,6 @@ Para usar otro nombre: `DUO_SIGN_IDENTITY="Mi certificado" make app`.
 
 | Variable | Efecto |
 |---|---|
-| `DUO_SERVER=http://127.0.0.1:8787` | Usa el Worker local (`cd cloud && npx wrangler dev`). También: `defaults write dev.macbookduo.host server <url>` |
+| `DUO_SERVER=http://127.0.0.1:8787` | Usa el Worker local (`cd cloud && npx wrangler dev`) sin cambiar el servidor guardado. El servidor normal se pide al primer arranque y se guarda en `defaults` (`dev.macbookduo.host server`); se cambia en el menú → *Cambiar servidor…* |
 | `DUO_STORE_DIR=/ruta` | Guarda identidad y dispositivos en archivos en vez del Keychain (solo para pruebas automáticas). Además escribe el enlace de pairing en el log. |
 | `DUO_DEV_PAIR=1` | Abre la ventana de emparejamiento al arrancar |

@@ -2,18 +2,22 @@ import AppKit
 import DuoCore
 
 // MacBook Duo · Host. App de barra de menú (LSUIElement en el .app).
-// Servidor: DUO_SERVER, o `defaults write dev.macbookduo.host server <url>`, o el Worker de producción.
+// Servidor (tu Worker de Cloudflare): DUO_SERVER, o `defaults write dev.macbookduo.host server <url>`; si no hay
+// ninguno, se pide al primer arranque y se guarda. No hay servidor por defecto: cada quien despliega el suyo.
 
 setvbuf(stdout, nil, _IOLBF, 0)
 
-let defaultServer = "https://macbook-duo.seba98-lepe.workers.dev"
-let serverString = ProcessInfo.processInfo.environment["DUO_SERVER"]
-    ?? UserDefaults.standard.string(forKey: "server")
-    ?? defaultServer
-guard let server = URL(string: serverString), server.scheme == "https" || server.host == "127.0.0.1" || server.host == "localhost" else {
-    duoLog("servidor inválido: \(serverString) (debe ser https, o localhost para desarrollo)")
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+
+// DUO_SERVER no se guarda: es para correr contra el Worker local sin tocar la configuración.
+let configured = ProcessInfo.processInfo.environment["DUO_SERVER"].flatMap(ServerSetting.parse)
+    ?? UserDefaults.standard.string(forKey: "server").flatMap(ServerSetting.parse)
+guard let server = configured ?? ServerSetting.ask() else {
+    duoLog("sin servidor configurado: se cierra")
     exit(1)
 }
+if configured == nil { UserDefaults.standard.set(server.absoluteString, forKey: "server") }
 
 /// Una app de barra de menú no tiene ventana: si se abre otra vez (Spotlight, Finder, Launchpad) mientras
 /// corre, macOS no muestra nada. Aquí se reacciona a eso.
@@ -26,8 +30,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
 let controller = HostController(server: server)
 let delegate = AppDelegate(controller: controller)
 app.delegate = delegate

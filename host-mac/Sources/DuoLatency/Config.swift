@@ -6,7 +6,8 @@ import DuoCore
 struct Config {
     enum Load: String { case scroll, type, off }
 
-    var server = URL(string: "https://duo-lat.seba98-lepe.workers.dev")!
+    /// El Worker del spike (spikes/latencia: `npx wrangler deploy`). También: DUO_LAT_SERVER.
+    var server = URL(string: ProcessInfo.processInfo.environment["DUO_LAT_SERVER"] ?? "https://duo-lat.example.workers.dev")!
     var code = Config.randomCode()
     var load = Load.type
     var mbps = 10.0
