@@ -11,6 +11,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     var sendSignal: ((SignalMessage) -> Void)?
     var onState: ((State) -> Void)?
     var pairingCode: (() -> PairingCode?)?
+    /// El viewer pidió otra pantalla (E4). Lo resuelve HostController, que luego llama a `setDisplay`.
+    var onDisplayRequest: ((DisplayRequest) -> Void)?
 
     private(set) var state = State.negotiating { didSet { if state != oldValue { onState?(state) } } }
     var isAuthenticated: Bool { if case .authenticated = state { return true } else { return false } }
@@ -196,10 +198,24 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             duoLog("autenticado: \(dev.name)")
             startInput()
 
+        case .displayRequest(let m):
+            guard isAuthenticated else { return }
+            onDisplayRequest?(m)
+
         default:
             // El resto de los mensajes de control llegan en etapas siguientes.
             break
         }
+    }
+
+    /// La pantalla transmitida cambió: el input apunta a ella y el viewer recibe sus medidas.
+    func setDisplay(_ id: CGDirectDisplayID, mode: DisplayStateMode, px: CGSize) {
+        guard isAuthenticated, let inj = injector else { return }
+        inj.retarget(id)
+        let b = inj.bounds
+        sendControl(.displayState(DisplayState(mode: mode, px: Size(w: px.width, h: px.height),
+                                               pt: Size(w: b.width, h: b.height), displayId: Int(id))))
+        pollCursor(force: true)
     }
 
     // MARK: input (E2)
@@ -209,12 +225,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             duoLog("falta el permiso de Accesibilidad: el Duo verá la pantalla pero no podrá controlarla")
             InputInjector.requestTrust()
         }
+        // Apunta a la principal hasta que HostController confirme la pantalla (setDisplay).
         let inj = InputInjector()
         injector = inj
-        let b = inj.bounds
-        let scale = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == inj.displayID }?.backingScaleFactor ?? 2
-        sendControl(.displayState(DisplayState(mode: .mirror, px: Size(w: b.width * scale, h: b.height * scale),
-                                               pt: Size(w: b.width, h: b.height), displayId: Int(inj.displayID))))
         lastCursor = nil
         pollCursor(force: true)
         cursorTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.pollCursor(force: false) }

@@ -20,6 +20,13 @@ final class HostController: NSObject, NSMenuDelegate {
     private var pairingWindow: PairingWindow?
     private var pairingCode: PairingCode?
     private var capturing = false
+    // Pantalla transmitida (E4): pedidos serializados, gana el último.
+    private let virtualDisplay = VirtualDisplay()
+    private enum DisplayTarget { case real, request(DisplayRequest) }
+    private var pendingDisplay: DisplayTarget?
+    private var displayBusy = false
+    private var displayApplied = false
+    private var displaySummary = ""
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
     init(server: URL) {
@@ -82,6 +89,10 @@ final class HostController: NSObject, NSMenuDelegate {
         let s = Session(factory: factory, track: track, store: store, hostName: hostName)
         s.sendSignal = { [weak self] m in self?.signaling.send(m) }
         s.pairingCode = { [weak self] in self?.pairingCode }
+        s.onDisplayRequest = { [weak self, weak s] r in
+            guard let self, let s, s === self.session else { return }
+            self.requestDisplay(.request(r))
+        }
         s.onState = { [weak self, weak s] state in
             guard let self, let s, s === self.session else { return }
             self.sessionChanged(state)
@@ -104,22 +115,96 @@ final class HostController: NSObject, NSMenuDelegate {
         updateIcon()
     }
 
+    /// Al autenticar, el viewer manda enseguida su `display.request`. Se le da un momento para no capturar
+    /// primero la pantalla real a 2940×1912 y cambiar a la virtual un segundo después.
     private func startCapture() {
-        Task { @MainActor in
-            do {
-                try await capture.start(fps: 60, scale: 1, showsCursor: false) // el cursor lo dibuja el teléfono
-                capturing = true
-            } catch {
-                duoLog("no se pudo capturar: \(error.localizedDescription)")
-                notify("Falta el permiso de Grabación de pantalla para MacBook Duo")
-                session?.close("sin permiso de captura")
-            }
+        displayApplied = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.session?.isAuthenticated == true, !self.displayApplied, !self.displayBusy else { return }
+            self.requestDisplay(.real)
         }
     }
 
     private func stopCapture() {
         capturing = false
-        Task { await capture.stop() }
+        pendingDisplay = nil
+        displayApplied = false
+        displaySummary = ""
+        Task { @MainActor in
+            await capture.stop()
+            // Solo si en el intertanto no empezó otra sesión que ya la esté usando.
+            if session?.isAuthenticated != true { virtualDisplay.destroy() }
+        }
+    }
+
+    private func requestDisplay(_ t: DisplayTarget) {
+        pendingDisplay = t
+        guard !displayBusy else { return }
+        displayBusy = true
+        Task { @MainActor in
+            while let next = pendingDisplay, session?.isAuthenticated == true {
+                pendingDisplay = nil
+                await applyDisplay(next)
+            }
+            displayBusy = false
+        }
+    }
+
+    /// Deja la captura en la pantalla pedida. Virtual: tamaño en puntos = px del área / (2 × escala de UI),
+    /// porque la virtual es HiDPI 2×. Si la virtual falla, se transmite la pantalla real (modo espejo).
+    @MainActor
+    private func applyDisplay(_ t: DisplayTarget) async {
+        var wantVirtual: CGSize?
+        if case .request(let r) = t, r.mode == .virtual {
+            let k = 2 * min(max(r.uiScale, 0.5), 2)
+            wantVirtual = CGSize(width: r.px.w / k, height: r.px.h / k)
+        }
+        // Sin cambios (p. ej. el teléfono volvió a la misma postura): solo se reenvía el estado.
+        let same = wantVirtual.map { VirtualDisplay.fit($0) == virtualDisplay.points && virtualDisplay.displayID != nil }
+            ?? (virtualDisplay.displayID == nil)
+        if same, displayApplied, let id = capture.displayID {
+            session?.setDisplay(id, mode: wantVirtual == nil ? .mirror : .virtual, px: capture.size)
+            return
+        }
+
+        capturing = false
+        await capture.stop()
+        var target = CGMainDisplayID(), mode = DisplayStateMode.mirror
+        if let pt = wantVirtual, await virtualDisplay.apply(points: pt), let id = virtualDisplay.displayID {
+            target = id; mode = .virtual
+        } else {
+            if wantVirtual != nil { duoLog("pantalla virtual no disponible: se transmite la pantalla real") }
+            await releaseVirtualDisplay()
+            target = CGMainDisplayID()
+        }
+        guard session?.isAuthenticated == true else { return }
+        do {
+            try await capture.start(displayID: target, fps: 60, scale: 1, showsCursor: false) // el cursor lo dibuja el teléfono
+            guard session?.isAuthenticated == true else { // la sesión se cerró mientras arrancaba
+                await capture.stop(); await releaseVirtualDisplay(); return
+            }
+            capturing = true
+            displayApplied = true
+            let b = CGDisplayBounds(target)
+            displaySummary = mode == .virtual ? "Pantalla virtual \(Int(b.width))×\(Int(b.height))" : "Pantalla del Mac"
+            session?.setDisplay(target, mode: mode, px: capture.size)
+        } catch {
+            duoLog("no se pudo capturar: \(error.localizedDescription)")
+            await releaseVirtualDisplay()
+            notify("Falta el permiso de Grabación de pantalla para MacBook Duo")
+            session?.close("sin permiso de captura")
+        }
+    }
+
+    /// Elimina la virtual y espera a que la pantalla real vuelva a ser la principal (ScreenCaptureKit la
+    /// lista recién entonces).
+    @MainActor
+    private func releaseVirtualDisplay() async {
+        guard let vid = virtualDisplay.displayID else { return }
+        virtualDisplay.destroy()
+        for _ in 0..<30 where CGMainDisplayID() == vid || CGDisplayIsOnline(vid) != 0 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     private func notify(_ text: String) {
@@ -148,6 +233,7 @@ final class HostController: NSObject, NSMenuDelegate {
         else if session?.state == .authenticating || session?.state == .negotiating { status = "Conectando…" }
         else { status = signaling.connected ? "Esperando al Duo" : "Sin conexión con el servidor" }
         menu.addItem(disabled(status))
+        if session?.isAuthenticated == true, !displaySummary.isEmpty { menu.addItem(disabled(displaySummary)) }
 
         if session?.isAuthenticated == true {
             menu.addItem(item("Desconectar", #selector(disconnect)))

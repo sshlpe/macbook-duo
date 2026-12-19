@@ -59,6 +59,9 @@ export class Session {
   stop() {
     this.stopped = true;
     if (this.retry) clearTimeout(this.retry);
+    // Aviso explícito: sin él el Mac espera ~25 s a que WebRTC falle, y mientras tanto la pantalla virtual
+    // (E4) sigue achicando el escritorio del Mac.
+    this.send({ t: "bye", reason: "viewer-stop" });
     this.closePeer();
     this.ws?.close(1000);
     this.ws = null;
@@ -239,6 +242,12 @@ export class Session {
         this.ws?.close(1000);
         break;
     }
+  }
+
+  /** Pide al Host la pantalla con la forma del área de video (E4). Solo con la sesión autenticada. */
+  requestDisplay(req: { mode: "virtual" | "mirror"; px: { w: number; h: number }; uiScale: number }) {
+    if (this.phase.kind !== "connected") return;
+    this.sendControl({ t: "display.request", mode: req.mode, px: req.px, uiScale: req.uiScale, fps: 60 });
   }
 
   private sendControl(msg: ControlMessage) {

@@ -53,6 +53,12 @@
 
 Cada modo pide al Host una **pantalla virtual** con el tamaño del área de video en px físicos y una escala de UI (1×, 1.25× o 1.5×), para que macOS dibuje la interfaz para esa área y no haya bandas negras.
 
+> **Revisado tras probar E4 en el Duo (2026-12-18).** Lo que quedó:
+> - **Siempre apilado**: pantalla del Mac arriba, controles abajo, en todas las posturas (en horizontal también). El lado a lado por la bisagra se probó y se descartó: el teclado a media pantalla queda con teclas de ~30 px de ancho.
+> - **Controles: teclado Mac + trackpad, o nada.** Sin controles, la pantalla ocupa todo y la pantalla táctil hace de puntero. Las vistas de solo teclado o solo trackpad se descartaron. En horizontal, con el video limitado por el alto, el trackpad va al lado de la pantalla.
+> - **Pantalla "a la medida" por defecto, escala 0,8** (≈1250×710 pt en el Duo abierto, densidad de una MacBook de 13"). Con 1,25× el dock se veía enorme y apps como WhatsApp no cabían. El espejo queda como alternativa.
+> - Mínimo de macOS para el modo 2×: 800×540 pt (ver plan-mvp.md, E4).
+
 ## Teclado
 
 El problema de Chrome Remote Desktop es que su teclado no es ni el del iPhone ni el de un Mac. Hay cuatro formas de resolverlo:
@@ -72,6 +78,13 @@ El problema de Chrome Remote Desktop es que su teclado no es ni el del iPhone ni
 | Tablet | **K1** (iOS + fila Mac) | K2 en la franja inferior, con ~951 px: las teclas quedan más anchas que en un MacBook a escala. | K3 desde la píldora flotante. |
 | Libro | **K1** | K2 en el segmento derecho (~475 px), junto al trackpad. | K3 desde la píldora. |
 | Compacto | **K1** | K2 a 461 px: las teclas quedan de ~29 pt, más chicas que las del iPhone (~35 pt). Usable para atajos, justo para texto largo. | K3 a pantalla completa. |
+
+> **Revisado tras probar E4 en el Duo (2026-12-18): se quitó K1.** En una web app instalada, iOS 26 dibuja mal su teclado (franjas, ventana más corta) y en horizontal tapa todo. Queda K2 en todos los modos, sin fila de funciones (`esc` pasa a la fila de los números; lo que aportaban las F son atajos, y están en K3). K2 ahora tiene:
+> - **Deslizar hacia abajo** sobre una tecla escribe el símbolo de arriba sin ⇧, como en el iPad (2 → ", letra → mayúscula). Por eso esas teclas escriben al soltar.
+> - Repetición al mantener solo en ⌫ y flechas.
+> - K3 se abre desde "⌘ Atajos": botones grandes con los más usados y la lista completa. Los atajos se nombran por lo que hacen, con ícono; las teclas quedan como dato secundario.
+>
+> `MacRow.svelte` (K1) sigue en el repo, sin usar.
 
 **Al cambiar de teclado**, el modo de texto acompaña: K1 pasa a Composición y K2 a Directo, salvo que se haya fijado a mano. Con K2 abierto, el teclado de iOS no aparece: el foco no queda en un `<input>` y las teclas se capturan con `pointer` events.
 
@@ -131,7 +144,9 @@ Objetivo: que con el teclado abierto y sin trackpad se pueda hacer **todo** toca
 | Deslizar con 3 dedos ↑ / ↓ / ← → | Mission Control / Exposé / cambiar de escritorio (E5) |
 | Pellizcar o separar 4 dedos | Apps / mostrar escritorio (E5) |
 
-En el **trackpad** (P1), pellizcar con dos dedos también es zoom local, centrado en el cursor, y la vista ampliada sigue al cursor cuando se acerca al borde (como el Zoom de accesibilidad de macOS).
+> **Revisado tras probar E4 en el Duo (2026-12-18):** la pantalla es siempre táctil (P2); el modo "trackpad sobre la pantalla" se quitó. En el trackpad (P1) se quitó el zoom (un pellizco se confundía con el scroll) y se agregó **mantener ~0,35 s = botón apretado** (mover arrastra, soltar suelta), además de tap y luego arrastrar con 0,45 s de margen. Cada clic del trackpad dibuja un anillo en el cursor. La forma del cursor (flecha, I-beam, mano) se reconoce por proporciones: en macOS 26 el cursor del sistema viene escalado.
+
+~~En el **trackpad** (P1), pellizcar con dos dedos también es zoom local, centrado en el cursor, y la vista ampliada sigue al cursor cuando se acerca al borde (como el Zoom de accesibilidad de macOS).~~
 
 **Reglas para desambiguar:**
 - Hasta que el dedo se mueva más de ~10 px o pasen ~350 ms, el gesto no se decide. Moverse primero = mover la vista; quedarse quieto = toque largo (lupa); levantar antes = tap.
@@ -150,7 +165,7 @@ En el **trackpad** (P1), pellizcar con dos dedos también es zoom local, centrad
 Como iOS no expone vibración en la web, el feedback se compensa así:
 - Un pulso visual en el punto del click, sutil, de 150 ms.
 - Las teclas del teclado Mac se iluminan al presionarse, con un popup como en iOS.
-- Sonido corto opcional de "tic", desactivado por defecto.
+- Sonido corto opcional de "tic". **Estado (E4):** implementado con Web Audio (sesión `ambient`, respeta el modo silencio) y activado por defecto, pero en el Duo no se escucha todavía. Tampoco funcionó la vibración con el truco del `<input switch>` de iOS 18. Pendiente, fuera de etapa.
 - Un indicador de modificadores activos siempre visible, sobre todo cuando un modificador está bloqueado, porque olvidar ⌘ bloqueado es el error clásico.
 
 ## Mockups

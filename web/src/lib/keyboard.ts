@@ -94,6 +94,14 @@ export class Keyboard {
     this.consume();
   }
 
+  /** Deslizar hacia abajo sobre una tecla: el símbolo de arriba sin tocar ⇧ (2 → ", a → A). */
+  flick(k: KeyDef) {
+    const ch = this.has("shift") ? k.base : k.shift;
+    if (!ch) return;
+    if (this.dead) { this.text(compose(this.dead, ch)); this.dead = null; this.changed(); } else this.text(ch);
+    this.consume();
+  }
+
   // ---------- texto del teclado de iOS (K1) ----------
 
   /** Texto escrito con el teclado de iOS. Con ⌘ o ⌃ activos, cada carácter es un atajo (⌘C). */

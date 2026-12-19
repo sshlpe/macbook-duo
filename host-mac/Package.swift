@@ -17,14 +17,22 @@ let package = Package(
         .package(url: "https://github.com/stasel/WebRTC.git", exact: "159.0.0"),
     ],
     targets: [
+        // Declaraciones de la API privada CGVirtualDisplay (pantalla virtual del tamaño del Duo, E4).
+        .target(name: "CGVirtualDisplayBridge"),
         .target(
             name: "DuoCore",
-            dependencies: [.product(name: "WebRTC", package: "WebRTC")],
+            dependencies: ["CGVirtualDisplayBridge", .product(name: "WebRTC", package: "WebRTC")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
             name: "DuoHost",
             dependencies: ["DuoCore", .product(name: "WebRTC", package: "WebRTC")],
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            linkerSettings: rpath
+        ),
+        .executableTarget(
+            name: "DuoDisplayProbe",
+            dependencies: ["DuoCore"],
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: rpath
         ),

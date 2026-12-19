@@ -15,6 +15,8 @@ export class Pointer {
   /** Se incrementa con cada cambio: la vista lo observa para redibujar el cursor. */
   version = 0;
   onChange: () => void = () => {};
+  /** Cada botón apretado o soltado (la vista lo usa para confirmar el clic visualmente). */
+  onButton: (b: ButtonB, down: boolean) => void = () => {};
 
   private lastLocal = 0;
   private held = new Set<ButtonB>();
@@ -60,6 +62,7 @@ export class Pointer {
   button(b: ButtonB, down: boolean, clicks = 1) {
     if (down) { this.sync(); this.held.add(b); } else this.held.delete(b);
     this.session.sendInput({ t: "button", b, down, clicks });
+    this.onButton(b, down);
   }
 
   click(b: ButtonB = "left", clicks = 1) {

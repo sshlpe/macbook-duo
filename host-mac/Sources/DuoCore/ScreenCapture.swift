@@ -2,7 +2,7 @@ import AppKit
 import CoreMedia
 import ScreenCaptureKit
 
-/// Captura la pantalla principal con ScreenCaptureKit y entrega cada frame nuevo como CVPixelBuffer NV12,
+/// Captura una pantalla (por defecto la principal) con ScreenCaptureKit y entrega cada frame nuevo como CVPixelBuffer NV12,
 /// el formato que VideoToolbox codifica sin conversión.
 public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     public var onFrame: ((CVPixelBuffer, Int64) -> Void)?
@@ -13,13 +13,19 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
     public override init() { super.init() }
 
-    public func start(fps: Int, scale: Double, showsCursor: Bool = true) async throws {
+    /// Pantalla que se está capturando.
+    public private(set) var displayID: CGDirectDisplayID?
+
+    /// `scale` divide la resolución nativa (1 = un píxel de video por píxel de la pantalla).
+    public func start(displayID: CGDirectDisplayID? = nil, fps: Int, scale: Double, showsCursor: Bool = true) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let mainID = CGMainDisplayID()
-        guard let display = content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first else {
-            throw NSError(domain: "DuoHost", code: 1, userInfo: [NSLocalizedDescriptionKey: "no hay pantallas para capturar"])
+        let wanted = displayID ?? CGMainDisplayID()
+        guard let display = content.displays.first(where: { $0.displayID == wanted })
+                ?? (displayID == nil ? content.displays.first : nil) else {
+            throw NSError(domain: "DuoHost", code: 1, userInfo: [NSLocalizedDescriptionKey: "no está la pantalla \(wanted) para capturar"])
         }
-        let backing = NSScreen.main?.backingScaleFactor ?? 2
+        // Escala real de la pantalla (2 en Retina y en la virtual HiDPI), del modo en uso.
+        let backing = CGDisplayCopyDisplayMode(display.displayID).map { Double($0.pixelWidth) / Double(max($0.width, 1)) } ?? 2
         // Ancho y alto pares: el encoder H.264 trabaja con macrobloques y NV12 submuestrea a la mitad.
         let w = Int(Double(display.width) * backing / scale) & ~1
         let h = Int(Double(display.height) * backing / scale) & ~1
@@ -38,6 +44,7 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
+        self.displayID = display.displayID
         duoLog("captura: \(w)×\(h) @ \(fps) fps (pantalla \(display.width)×\(display.height) pt, escala \(backing)×)")
     }
 
@@ -65,6 +72,7 @@ extension ScreenCapture {
     public func stop() async {
         guard let stream else { return }
         self.stream = nil
+        displayID = nil
         try? await stream.stopCapture()
         duoLog("captura detenida")
     }

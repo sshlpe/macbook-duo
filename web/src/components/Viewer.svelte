@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync, onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { Session, type Phase, type Stats } from "../lib/session";
   import type { Pairing } from "../lib/pairing";
   import { Pointer, clamp, type Zoom } from "../lib/pointer";
@@ -7,10 +7,13 @@
   import { touchscreen } from "../lib/touchscreen";
   import Cursor from "./Cursor.svelte";
   import MacKeyboard from "./MacKeyboard.svelte";
-  import MacRow from "./MacRow.svelte";
+  import Icon from "./Icon.svelte";
+  import { haptic, soundOn, setSound, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
   import { Keyboard } from "../lib/keyboard";
   import { SWIPE3 } from "../lib/keys";
+  import { detectMode, foldPosition, hasPosture, onModeChange, type Mode } from "../lib/layout";
+  import { rectOf, setRotation, stageTransform, type Rotation } from "../lib/coords";
 
   let { pairing, onForget }: { pairing: Pairing; onForget: () => void } = $props();
 
@@ -26,72 +29,102 @@
   let kb = $state.raw<Keyboard>(null as unknown as Keyboard);
   let kbVersion = $state(0);
 
-  // ---- layout (la detección automática por postura es E4; aquí, manual y recordada) ----
-  type Layout = "split" | "full";
-  type PointerMode = "touch" | "trackpad";
-  type Posture = { type: string; addEventListener(t: "change", f: () => void): void; removeEventListener(t: "change", f: () => void): void };
-  const posture = (navigator as Navigator & { devicePosture?: Posture }).devicePosture;
-  /** Doblado = dividida (modo laptop o libro); plano o cerrado = completa. Se puede cambiar a mano. */
-  const fromPosture = (): Layout | null => (posture ? (posture.type === "folded" ? "split" : "full") : null);
-  let layout = $state<Layout>(fromPosture() ?? (localStorage.getItem("layout") as Layout) ?? "full");
-  let fullPointer = $state<PointerMode>((localStorage.getItem("fullPointer") as PointerMode) ?? "touch");
-  $effect(() => { localStorage.setItem("layout", layout); localStorage.setItem("fullPointer", fullPointer); });
+  // ---- modo (postura) y vista ----
+  // Siempre apilada: la pantalla del Mac arriba y los controles abajo, como una laptop, en cualquier postura.
+  // Controles: teclado + trackpad, o nada (pantalla completa; la pantalla táctil ya sirve de puntero).
+  let mode = $state<Mode>(detectMode());
+  for (const k of ["view", "view:laptop", "view:libro", "view:tablet", "view:compacto", "fullPointer", "kbShown"]) localStorage.removeItem(k);
+  type Deck = "full" | "kbpad";
+  let deck = $state<Deck>(localStorage.getItem("deck") === "full" ? "full" : "kbpad");
+  $effect(() => localStorage.setItem("deck", deck));
+  const kbShown = $derived(deck === "kbpad");
+  const showPad = $derived(kbShown);
 
-  // ---- teclado: K2 (Mac) o K1 (iOS + fila Mac), recordado por vista; K3 paleta ----
-  type KbKind = "mac" | "ios";
-  let kbKind = $state<Record<Layout, KbKind>>({
-    split: (localStorage.getItem("kb:split") as KbKind) ?? "mac",
-    full: (localStorage.getItem("kb:full") as KbKind) ?? "ios",
-  });
-  $effect(() => { localStorage.setItem("kb:split", kbKind.split); localStorage.setItem("kb:full", kbKind.full); });
-  /** En la vista dividida el teclado Mac está siempre; en la completa se abre con el botón. */
-  let kbOpenFull = $state(false);
-  let iosOpen = $state(false);
-  let palette = $state(false);
-  /** Trackpad bajo el teclado Mac en la vista dividida (se puede ocultar para tener teclas más grandes). */
-  let showPad = $state(localStorage.getItem("pad") !== "0");
-  $effect(() => localStorage.setItem("pad", showPad ? "1" : "0"));
-  let macRow = $state<{ open(): void; close(): void; reset(): void }>();
-  const kind = $derived(kbKind[layout]);
-  const k2Visible = $derived(kind === "mac" && (layout === "split" || kbOpenFull));
-  const rowVisible = $derived(kind === "ios" && (layout === "split" || kbOpenFull));
-
-  /** El foco tiene que darse dentro del mismo toque (si no, iOS no abre el teclado): se renderiza ya. */
-  function openIos() { iosOpen = true; flushSync(); macRow?.open(); }
-  function switchKb() {
-    kbKind = { ...kbKind, [layout]: kind === "mac" ? "ios" : "mac" };
-    if (kbKind[layout] === "ios") { kbOpenFull = true; openIos(); } else { macRow?.close(); iosOpen = false; }
-  }
-  /** iOS cerró su teclado (botón ✓ o ⌄ del sistema): se vuelve al botón flotante / al botón "Escribir". */
-  function iosClosed() {
-    if (!iosOpen) return;
-    iosOpen = false;
-    if (layout === "full" && kind === "ios") kbOpenFull = false;
-  }
-  function hideKb() { macRow?.close(); iosOpen = false; if (layout === "full") kbOpenFull = false; }
-  function toggleFullKb() {
-    if (kbOpenFull) { hideKb(); return; }
-    kbOpenFull = true;
-    if (kind === "ios") openIos(); // openIos hace flushSync antes de enfocar
-  }
-
-  // El teclado de iOS achica la vista visible (visualViewport), no la ventana: la app se ajusta a eso.
-  let vvH = $state(visualViewport?.height ?? innerHeight), vvTop = $state(visualViewport?.offsetTop ?? 0);
+  // ---- pantalla del Mac (E4): virtual a la medida del área de video, o espejo de la real ----
+  type DisplayPref = "virtual" | "mirror";
+  let displayPref = $state<DisplayPref>((localStorage.getItem("display") as DisplayPref) ?? "virtual");
+  /** Escala de la interfaz del Mac: 1 = la más chica (más espacio). El Mac tiene un mínimo (800×540 pt):
+   *  en áreas chicas la escala real puede quedar por debajo de la pedida. */
+  // Escala de la interfaz del Mac: puntos = píxeles del área / (2 × escala). 0.8 deja una densidad parecida a
+  // la de una MacBook de 13" en el área de video del Duo abierto (~1250×710 pt).
+  localStorage.removeItem("uiScale");
+  let uiScale = $state(Number(localStorage.getItem("uiScale2")) || 0.8);
+  /** Cerrado y en vertical, la interfaz se dibuja girada para usar el teléfono en horizontal. */
+  let rotPref = $state<Rotation>((Number(localStorage.getItem("rot") ?? 90) as Rotation));
+  $effect(() => { localStorage.setItem("display", displayPref); localStorage.setItem("uiScale2", String(uiScale)); localStorage.setItem("rot", String(rotPref)); });
+  let displayState = $state<{ mode: string; w: number; h: number } | null>(null);
 
   let vw = $state(innerWidth), vh = $state(innerHeight);
-  const landscape = $derived(vw > vh);
+  /** Giro del escenario: solo en compacto con el teléfono en vertical (ver coords.ts). */
+  const rotation = $derived<Rotation>(mode === "compacto" && vw < vh ? rotPref : 0);
+  $effect.pre(() => setRotation(rotation));
+  /** Medidas lógicas del escenario (intercambiadas si está girado). */
+  const lw = $derived(rotation ? vh : vw), lh = $derived(rotation ? vw : vh);
+  const landscape = $derived(lw > lh);
+
+  // ---- teclado: el teclado Mac propio (K2); K3 paleta de atajos ----
+  // El teclado del iPhone (K1) se quitó: iOS 26 lo dibuja mal en una web app instalada (franjas, ventana
+  // corta) y en horizontal tapa todo. Queda MacRow.svelte por si se retoma.
+  for (const k of ["kb:laptop", "kb:libro", "kb:tablet", "kb:compacto"]) localStorage.removeItem(k);
+  let palette = $state(false);
+  const k2Visible = $derived(kbShown);
+  /** En horizontal con teclado + trackpad no cabe todo apilado: el trackpad va al lado de la pantalla, en
+   *  el ancho que el video (limitado por el alto) deja libre. */
+  const padBeside = $derived(landscape && k2Visible && showPad);
+  /** En horizontal el teclado Mac va a su alto propio (más bajo que en vertical) y la pantalla toma el resto. */
+  const kbH = $derived(landscape ? Math.max(28, Math.min(40, Math.round((lh - 60) * 0.42 / 5.2))) : undefined);
+
+  function setDeck(d: Deck) { deck = d; }
+  let keySound = $state(soundOn);
+  $effect(() => setSound(keySound));
+
+  // El teclado de iOS achica la vista visible (visualViewport), no la ventana: la app se ajusta a eso.
+  let vvH = $state(visualViewport?.height ?? innerHeight);
+
   /** La bisagra del Duo está al centro exacto del viewport (medido en la fase 2: 475.5 de 951). La pantalla
    *  termina ahí, descontando la zona segura de arriba (o de la izquierda en libro). Los segmentos que
    *  informa Safari no sirven para esto: sus medidas se salen del viewport (diseno.md). */
+  /** Alto real disponible: iOS a veces deja innerHeight achicado (p. ej. tras cerrar su teclado) y el
+   *  layout quedaba ~100 px corto con una franja negra abajo. La vista visible sí vuelve a su tamaño. */
+  /** 100lvh medido con un elemento sonda, solo como diagnóstico. En el Duo (iOS 26) la ventana de la PWA a
+   *  veces queda ~82 px más corta que la pantalla (el alto de la barra de estado): lvh sigue marcando 951,
+   *  pero lo que se dibuje por debajo de innerHeight no se ve. Por eso no entra en fullH. */
+  let lvhH = $state(0);
+  const fullH = $derived(Math.max(vh, vvH));
+  /** Pliegue medido por los segmentos (laptop: y, libro: x); si no hay, la mitad del viewport. */
+  let foldAt = $state<number | null>(foldPosition(detectMode()));
+  /** En espejo y sin bisagra que respetar, la pantalla toma el tamaño que pide la proporción del Mac para
+   *  ocupar todo el ancho (o todo el alto en libro), sin bordes negros; hasta el 62 % del escenario. En
+   *  "a la medida" no: la pantalla virtual toma la forma del área, y depender de ella haría un ciclo. */
+  const natural = $derived.by(() => {
+    if (displayPref !== "mirror" || !displayState || foldAt != null) return null;
+    const a = displayState.w / displayState.h;
+    return Math.min(lw / a, fullH * 0.62);
+  });
+  /** Base de la zona de la pantalla. Con el teclado Mac en horizontal no se fija: el teclado toma su alto y
+   *  la pantalla el resto. En libro la bisagra es vertical y no corta la vista apilada. */
   const screenBasis = $derived(
-    layout !== "split" ? (k2Visible || rowVisible ? "0px" : "100%")
-    : landscape ? `calc(${vw / 2}px - env(safe-area-inset-left))` : `calc(${vh / 2}px - env(safe-area-inset-top))`,
+    deck === "full" ? "100%"
+    : landscape && k2Visible ? "0px"
+    : natural != null ? `${natural}px`
+    : landscape ? `${Math.round(lh * 0.6)}px`
+    : `calc(${foldAt ?? fullH / 2}px - env(safe-area-inset-top))`,
   );
 
   // ---- cursor, anillo de toque y lupa ----
   let cursor = $state({ x: 0.5, y: 0.5, shape: "arrow", visible: false });
   let content = $state({ x: 0, y: 0, w: 0, h: 0 }); // rect del video dentro de .screen
   let rings = $state<{ id: number; x: number; y: number }[]>([]);
+  /** Clic hecho desde el trackpad: un anillo donde está el cursor confirma que se apretó (con el dedo en la
+   *  pantalla ya hay anillo bajo el dedo). */
+  function clickRing() {
+    if (pointer.lastKind !== "relative" || !content.w) return;
+    const id = ++ringSeq;
+    const x = content.x + pointer.x * content.w * zoom.z - zoom.px, y = content.y + pointer.y * content.h * zoom.z - zoom.py;
+    rings = [...rings, { id, x, y }];
+    setTimeout(() => (rings = rings.filter((r) => r.id !== id)), 450);
+  }
+  let ringSeq = 1_000_000;
   let loupeAt = $state<{ x: number; y: number } | null>(null);
   let ringId = 0;
   /** Zoom local: z ≥ 1 y desplazamiento (px, py) del contenido ampliado, en px CSS. */
@@ -118,7 +151,7 @@
   const zoomer: Zoom = {
     pinch(factor, cx, cy, dx = 0, dy = 0) {
       if (!screenEl || !content.w) return;
-      const r = screenEl.getBoundingClientRect();
+      const r = rectOf(screenEl);
       // Punto fijo: el de los dedos, o el cursor si se pellizca en el trackpad.
       const ax = cx != null ? cx - r.left - content.x : cursor.x * content.w * zoom.z - zoom.px;
       const ay = cy != null ? cy - r.top - content.y : cursor.y * content.h * zoom.z - zoom.py;
@@ -133,7 +166,7 @@
 
   function measure() {
     if (!screenEl || !video?.videoWidth) return;
-    const r = screenEl.getBoundingClientRect();
+    const r = rectOf(screenEl);
     const s = Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
     const w = video.videoWidth * s, h = video.videoHeight * s;
     content = { x: (r.width - w) / 2, y: (r.height - h) / 2, w, h };
@@ -142,21 +175,21 @@
   const view = {
     map(cx: number, cy: number) {
       if (!screenEl || !content.w) return null;
-      const r = screenEl.getBoundingClientRect();
+      const r = rectOf(screenEl);
       const x = (cx - r.left - content.x + zoom.px) / (content.w * zoom.z);
       const y = (cy - r.top - content.y + zoom.py) / (content.h * zoom.z);
       return x < 0 || y < 0 || x > 1 || y > 1 ? null : { x, y };
     },
     ptPerPx: () => (content.w ? pointer.pt.w / (content.w * zoom.z) : 1),
     zoom: zoomer,
-    loupe(at: { clientX: number; clientY: number } | null) {
+    loupe(at: { x: number; y: number } | null) {
       if (!at || !screenEl) { loupeAt = null; return; }
-      const r = screenEl.getBoundingClientRect();
-      loupeAt = { x: at.clientX - r.left, y: at.clientY - r.top };
+      const r = rectOf(screenEl);
+      loupeAt = { x: at.x - r.left, y: at.y - r.top };
     },
     ring(cx: number, cy: number) {
       if (!screenEl) return;
-      const r = screenEl.getBoundingClientRect();
+      const r = rectOf(screenEl);
       const id = ++ringId;
       rings = [...rings, { id, x: cx - r.left, y: cy - r.top }];
       setTimeout(() => (rings = rings.filter((x) => x.id !== id)), 450);
@@ -191,6 +224,7 @@
     kb = new Keyboard(session);
     kb.onChange = () => (kbVersion = kb.version);
     let pending = false;
+    pointer.onButton = (_b, down) => { if (down) { clickRing(); tick(); haptic(); } };
     pointer.onChange = () => {
       if (pending) return;
       pending = true;
@@ -202,7 +236,7 @@
     };
     session.onPhase = (p) => (phase = p);
     session.onStats = (s) => (stats = s);
-    session.onDisplay = (d) => pointer.display(d);
+    session.onDisplay = (d) => { pointer.display(d); displayState = { mode: d.mode, w: d.pt.w, h: d.pt.h }; };
     session.onCursor = (c) => pointer.remote(c);
     session.onStream = (s) => {
       if (!video) return;
@@ -213,29 +247,54 @@
     session.start();
 
     const onResize = () => { vw = innerWidth; vh = innerHeight; requestAnimationFrame(measure); };
-    // Al doblar o desplegar, la vista sigue a la postura (300 ms: Safari informa valores intermedios).
-    let pt: ReturnType<typeof setTimeout>;
-    const onPosture = () => { clearTimeout(pt); pt = setTimeout(() => { const l = fromPosture(); if (l) layout = l; zoom = { z: 1, px: 0, py: 0 }; }, 300); };
-    posture?.addEventListener("change", onPosture);
+    // Al doblar o desplegar, la vista sigue a la postura (layout.ts espera a que se estabilice).
+    const offMode = onModeChange((m) => {
+      vw = innerWidth; vh = innerHeight; vvH = visualViewport?.height ?? innerHeight;
+      foldAt = foldPosition(m);
+      if (m !== mode) { mode = m; zoom = { z: 1, px: 0, py: 0 }; }
+    });
     const onHide = () => { if (document.visibilityState === "hidden" && phase.kind === "connected") { pointer.releaseAll(); kb.releaseAll(); } };
     // En la PWA, innerHeight puede achicarse mientras el teclado de iOS está abierto y no volver a avisar al
     // cerrarse: se vuelve a leer cada vez que cambia la vista visible y el teclado no está.
     const onVV = () => {
-      vvH = visualViewport!.height; vvTop = visualViewport!.offsetTop;
-      if (!iosOpen) { vw = innerWidth; vh = innerHeight; }
+      vvH = visualViewport!.height;
+      vw = innerWidth; vh = innerHeight;
       requestAnimationFrame(measure);
     };
     visualViewport?.addEventListener("resize", onVV);
     visualViewport?.addEventListener("scroll", onVV);
     addEventListener("resize", onResize);
     document.addEventListener("visibilitychange", onHide);
-    return () => { visualViewport?.removeEventListener("resize", onVV); visualViewport?.removeEventListener("scroll", onVV); posture?.removeEventListener("change", onPosture); removeEventListener("resize", onResize); document.removeEventListener("visibilitychange", onHide); };
+    return () => { visualViewport?.removeEventListener("resize", onVV); visualViewport?.removeEventListener("scroll", onVV); offMode(); removeEventListener("resize", onResize); document.removeEventListener("visibilitychange", onHide); };
   });
   onDestroy(() => session?.stop());
 
+  // ---- display.request: la pantalla del Mac con la forma del área de video ----
+  // Se mide el área *nominal* (la pantalla con el teclado a la vista), no la del momento: abrir el teclado de
+  // iOS o esconder el teclado no debe reacomodar las ventanas del Mac.
+  let stageEl = $state<HTMLDivElement>();
+  let lastDisplayKey = "";
+  $effect(() => { if (phase.kind !== "connected") lastDisplayKey = ""; });
+  $effect(() => {
+    void lw; void lh; void rotation; void screenBasis;
+    const req = { mode: displayPref, uiScale, connected: phase.kind === "connected" };
+    if (!req.connected || !kbShown || !stageEl || !screenEl) return;
+    const t = setTimeout(() => {
+      const { width: w, height: h } = rectOf(screenEl!);
+      if (w < 100 || h < 100) return;
+      const dpr = devicePixelRatio || 2;
+      const px = { w: Math.round(w * dpr), h: Math.round(h * dpr) };
+      const key = `${req.mode}:${px.w}x${px.h}@${req.uiScale}`;
+      if (key === lastDisplayKey) return;
+      lastDisplayKey = key;
+      session.requestDisplay({ mode: req.mode, px, uiScale: req.uiScale });
+    }, 250);
+    return () => clearTimeout(t);
+  });
+
   // Medir el video cuando cambia el layout o llega el primer cuadro.
   $effect(() => {
-    void layout; void screenBasis; void landscape; void vvH;
+    void kbShown; void screenBasis; void landscape; void vvH;
     if (!screenEl) return;
     const ro = new ResizeObserver(measure);
     ro.observe(screenEl);
@@ -247,14 +306,12 @@
     if (phase.kind !== "connected" || !screenEl) return;
     const offs: (() => void)[] = [];
     const swipe3 = (dir: keyof typeof SWIPE3) => kb.shortcut(SWIPE3[dir]);
-    if (layout === "full" && fullPointer === "trackpad") offs.push(trackpad(screenEl, pointer, { zoom: zoomer, swipe3 }));
-    else offs.push(touchscreen(screenEl, pointer, { ...view, swipe3 }));
-    if (padEl) offs.push(trackpad(padEl, pointer, { zoom: zoomer, swipe3 }));
-    // Tocar el Mac no debe cerrar el teclado de iOS (blur), y mueve el cursor del Mac: el contexto del
-    // autocorrector se reinicia.
-    const keepFocus = (e: TouchEvent) => { e.preventDefault(); macRow?.reset(); };
-    for (const el of [screenEl, padEl]) el?.addEventListener("touchstart", keepFocus, { passive: false });
-    offs.push(() => { for (const el of [screenEl, padEl]) el?.removeEventListener("touchstart", keepFocus); });
+    offs.push(touchscreen(screenEl, pointer, { ...view, swipe3 }));
+    if (padEl) offs.push(trackpad(padEl, pointer, { swipe3 })); // sin zoom: en el trackpad un pellizco se confundía con el scroll
+    // Sin esto iOS puede seleccionar texto o abrir la lupa del sistema al mantener el dedo.
+    const noDefault = (e: TouchEvent) => e.preventDefault();
+    for (const el of [screenEl, padEl]) el?.addEventListener("touchstart", noDefault, { passive: false });
+    offs.push(() => { for (const el of [screenEl, padEl]) el?.removeEventListener("touchstart", noDefault); });
     return () => offs.forEach((f) => f());
   });
 
@@ -278,6 +335,7 @@
     timeout: "El Mac cortó porque la verificación tardó demasiado.",
   };
   const connected = $derived(phase.kind === "connected");
+  const MODE_NAMES: Record<Mode, string> = { laptop: "laptop", libro: "libro", tablet: "tablet", compacto: "compacto" };
   const message = $derived(
     phase.kind === "denied" ? denied[phase.reason] ?? "El Mac rechazó la conexión."
     : phase.kind === "error" ? phase.message
@@ -285,10 +343,15 @@
   );
 </script>
 
-<div class="stage" class:split={layout === "split"} class:row={landscape && layout === "split"}
-  class:ios-open={iosOpen} class:docked={layout === "full" && (k2Visible || rowVisible)}
-  style:height={iosOpen ? `${vvH}px` : null} style:bottom={iosOpen ? "auto" : "0"} style:top="{iosOpen ? vvTop : 0}px">
-  <div class="screen" bind:this={screenEl} style:flex-basis={screenBasis}>
+<div class="stage split" bind:this={stageEl} class:kb-land={landscape && k2Visible}
+  class:rot-cw={rotation === 90} class:rot-ccw={rotation === -90}
+  style:width={rotation ? `${vh}px` : null} style:height={rotation ? `${vw}px` : `${fullH}px`}
+  style:right={rotation ? "auto" : null} style:bottom="auto"
+  style:top="0px" style:transform={stageTransform(rotation, vw, vh)}>
+  <div class="lvh-probe" bind:clientHeight={lvhH} aria-hidden="true"></div>
+  <div class="main" class:beside={padBeside} style:flex-basis={screenBasis}>
+  <div class="screen" bind:this={screenEl} class:fit={padBeside && displayState}
+    style:aspect-ratio={padBeside && displayState ? `${displayState.w} / ${displayState.h}` : null}>
     <div class="surface" style:left="{content.x}px" style:top="{content.y}px" style:width="{content.w}px" style:height="{content.h}px"
       style:transform="translate({-zoom.px}px, {-zoom.py}px) scale({zoom.z})">
       <!-- svelte-ignore a11y_media_has_caption -->
@@ -320,48 +383,21 @@
       </div>
     {/if}
   </div>
+  {#if connected && padBeside}<div class="pad pad-beside" bind:this={padEl}><span>Trackpad</span></div>{/if}
+  </div>
 
-  {#if layout === "split"}
+  {#if connected && deck !== "full"}
     <div class="deck">
-      {#if connected && k2Visible}
-        <div class="kbar">
-          <button onclick={switchKb}>⌨︎ iPhone</button>
-          <button onclick={() => (palette = true)}>⌘ Comandos</button>
-          <span class="grow"></span>
-          <button class:on={showPad} onclick={() => (showPad = !showPad)}>▭ Trackpad</button>
-        </div>
-        <div class="kbwrap" class:fill={!showPad}><MacKeyboard {kb} version={kbVersion} fill={!showPad} /></div>
-      {/if}
-      {#if connected && rowVisible}
-        <MacRow bind:this={macRow} {kb} version={kbVersion} onPalette={() => (palette = true)} onSwitch={switchKb}
-          onHide={hideKb} onBlur={iosClosed} padOn={showPad} onPad={() => (showPad = !showPad)} />
-        {#if !iosOpen}<button class="open-ios" onclick={openIos}>Escribir con el teclado del iPhone</button>{/if}
-      {/if}
-      {#if showPad || (!k2Visible && !iosOpen)}<div class="pad" class:pad-small={iosOpen} bind:this={padEl}><span>Trackpad</span></div>{/if}
+      <div class="kbar">
+        <button onclick={() => (palette = true)}>⌘ Atajos</button>
+        <span class="grow"></span>
+        <button class="hide" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={16} /></button>
+      </div>
+      <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} /></div>
+      {#if !padBeside}<div class="pad" bind:this={padEl}><span>Trackpad</span></div>{/if}
     </div>
-  {:else if connected && (k2Visible || rowVisible)}
-    <div class="dock">
-      {#if k2Visible}
-        <div class="kbar">
-          <button onclick={switchKb}>⌨︎ iPhone</button>
-          <button onclick={() => (palette = true)}>⌘ Comandos</button>
-          <span class="grow"></span>
-          <button class:on={showPad} onclick={() => (showPad = !showPad)}>▭ Trackpad</button>
-          <button onclick={hideKb}>⌄</button>
-        </div>
-        <MacKeyboard {kb} version={kbVersion} />
-        {#if showPad}<div class="pad dock-pad" bind:this={padEl}><span>Trackpad</span></div>{/if}
-      {:else}
-        {#if showPad}<div class="pad pad-small" bind:this={padEl}><span>Trackpad</span></div>{/if}
-        <MacRow bind:this={macRow} {kb} version={kbVersion} onPalette={() => (palette = true)} onSwitch={switchKb} onHide={hideKb} onBlur={iosClosed}
-          pointerMode={fullPointer} onPointer={() => (fullPointer = fullPointer === "touch" ? "trackpad" : "touch")}
-          padOn={showPad} onPad={() => (showPad = !showPad)} />
-      {/if}
-    </div>
-  {/if}
-
-  {#if connected && layout === "full" && !kbOpenFull}
-    <button class="kb-fab" onclick={toggleFullKb} aria-label="Teclado">⌨︎</button>
+  {:else if connected}
+    <button class="kb-fab" onclick={() => { tick(); setDeck("kbpad"); }} aria-label="Mostrar teclado y trackpad"><Icon name="kbpad" size={22} /></button>
   {/if}
   {#if palette}
     <Palette onRun={(c) => kb.shortcut(c.keys)} onClose={() => (palette = false)} />
@@ -375,22 +411,39 @@
     <div class="sheet" role="dialog">
       <h2>{pairing.hostName}</h2>
 
-      <div class="seg-label">Vista</div>
+      <div class="seg-label">Sonido y vibración al tocar una tecla o hacer clic</div>
       <div class="seg">
-        <button class:on={layout === "split"} onclick={() => (layout = "split")}>Dividida</button>
-        <button class:on={layout === "full"} onclick={() => (layout = "full")}>Completa</button>
+        <button class:on={keySound} onclick={() => { keySound = true; tick(); haptic(); }}>Sí</button>
+        <button class:on={!keySound} onclick={() => (keySound = false)}>No</button>
       </div>
-      {#if layout === "full"}
-        <div class="seg-label">Al tocar la pantalla</div>
+      <div class="seg-label">Pantalla del Mac</div>
+      <div class="seg">
+        <button class:on={displayPref === "virtual"} onclick={() => (displayPref = "virtual")}>A la medida</button>
+        <button class:on={displayPref === "mirror"} onclick={() => (displayPref = "mirror")}>Espejo</button>
+      </div>
+      {#if displayPref === "virtual"}
+        <div class="seg-label">Tamaño de la interfaz del Mac</div>
         <div class="seg">
-          <button class:on={fullPointer === "touch"} onclick={() => (fullPointer = "touch")}>Táctil</button>
-          <button class:on={fullPointer === "trackpad"} onclick={() => (fullPointer = "trackpad")}>Trackpad</button>
+          {#each [[0.65, "Más espacio"], [0.8, "Normal"], [1, "Grande"]] as [v, name] (v)}
+            <button class:on={uiScale === v} onclick={() => (uiScale = v as number)}>{name}</button>
+          {/each}
+        </div>
+      {/if}
+      {#if mode === "compacto"}
+        <div class="seg-label">Cerrado, en vertical</div>
+        <div class="seg">
+          <button class:on={rotPref === 90} onclick={() => (rotPref = 90)}>Girar ↺</button>
+          <button class:on={rotPref === -90} onclick={() => (rotPref = -90)}>Girar ↻</button>
+          <button class:on={rotPref === 0} onclick={() => (rotPref = 0)}>No girar</button>
         </div>
       {/if}
 
       <dl>
         <dt>Estado</dt><dd>{connected ? "Conectado" : message}</dd>
+        {#if hasPosture}<dt>Modo</dt><dd>{MODE_NAMES[mode]}</dd>{/if}
         {#if connected}
+          <dt>Viewport</dt><dd>{vw}×{vh} · visible {Math.round(vvH)} · lvh {lvhH} · pliegue {foldAt != null ? Math.round(foldAt) : "—"}</dd>
+          <dt>Pantalla</dt><dd>{displayState ? `${displayState.mode === "virtual" ? "A la medida" : "Espejo"} · ${Math.round(displayState.w)}×${Math.round(displayState.h)} pt` : "—"}</dd>
           <dt>Ruta</dt><dd>{stats.route ?? "—"}</dd>
           <dt>Ida y vuelta de red</dt><dd>{stats.rttMs != null ? `${Math.round(stats.rttMs)} ms` : "—"}</dd>
           <dt>Video</dt><dd>{stats.width ? `${stats.width}×${stats.height} · ${Math.round(stats.fps ?? 0)} fps` : "—"}</dd>
@@ -412,9 +465,24 @@
     /* Abajo no se reserva la zona segura completa: el teclado y el trackpad pueden llegar casi al borde. */
     padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   }
-  .stage.row { flex-direction: row; }
+  /* Mide 100lvh. Solo se usa sin giro, cuando el escenario no tiene transform y "fixed" es relativo al viewport. */
+  .lvh-probe { position: fixed; top: 0; left: 0; width: 0; height: 100lvh; visibility: hidden; pointer-events: none; }
+  /* Escenario girado (coords.ts): el relleno de cada lado toma la zona segura del borde físico que le toca. */
+  .stage.rot-cw, .stage.rot-ccw { transform-origin: 0 0; }
+  .stage.rot-cw { padding: env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) env(safe-area-inset-top); }
+  .stage.rot-ccw { padding: env(safe-area-inset-left) env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom); }
+  /* La columna de la pantalla (con el trackpad debajo en horizontal); su base la fija screenBasis. */
+  .main { flex: 0 0 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  /* Con el trackpad debajo, la pantalla toma la proporción del Mac (sin bordes) y el trackpad el resto. */
+  /* Horizontal con teclado Mac: el teclado (y su barra) a su alto; la pantalla, lo que sobra. */
+  .kb-land .main { flex-grow: 1; }
+  .kb-land .deck { flex: 0 0 auto; padding-top: 6px; }
+  /* Trackpad al lado de la pantalla: el video con su proporción a todo el alto y el trackpad en el resto. */
+  .main.beside { flex-direction: row; }
+  .screen.fit { flex: 0 1 auto; height: 100%; }
+  .pad-beside { flex: 1 1 0; min-width: 120px; min-height: 0; margin: 8px 8px 4px 10px; }
   .screen {
-    position: relative; flex: 0 0 100%; min-width: 0; min-height: 0; overflow: hidden;
+    position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden;
     touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
   .surface { position: absolute; transform-origin: 0 0; will-change: transform; pointer-events: none; }
@@ -428,32 +496,24 @@
   video.visible { opacity: 1; }
 
   .deck { flex: 1; min-width: 0; min-height: 0; display: flex; padding: 10px; background: #0b0b0c; border-top: 1px solid #1f1f22; }
-  .row .deck { border-top: 0; border-left: 1px solid #1f1f22; }
   .deck { flex-direction: column; gap: 6px; padding-bottom: calc(env(safe-area-inset-bottom) * .45 + 4px); }
-  .dock-pad { margin: 6px 6px 0; flex: 0 0 150px; height: 150px; }
   /* Con el teclado de iOS abierto o un teclado acoplado, la pantalla toma el espacio que quede. */
-  .docked .screen, .ios-open .screen { flex: 1 1 0 !important; }
-  .ios-open .deck { flex: 0 0 auto; padding: 0; }
   /* Con el teclado de iOS arriba, el trackpad (si está activo) queda como una franja: sirve para el hover. */
-  .pad.pad-small { flex: 0 0 96px; height: 96px; min-height: 0; margin: 6px 6px 0; }
-  .row .deck { padding-top: 10px; }
-  .dock { flex: 0 0 auto; background: #0b0b0c; border-top: 1px solid #1f1f22; padding-bottom: calc(env(safe-area-inset-bottom) * .45 + 4px); }
   /* Con el teclado de iOS arriba, la zona segura inferior la ocupa el teclado: sin relleno extra. */
-  .ios-open .dock { padding-bottom: 0; }
   .kbar { display: flex; gap: 6px; padding: 0 4px; }
   .kbar button { padding: 5px 10px; font-size: 13px; font-weight: 500; border-radius: 8px; background: #1f1f22; color: var(--text-2); }
   .kbar .grow { flex: 1; }
-  .kbar button.on { background: #0a84ff33; color: #64b5ff; }
   .kbwrap { flex: 0 0 auto; }
-  .kbwrap.fill { flex: 1 1 0; min-height: 0; }
-  .open-ios { margin: 4px; padding: 10px; font-size: 14px; background: #1f1f22; color: var(--text-2); }
+  /* En vertical el teclado se lleva ~72 % del alto de los controles y el trackpad el resto (mín. 96 px). */
+  .kbwrap.fill { flex: 2.6 1 0; min-height: 0; }
+  .kbar button.hide { display: grid; place-items: center; padding: 5px 12px; }
   .kb-fab {
-    position: absolute; right: calc(env(safe-area-inset-right) + 14px); bottom: calc(env(safe-area-inset-bottom) + 14px); z-index: 5;
-    width: 48px; height: 48px; padding: 0; border-radius: 50%; font-size: 22px;
+    position: absolute; right: calc(env(safe-area-inset-right) + 12px); bottom: calc(env(safe-area-inset-bottom) + 12px); z-index: 5;
+    display: grid; place-items: center; width: 50px; height: 50px; padding: 0; border-radius: 50%; color: var(--text-1); opacity: .85;
     background: rgba(30, 30, 32, .78); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   }
   .pad {
-    flex: 1; min-height: 110px; border-radius: 14px; background: linear-gradient(#1b1b1e, #161618); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
+    flex: 1; min-height: 96px; border-radius: 14px; background: linear-gradient(#1b1b1e, #161618); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
     display: grid; place-items: center; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
   .pad span { color: var(--text-3); font-size: 13px; letter-spacing: .04em; pointer-events: none; }

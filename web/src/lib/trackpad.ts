@@ -1,13 +1,21 @@
 // P1. Trackpad relativo (diseno.md § Puntero): el dedo mueve el cursor como en un MacBook.
 //   1 dedo: mover (con aceleración) · tap: clic · tap-tap: doble clic · tap y luego arrastrar: arrastre
-//   2 dedos: tap = clic secundario · deslizar = scroll con inercia · pellizcar = zoom de la vista
+//           mantener quieto ~0,35 s: botón apretado (luego mover = arrastrar, soltar = soltar el botón)
+//   2 dedos: tap = clic secundario · deslizar = scroll con inercia · pellizcar = zoom (si se pasa opts.zoom)
 // 3 y 4 dedos son E5.
 import { Momentum, PINCH_RATIO, Velocity, twoFingers, type Pointer, type Zoom } from "./pointer";
 import { swipeDir } from "./touchscreen";
+import { local } from "./coords";
+
+/** Coordenadas del toque en el escenario (que puede estar girado; ver coords.ts). */
+const X = (e: PointerEvent) => local(e.clientX, e.clientY).x;
+const Y = (e: PointerEvent) => local(e.clientX, e.clientY).y;
 
 const TAP_MS = 250;        // un tap dura menos que esto
 const TAP_SLOP = 8;        // y se mueve menos que esto (px CSS)
-const MULTI_TAP_MS = 300;  // ventana para doble/triple clic y para tap-arrastre
+const MULTI_TAP_MS = 300;  // ventana para doble/triple clic
+const TAP_DRAG_MS = 450;   // ventana para tap y luego arrastrar
+const HOLD_MS = 350;       // dedo quieto este tiempo: botón apretado
 const TWO_FINGER_JOIN_MS = 120;
 
 interface Touch { id: number; x: number; y: number; sx: number; sy: number }
@@ -43,13 +51,15 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
   };
 
   let lastMoveT = 0;
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearHold = () => { if (holdTimer) clearTimeout(holdTimer); holdTimer = null; };
 
   const down = (e: PointerEvent) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     el.setPointerCapture(e.pointerId);
     e.preventDefault();
     momentum.stop();
-    const t: Touch = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY };
+    const t: Touch = { id: e.pointerId, x: X(e), y: Y(e), sx: X(e), sy: Y(e) };
     touches.set(e.pointerId, t);
     maxFingers = Math.max(maxFingers, touches.size);
     const now = performance.now();
@@ -60,8 +70,16 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
       moved = 0;
       maxFingers = 1;
       lastMoveT = now;
-      tapDrag = now - lastTap.t < MULTI_TAP_MS;
-    } else if (touches.size === 2 && mode !== "drag" && (now - downAt < TWO_FINGER_JOIN_MS || moved < TAP_SLOP)) {
+      tapDrag = now - lastTap.t < TAP_DRAG_MS;
+      clearHold();
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (mode === "move" && touches.size === 1 && moved < TAP_SLOP) {
+          mode = "drag";
+          pointer.button("left", true, 1);
+        }
+      }, HOLD_MS);
+    } else if (touches.size === 2 && mode !== "drag" && (clearHold(), true) && (now - downAt < TWO_FINGER_JOIN_MS || moved < TAP_SLOP)) {
       mode = "two";
       scrolling = false;
       twoKind = null;
@@ -83,7 +101,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
     if (mode === "three") return;
     if (mode === "two") {
       const before = centroid();
-      t.x = e.clientX; t.y = e.clientY;
+      t.x = X(e); t.y = Y(e);
       const after = centroid();
       const dx = after.x - before.x, dy = after.y - before.y;
       moved += Math.hypot(dx, dy);
@@ -105,10 +123,11 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
       return;
     }
     // Un dedo: solo el primero mueve el cursor.
-    if (touches.size > 1 || (mode !== "move" && mode !== "drag")) { t.x = e.clientX; t.y = e.clientY; return; }
-    const dx = e.clientX - t.x, dy = e.clientY - t.y;
-    t.x = e.clientX; t.y = e.clientY;
+    if (touches.size > 1 || (mode !== "move" && mode !== "drag")) { t.x = X(e); t.y = Y(e); return; }
+    const dx = X(e) - t.x, dy = Y(e) - t.y;
+    t.x = X(e); t.y = Y(e);
     moved += Math.hypot(dx, dy);
+    if (moved >= TAP_SLOP) clearHold();
     if (tapDrag && mode === "move" && moved > TAP_SLOP / 2) {
       // Tap y enseguida arrastrar: igual que "arrastrar con toque" del trackpad del Mac.
       mode = "drag";
@@ -123,12 +142,13 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
     const last = touches.get(e.pointerId);
     if (!last || !touches.delete(e.pointerId)) return;
     e.preventDefault();
+    clearHold();
     const now = performance.now();
     if (touches.size > 0) return; // se decide cuando se levantan todos los dedos
 
     if (mode === "three") {
       // Cada dedo recorre lo mismo: basta con el último en levantarse.
-      const dir = swipeDir(e.clientX - last.sx, e.clientY - last.sy);
+      const dir = swipeDir(X(e) - last.sx, Y(e) - last.sy);
       if (dir) opts.swipe3?.(dir);
       mode = "idle";
       return;
@@ -160,6 +180,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
 
   const cancel = (e: PointerEvent) => {
     touches.delete(e.pointerId);
+    clearHold();
     if (touches.size === 0) {
       if (mode === "drag") pointer.button("left", false);
       if (scrolling) pointer.scroll(0, 0, "ended");
@@ -176,6 +197,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
   el.addEventListener("pointercancel", cancel);
   return () => {
     momentum.stop();
+    clearHold();
     el.removeEventListener("pointerdown", down);
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);

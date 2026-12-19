@@ -11,6 +11,11 @@
 //     2 dedos: tap = clic secundario · deslizar = scroll de la ventana (con inercia; horizontal = atrás/adelante)
 //     3–4 dedos: escritorios, Mission Control… (E5)
 import { Momentum, PINCH_RATIO, Velocity, twoFingers, type Pointer, type Zoom } from "./pointer";
+import { local, stageSize } from "./coords";
+
+/** Coordenadas del toque en el escenario (que puede estar girado; ver coords.ts). */
+const X = (e: PointerEvent) => local(e.clientX, e.clientY).x;
+const Y = (e: PointerEvent) => local(e.clientX, e.clientY).y;
 
 const SLOP = 10;             // px: moverse más que esto ya no es un tap
 const HOLD_MS = 350;
@@ -20,11 +25,11 @@ const EDGE = 24;              // cerca del borde de la pantalla, iOS tiene sus g
 
 export interface TouchscreenView {
   /** Posición normalizada en la pantalla del Mac, o null si cae fuera del video. */
-  map(clientX: number, clientY: number): { x: number; y: number } | null;
+  map(x: number, y: number): { x: number; y: number } | null;
   /** Puntos del Mac por px CSS del video (para que el contenido siga exactamente al dedo). */
   ptPerPx(): number;
-  loupe(at: { clientX: number; clientY: number } | null): void;
-  ring(clientX: number, clientY: number): void;
+  loupe(at: { x: number; y: number } | null): void;
+  ring(x: number, y: number): void;
   zoom: Zoom;
   /** Deslizar con 3 dedos (dirección del movimiento de los dedos). */
   swipe3?(dir: "left" | "right" | "up" | "down"): void;
@@ -64,7 +69,7 @@ export function touchscreen(el: HTMLElement, pointer: Pointer, view: Touchscreen
   let c3 = { x: 0, y: 0 };
 
   const nearEdge = (x: number, y: number) =>
-    x < EDGE || y < EDGE || x > innerWidth - EDGE || y > innerHeight - EDGE;
+    x < EDGE || y < EDGE || x > stageSize().w - EDGE || y > stageSize().h - EDGE;
 
   const moveCursorTo = (cx: number, cy: number) => {
     const p = view.map(cx, cy);
@@ -88,22 +93,22 @@ export function touchscreen(el: HTMLElement, pointer: Pointer, view: Touchscreen
     el.setPointerCapture(e.pointerId);
     momentum.stop();
     const now = performance.now();
-    const t: Touch = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY };
+    const t: Touch = { id: e.pointerId, x: X(e), y: Y(e), sx: X(e), sy: Y(e) };
     touches.set(e.pointerId, t);
 
     if (touches.size === 1) {
-      if (nearEdge(e.clientX, e.clientY) || !view.map(e.clientX, e.clientY)) { mode = "ignored"; return; }
+      if (nearEdge(X(e), Y(e)) || !view.map(X(e), Y(e))) { mode = "ignored"; return; }
       mode = "pending";
       downAt = now;
       afterTap = now - lastTap.t < MULTI_TAP_MS &&
-        Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < MULTI_TAP_RADIUS;
+        Math.hypot(X(e) - lastTap.x, Y(e) - lastTap.y) < MULTI_TAP_RADIUS;
       holdTimer = setTimeout(() => {
         holdTimer = null;
         if (mode !== "pending") return;
         // Toque largo: lupa para apuntar; moverse arrastra, soltar quieto es clic secundario.
         mode = "held";
         moveCursorTo(t.x, t.y);
-        view.loupe({ clientX: t.x, clientY: t.y });
+        view.loupe({ x: t.x, y: t.y });
       }, HOLD_MS);
       return;
     }
@@ -134,7 +139,7 @@ export function touchscreen(el: HTMLElement, pointer: Pointer, view: Touchscreen
     if (!t) return;
     e.preventDefault();
     const px = t.x, py = t.y;
-    t.x = e.clientX; t.y = e.clientY;
+    t.x = X(e); t.y = Y(e);
     const now = performance.now();
 
     switch (mode) {
@@ -154,11 +159,11 @@ export function touchscreen(el: HTMLElement, pointer: Pointer, view: Touchscreen
         moveCursorTo(t.sx, t.sy);
         pointer.button("left", true, 1);
         moveCursorTo(t.x, t.y);
-        view.loupe({ clientX: t.x, clientY: t.y });
+        view.loupe({ x: t.x, y: t.y });
         return;
       case "drag":
         moveCursorTo(t.x, t.y);
-        view.loupe({ clientX: t.x, clientY: t.y });
+        view.loupe({ x: t.x, y: t.y });
         return;
       case "two": {
         if (touches.size !== 2) return; // 3+ dedos: E5

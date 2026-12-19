@@ -18,6 +18,18 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text-1); min-height: 100%; overscroll-behavior: none; }
+/* iOS 26, app instalada: con barra de estado translúcida, la ventana de la app arranca más corta que la
+   pantalla justo por el alto de la barra (869 de 951 en el Duo) y lo que esté por debajo no se dibuja, ni
+   siquiera un elemento fixed más alto. Si la raíz mide el alto completo, iOS agranda la ventana. El min() evita
+   scroll cuando la barra es opaca (inset 0). Fuente: frappe-ui#1284; WebKit 301108 y 316008. */
+@media (display-mode: standalone) {
+  html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); }
+}
+/* En horizontal no hay zona segura arriba (la barra de estado queda al costado), pero iOS igual deja la
+   ventana más corta: la raíz pide el alto completo de la pantalla. */
+@media (display-mode: standalone) and (orientation: landscape) {
+  html { min-height: 100lvh; }
+}
 
 button {
   font: inherit; font-size: 16px; font-weight: 600; color: var(--text-1);

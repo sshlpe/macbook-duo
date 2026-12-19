@@ -3,12 +3,12 @@
   // se traduce en borrar/insertar en el Mac. Así funcionan el autocorrector, el dictado y el swipe: si iOS
   // corrige una palabra, se borra y se reescribe en el Mac igual que en el teléfono.
   import { FAVORITES, COMMANDS, type Mod } from "../lib/keys";
+  import Icon from "./Icon.svelte";
   import type { Keyboard } from "../lib/keyboard";
 
-  let { kb, version, onPalette, onSwitch, onHide, onBlur = () => {}, showTextarea = true, pointerMode, onPointer, padOn = false, onPad }:
-    { kb: Keyboard; version: number; onPalette: () => void; onSwitch: () => void; onHide: () => void; onBlur?: () => void;
-      showTextarea?: boolean; pointerMode?: "touch" | "trackpad"; onPointer?: () => void;
-      padOn?: boolean; onPad?: () => void } = $props();
+  let { kb, version, onPalette, onSwitch, onHide, onBlur = () => {}, onFocus = () => {}, showTextarea = true, padOn = false, onPad }:
+    { kb: Keyboard; version: number; onPalette: () => void; onSwitch: () => void; onHide: () => void; onBlur?: () => void; onFocus?: () => void;
+      showTextarea?: boolean; padOn?: boolean; onPad?: () => void } = $props();
 
   /** Los atajos favoritos se muestran a pedido (botón ★), para no quitarle alto a la pantalla. */
   let showFavs = $state(localStorage.getItem("k1favs") === "1");
@@ -109,20 +109,16 @@
   <button class="k" onpointerup={act(() => kb.tap("ArrowDown"))}>↓</button>
   <button class="k" onpointerup={act(() => kb.tap("ArrowRight"))}>→</button>
   <span class="grow"></span>
-  {#if pointerMode && onPointer}
-    <button class="k" class:on={pointerMode === "trackpad"} onpointerup={act(onPointer)}
-      title="Tocar la pantalla: táctil o trackpad">{pointerMode === "trackpad" ? "↖︎" : "☝︎"}</button>
-  {/if}
   {#if onPad}<button class="k" class:on={padOn} onpointerup={act(onPad)} title="Trackpad">▭</button>{/if}
   <button class="k" class:on={showFavs} onpointerup={act(() => (showFavs = !showFavs))} title="Atajos favoritos">★</button>
   <button class="k" class:on={compose} onpointerup={act(() => (compose = !compose))} title="Autocorrector">{compose ? "Aa✓" : "Aa"}</button>
-  <button class="k" onpointerup={act(onPalette)} title="Comandos">⌘…</button>
+  <button class="k" onpointerup={act(onPalette)} title="Atajos">⌘…</button>
   <button class="k" onpointerup={act(onSwitch)} title="Teclado Mac">⌨︎</button>
-  <button class="k" onpointerup={act(onHide)} title="Ocultar teclado">⌄</button>
+  <button class="k" onpointerup={act(onHide)} title="Esconder el teclado">⌄</button>
 </div>
 {#if showFavs}
   <div class="row favs" role="toolbar" tabindex="-1" onmousedown={noFocus} ontouchstart={noFocus}>
-    {#each favs as c (c.id)}<button class="k fav" onpointerup={act(() => kb.shortcut(c.keys))} title={c.title}>{c.hint}</button>{/each}
+    {#each favs as c (c.id)}<button class="k fav" onpointerup={act(() => kb.shortcut(c.keys))} title={c.title}><Icon name={c.icon} size={15} />{c.label}</button>{/each}
   </div>
 {/if}
 
@@ -130,7 +126,7 @@
   <!-- Fuera de la vista pero enfocable; 16 px para que iOS no haga zoom al enfocar. -->
   <textarea bind:this={ta} class="sink" value={S} rows="1"
     autocomplete="off" autocapitalize={compose ? "sentences" : "off"} autocorrect={compose ? "on" : "off"} spellcheck={compose}
-    oninput={onInput} onbeforeinput={onBeforeInput} onblur={onBlur} onselect={keepCaretAtEnd} onclick={keepCaretAtEnd} onkeyup={keepCaretAtEnd}></textarea>
+    oninput={onInput} onbeforeinput={onBeforeInput} onblur={onBlur} onfocus={onFocus} onselect={keepCaretAtEnd} onclick={keepCaretAtEnd} onkeyup={keepCaretAtEnd}></textarea>
 {/if}
 
 <style>
@@ -147,7 +143,7 @@
   .k.sticky, .k.on { background: #0a84ff; color: #fff; }
   .k.locked { background: #0a84ff; color: #fff; box-shadow: inset 0 0 0 2px #fff; }
   .k.held { background: #0060df; }
-  .k.fav { font-size: 13px; background: #2c2c2e; }
+  .k.fav { font-size: 13px; background: #2c2c2e; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; }
   .row.favs { border-top: 0; padding-top: 0; }
   .sep { width: 1px; height: 22px; background: #3a3a3c; flex: 0 0 auto; }
   .grow { flex: 1 0 4px; }

@@ -17,7 +17,7 @@ export interface KeyDef {
 }
 
 const L = (code: string, base: string, shift?: string, alt?: string, extra: Partial<KeyDef> = {}): KeyDef =>
-  ({ code, base, shift: shift ?? base.toUpperCase(), alt, repeat: true, ...extra });
+  ({ code, base, shift: shift ?? base.toUpperCase(), alt, ...extra }); // sin repetición al mantener: solo ⌫ y flechas
 
 /** Fila de funciones (más baja, como en el MacBook). */
 export const FN_ROW: KeyDef[] = [
@@ -59,7 +59,7 @@ export const ROWS: KeyDef[][] = [
     { code: "ControlLeft", label: "⌃", mod: "ctrl" },
     { code: "AltLeft", label: "⌥", mod: "alt" },
     { code: "MetaLeft", label: "⌘", w: 1.3, mod: "meta" },
-    { code: "Space", label: "", base: " ", shift: " ", alt: " ", w: 5.2, repeat: true },
+    { code: "Space", label: "", base: " ", shift: " ", alt: " ", w: 5.2 },
     { code: "MetaRight", label: "⌘", w: 1.3, mod: "meta" },
     { code: "AltRight", label: "⌥", mod: "alt" },
     { code: "ArrowLeft", label: "←", repeat: true, small: true },
@@ -100,42 +100,44 @@ export const NON_TEXT = new Set([
 
 // ---------- Paleta de comandos (K3) ----------
 
-export interface Command { id: string; title: string; keys: string[]; hint: string; tags?: string }
+/** title: qué hace (lo que se muestra); label: versión corta para la fila de favoritos; hint: las teclas,
+ *  solo como dato secundario. */
+export interface Command { id: string; title: string; label: string; icon?: string; keys: string[]; hint: string; tags?: string }
 
 export const COMMANDS: Command[] = [
-  { id: "screenshot", title: "Captura de pantalla (herramienta)", keys: ["meta", "shift", "Digit5"], hint: "⌘⇧5", tags: "screenshot grabar video" },
-  { id: "screenshot-area", title: "Capturar una selección", keys: ["meta", "shift", "Digit4"], hint: "⌘⇧4", tags: "screenshot recorte" },
-  { id: "screenshot-full", title: "Capturar pantalla completa", keys: ["meta", "shift", "Digit3"], hint: "⌘⇧3", tags: "screenshot" },
-  { id: "spotlight", title: "Spotlight", keys: ["meta", "Space"], hint: "⌘ Espacio", tags: "buscar abrir app" },
-  { id: "app-switch", title: "Cambiar a la app anterior", keys: ["meta", "Tab"], hint: "⌘⇥", tags: "apps alternar" },
-  { id: "mission", title: "Mission Control", keys: ["ctrl", "ArrowUp"], hint: "⌃↑", tags: "ventanas escritorios" },
-  { id: "expose", title: "Ventanas de la app (Exposé)", keys: ["ctrl", "ArrowDown"], hint: "⌃↓", tags: "app windows" },
-  { id: "desk-left", title: "Escritorio a la izquierda", keys: ["ctrl", "ArrowLeft"], hint: "⌃←", tags: "space" },
-  { id: "desk-right", title: "Escritorio a la derecha", keys: ["ctrl", "ArrowRight"], hint: "⌃→", tags: "space" },
-  { id: "show-desktop", title: "Mostrar el escritorio", keys: ["F11"], hint: "F11", tags: "desktop" },
-  { id: "copy", title: "Copiar", keys: ["meta", "KeyC"], hint: "⌘C", tags: "copy" },
-  { id: "paste", title: "Pegar", keys: ["meta", "KeyV"], hint: "⌘V", tags: "paste" },
-  { id: "cut", title: "Cortar", keys: ["meta", "KeyX"], hint: "⌘X", tags: "cut" },
-  { id: "undo", title: "Deshacer", keys: ["meta", "KeyZ"], hint: "⌘Z", tags: "undo" },
-  { id: "redo", title: "Rehacer", keys: ["meta", "shift", "KeyZ"], hint: "⌘⇧Z", tags: "redo" },
-  { id: "select-all", title: "Seleccionar todo", keys: ["meta", "KeyA"], hint: "⌘A", tags: "all" },
-  { id: "find", title: "Buscar", keys: ["meta", "KeyF"], hint: "⌘F", tags: "find" },
-  { id: "save", title: "Guardar", keys: ["meta", "KeyS"], hint: "⌘S", tags: "save" },
-  { id: "new-tab", title: "Pestaña nueva", keys: ["meta", "KeyT"], hint: "⌘T", tags: "tab" },
-  { id: "close", title: "Cerrar ventana o pestaña", keys: ["meta", "KeyW"], hint: "⌘W", tags: "close" },
-  { id: "reopen-tab", title: "Reabrir pestaña cerrada", keys: ["meta", "shift", "KeyT"], hint: "⌘⇧T", tags: "tab" },
-  { id: "quit", title: "Salir de la app", keys: ["meta", "KeyQ"], hint: "⌘Q", tags: "quit cerrar" },
-  { id: "hide", title: "Ocultar la app", keys: ["meta", "KeyH"], hint: "⌘H", tags: "hide" },
-  { id: "minimize", title: "Minimizar ventana", keys: ["meta", "KeyM"], hint: "⌘M", tags: "minimize" },
-  { id: "fullscreen", title: "Pantalla completa (app)", keys: ["ctrl", "meta", "KeyF"], hint: "⌃⌘F", tags: "fullscreen" },
-  { id: "prefs", title: "Ajustes de la app", keys: ["meta", "Comma"], hint: "⌘,", tags: "preferencias" },
-  { id: "emoji", title: "Emojis y símbolos", keys: ["ctrl", "meta", "Space"], hint: "⌃⌘ Espacio", tags: "emoji" },
-  { id: "force-quit", title: "Forzar salida", keys: ["alt", "meta", "Escape"], hint: "⌥⌘Esc", tags: "colgada" },
-  { id: "lock", title: "Bloquear pantalla", keys: ["ctrl", "meta", "KeyQ"], hint: "⌃⌘Q", tags: "lock" },
-  { id: "finder-new", title: "Ventana nueva", keys: ["meta", "KeyN"], hint: "⌘N", tags: "new" },
-  { id: "refresh", title: "Recargar página", keys: ["meta", "KeyR"], hint: "⌘R", tags: "reload" },
-  { id: "back", title: "Atrás", keys: ["meta", "BracketLeft"], hint: "⌘[", tags: "back" },
-  { id: "forward", title: "Adelante", keys: ["meta", "BracketRight"], hint: "⌘]", tags: "forward" },
+  { id: "screenshot", title: "Capturar o grabar la pantalla (menú)", label: "Captura", icon: "camera", keys: ["meta", "shift", "Digit5"], hint: "⌘⇧5", tags: "screenshot grabar video" },
+  { id: "screenshot-area", title: "Capturar una zona", label: "Zona", icon: "area", keys: ["meta", "shift", "Digit4"], hint: "⌘⇧4", tags: "screenshot recorte" },
+  { id: "screenshot-full", title: "Capturar toda la pantalla", label: "Pantalla", icon: "monitor", keys: ["meta", "shift", "Digit3"], hint: "⌘⇧3", tags: "screenshot" },
+  { id: "spotlight", title: "Buscar en el Mac (Spotlight)", label: "Buscar", icon: "search", keys: ["meta", "Space"], hint: "⌘ Espacio", tags: "buscar abrir app" },
+  { id: "app-switch", title: "Volver a la app anterior", label: "Cambiar app", icon: "switch", keys: ["meta", "Tab"], hint: "⌘⇥", tags: "apps alternar" },
+  { id: "mission", title: "Ver todas las ventanas (Mission Control)", label: "Ventanas", icon: "grid", keys: ["ctrl", "ArrowUp"], hint: "⌃↑", tags: "ventanas escritorios" },
+  { id: "expose", title: "Ventanas de esta app", label: "Ventanas app", icon: "windows", keys: ["ctrl", "ArrowDown"], hint: "⌃↓", tags: "app windows" },
+  { id: "desk-left", title: "Escritorio de la izquierda", label: "Escritorio ←", icon: "left", keys: ["ctrl", "ArrowLeft"], hint: "⌃←", tags: "space" },
+  { id: "desk-right", title: "Escritorio de la derecha", label: "Escritorio →", icon: "right", keys: ["ctrl", "ArrowRight"], hint: "⌃→", tags: "space" },
+  { id: "show-desktop", title: "Mostrar el escritorio", label: "Escritorio", icon: "monitor", keys: ["F11"], hint: "F11", tags: "desktop" },
+  { id: "copy", title: "Copiar", label: "Copiar", icon: "copy", keys: ["meta", "KeyC"], hint: "⌘C", tags: "copy" },
+  { id: "paste", title: "Pegar", label: "Pegar", icon: "paste", keys: ["meta", "KeyV"], hint: "⌘V", tags: "paste" },
+  { id: "cut", title: "Cortar", label: "Cortar", icon: "cut", keys: ["meta", "KeyX"], hint: "⌘X", tags: "cut" },
+  { id: "undo", title: "Deshacer", label: "Deshacer", icon: "undo", keys: ["meta", "KeyZ"], hint: "⌘Z", tags: "undo" },
+  { id: "redo", title: "Rehacer", label: "Rehacer", icon: "redo", keys: ["meta", "shift", "KeyZ"], hint: "⌘⇧Z", tags: "redo" },
+  { id: "select-all", title: "Seleccionar todo", label: "Todo", icon: "all", keys: ["meta", "KeyA"], hint: "⌘A", tags: "all" },
+  { id: "find", title: "Buscar en la página o documento", label: "Buscar aquí", icon: "search", keys: ["meta", "KeyF"], hint: "⌘F", tags: "find" },
+  { id: "save", title: "Guardar", label: "Guardar", icon: "save", keys: ["meta", "KeyS"], hint: "⌘S", tags: "save" },
+  { id: "new-tab", title: "Pestaña nueva", label: "Pestaña", icon: "plus", keys: ["meta", "KeyT"], hint: "⌘T", tags: "tab" },
+  { id: "close", title: "Cerrar ventana o pestaña", label: "Cerrar", icon: "close", keys: ["meta", "KeyW"], hint: "⌘W", tags: "close" },
+  { id: "reopen-tab", title: "Reabrir la pestaña cerrada", label: "Reabrir", icon: "reopen", keys: ["meta", "shift", "KeyT"], hint: "⌘⇧T", tags: "tab" },
+  { id: "quit", title: "Salir de la app", label: "Salir", icon: "power", keys: ["meta", "KeyQ"], hint: "⌘Q", tags: "quit cerrar" },
+  { id: "hide", title: "Ocultar la app", label: "Ocultar", icon: "eye", keys: ["meta", "KeyH"], hint: "⌘H", tags: "hide" },
+  { id: "minimize", title: "Minimizar la ventana", label: "Minimizar", icon: "minus", keys: ["meta", "KeyM"], hint: "⌘M", tags: "minimize" },
+  { id: "fullscreen", title: "Pantalla completa (app)", label: "Completa", icon: "expand", keys: ["ctrl", "meta", "KeyF"], hint: "⌃⌘F", tags: "fullscreen" },
+  { id: "prefs", title: "Ajustes de la app", label: "Ajustes", icon: "gear", keys: ["meta", "Comma"], hint: "⌘,", tags: "preferencias" },
+  { id: "emoji", title: "Emojis y símbolos", label: "Emojis", icon: "smile", keys: ["ctrl", "meta", "Space"], hint: "⌃⌘ Espacio", tags: "emoji" },
+  { id: "force-quit", title: "Forzar la salida de una app", label: "Forzar salida", icon: "alert", keys: ["alt", "meta", "Escape"], hint: "⌥⌘Esc", tags: "colgada" },
+  { id: "lock", title: "Bloquear la pantalla", label: "Bloquear", icon: "lock", keys: ["ctrl", "meta", "KeyQ"], hint: "⌃⌘Q", tags: "lock" },
+  { id: "finder-new", title: "Ventana nueva", label: "Ventana", icon: "window", keys: ["meta", "KeyN"], hint: "⌘N", tags: "new" },
+  { id: "refresh", title: "Recargar la página", label: "Recargar", icon: "refresh", keys: ["meta", "KeyR"], hint: "⌘R", tags: "reload" },
+  { id: "back", title: "Atrás", label: "Atrás", icon: "left", keys: ["meta", "BracketLeft"], hint: "⌘[", tags: "back" },
+  { id: "forward", title: "Adelante", label: "Adelante", icon: "right", keys: ["meta", "BracketRight"], hint: "⌘]", tags: "forward" },
 ];
 
 /** Favoritos de la fila Mac (diseno.md § Detalles del teclado). */

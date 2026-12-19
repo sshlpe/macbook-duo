@@ -9,7 +9,7 @@ import DuoCore
 /// Scroll: `dx, dy` es cuánto se mueve el contenido (sigue al dedo, como el scroll natural).
 final class InputInjector {
     private let source = CGEventSource(stateID: .hidSystemState)
-    let displayID: CGDirectDisplayID
+    private(set) var displayID: CGDirectDisplayID
     private var pos: CGPoint
     private var held: Set<ButtonB> = []
     private var lastClicks: [ButtonB: Int] = [:]
@@ -31,6 +31,14 @@ final class InputInjector {
     }
 
     var bounds: CGRect { CGDisplayBounds(displayID) }
+
+    /// Cambia la pantalla controlada (E4: la virtual cambia de ID con cada tamaño). La posición se
+    /// relee del sistema y se lleva dentro de la pantalla nueva.
+    func retarget(_ id: CGDirectDisplayID) {
+        displayID = id
+        pos = clamp(CGEvent(source: nil)?.location ?? pos)
+        lastInjected = pos
+    }
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
@@ -183,26 +191,32 @@ final class InputInjector {
     }
 }
 
-/// Forma del cursor del sistema, para dibujarlo en el teléfono sin esperar al video. Se reconoce por el
-/// punto activo y el tamaño de la imagen, comparados con los cursores estándar de AppKit.
+/// Forma del cursor del sistema, para dibujarlo en el teléfono sin esperar al video. El cursor del sistema
+/// viene escalado (tamaño de cursor de Accesibilidad, pantalla Retina) y en macOS 26 `NSCursor.arrow`/`.iBeam`
+/// informan tamaño 0, así que no se compara el tamaño: se compara la forma normalizada, es decir dónde cae
+/// el punto activo dentro de la imagen y la proporción de la imagen. Medido: flecha (5,5) en 28×40,
+/// I-beam (4,9) en 9×18, mano (13,8) en 32×32.
 enum CursorShape {
-    private static let known: [(String, NSCursor)] = [
-        ("arrow", .arrow), ("ibeam", .iBeam), ("hand", .pointingHand), ("openhand", .openHand),
-        ("closedhand", .closedHand), ("crosshair", .crosshair), ("resize-ew", .resizeLeftRight),
-        ("resize-ns", .resizeUpDown), ("notallowed", .operationNotAllowed), ("ibeam-v", .iBeamCursorForVerticalLayout),
+    /// (x del punto activo / ancho, y / alto, alto / ancho)
+    private static let refs: [(String, Double, Double, Double)] = [
+        ("arrow", 0.18, 0.125, 1.43),
+        ("ibeam", 0.44, 0.5, 2.0),
+        ("hand", 0.41, 0.25, 1.0),
+        ("openhand", 0.5, 0.53, 1.0),
+        ("resize-ew", 0.5, 0.5, 0.8),
+        ("resize-ns", 0.5, 0.5, 1.17),
     ]
-    private static let table: [String: String] = {
-        var t: [String: String] = [:]
-        for (name, c) in known { t[key(c)] = t[key(c)] ?? name }
-        return t
-    }()
-
-    private static func key(_ c: NSCursor) -> String {
-        "\(Int(c.hotSpot.x)),\(Int(c.hotSpot.y)),\(Int(c.image.size.width)),\(Int(c.image.size.height))"
-    }
 
     static func current() -> String {
         guard let c = NSCursor.currentSystem else { return "arrow" }
-        return table[key(c)] ?? "arrow"
+        let s = c.image.size
+        guard s.width > 0, s.height > 0 else { return "arrow" }
+        let f = (Double(c.hotSpot.x / s.width), Double(c.hotSpot.y / s.height), Double(s.height / s.width))
+        var best = ("arrow", Double.infinity)
+        for (name, x, y, a) in refs {
+            let d = abs(f.0 - x) + abs(f.1 - y) + abs(f.2 - a) * 0.5
+            if d < best.1 { best = (name, d) }
+        }
+        return best.1 < 0.2 ? best.0 : "arrow"
     }
 }

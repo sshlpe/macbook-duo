@@ -74,10 +74,26 @@ Cada etapa termina en algo que se prueba en el Duo. El orden pone primero lo que
 
 **Se prueba:** pasar de cerrado a laptop, a libro y a tablet sin cortar la sesión; scroll a 60 fps en modo laptop.
 
+**Estado (2026-12-18): terminado y probado en el Duo.**
+- Host: `VirtualDisplay` (API privada `CGVirtualDisplay`, puente en `CGVirtualDisplayBridge/`) a 2× con espejo de las pantallas reales (`.forAppOnly`); `HostController` atiende `display.request` en una cola donde gana el último pedido, cambia la captura al `displayID` nuevo y cae al espejo de la pantalla real si la virtual falla; `InputInjector.retarget`. Al cerrar la sesión la virtual se elimina y el Mac vuelve a su pantalla.
+- Lo que se midió con `DuoDisplayProbe` (macOS 26.6), y que cambia el diseño:
+  - Hay un **mínimo de 800×540 pt** (lado largo × lado corto) para el modo 2×. Con menos, la pantalla no queda online o macOS rechaza el modo (error 1001). `VirtualDisplay.fit` agranda el área sin cambiar el aspecto.
+  - Reaplicar settings no redimensiona bien: cada tamaño es una pantalla nueva (otro `displayID`), que se crea antes de soltar la anterior. Un cambio tarda ~650 ms.
+  - El modo 2× se elige a mano cuando la pantalla ya está online, porque macOS a veces elige el de 1×.
+- PWA: `layout.ts` (los 4 modos), `coords.ts` (en compacto vertical el escenario se gira 90°). `display.request` mide el área nominal del video. Vista siempre apilada; controles = teclado Mac + trackpad o nada; escala de la interfaz 0,65 / **0,8** / 1. Detalle de las decisiones en diseno.md (bloques "Revisado tras probar E4").
+- iOS 26: la web app instalada abre con la ventana más corta que la pantalla (el alto de la barra de estado) y no dibuja nada debajo. Se arregla con `html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))) }` en vertical y `100lvh` en horizontal (WebKit 301108). Por lo mismo se quitó el teclado de iOS (K1).
+- El viewer manda `bye` al desconectarse (sin él, el Mac quedaba ~25 s con el escritorio encogido).
+- Pendiente fuera de etapa: el sonido de tecla no se escucha en el Duo y la vibración no es posible desde la web. La latencia al cambiar de escritorio se nota: va a E6 (encoder propio).
+
+**Pedidos del usuario para el modo cerrado (pantalla exterior):**
+1. Siempre horizontal: iOS no permite bloquear la orientación desde una web app, así que con el teléfono cerrado y en vertical la interfaz se dibuja girada 90° (hay que transformar las coordenadas de todos los gestos).
+2. Aprovechar la franja negra: la pantalla virtual con la forma exacta del área la elimina; los controles flotan encima.
+
 ### E5. Gestos y extras
 
 **Se construye**
 - Gestos N2 (3 y 4 dedos → Mission Control, Exposé, escritorios, Launchpad) por los atajos resueltos de `com.apple.symbolichotkeys`.
+- **Archivos del teléfono al Mac** (pedido tras E4): botón "Subir" con el selector de iOS (Fotos, Archivos), llegan a `~/Downloads` sin sobreescribir. Comparte el canal `file` troceado con lo siguiente.
 - Capturas al teléfono: el Host vigila la carpeta de capturas y la PWA ofrece compartirlas (Web Share API).
 - Portapapeles de texto en los dos sentidos.
 - K4, el compositor de textos largos y el dictado.

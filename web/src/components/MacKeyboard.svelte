@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { haptic, tick } from "../lib/feedback";
   // K2: teclado Mac español ISO dibujado en la web. Multitáctil: se puede mantener ⌘ con un dedo y tocar ⇥ con otro.
   import { onDestroy } from "svelte";
-  import { FN_ROW, ROWS, type KeyDef } from "../lib/keys";
+  import { local, rectOf } from "../lib/coords";
+  import { ROWS, type KeyDef } from "../lib/keys";
   import type { Keyboard } from "../lib/keyboard";
 
-  let { kb, version, fill = false }: { kb: Keyboard; version: number; fill?: boolean } = $props();
+  let { kb, version, fill = false, keyH }: { kb: Keyboard; version: number; fill?: boolean; keyH?: number } = $props();
 
   /** Teclas con dos símbolos (5 y %): se muestran los dos, como en un teclado físico. */
   const dual = (k: KeyDef) => !!k.base && !!k.shift && k.shift !== k.base.toUpperCase() && k.base !== " ";
@@ -17,7 +19,14 @@
 
   let pressed = $state<Record<number, string>>({}); // pointerId → code (para iluminar)
   let popup = $state<{ x: number; y: number; text: string } | null>(null);
-  const timers = new Map<number, { hold?: ReturnType<typeof setTimeout>; rep?: ReturnType<typeof setInterval>; mod?: boolean; held?: boolean; key: KeyDef }>();
+  type Press = { hold?: ReturnType<typeof setTimeout>; rep?: ReturnType<typeof setInterval>; mod?: boolean; held?: boolean; key: KeyDef;
+    /** Tecla con símbolo arriba: se escribe al soltar; deslizar hacia abajo escribe el de arriba (como en iPad). */
+    flick?: { y0: number; done: boolean; el: HTMLElement } };
+  const timers = new Map<number, Press>();
+  const FLICK_PX = 20; // al escribir rápido el dedo resbala un poco: menos que esto no es deslizar
+  const Y = (e: PointerEvent) => local(e.clientX, e.clientY).y;
+  /** Teclas de texto con símbolo arriba (2 y ", o letra y mayúscula). Con ⌘/⌃ son atajos: sin deslizar. */
+  const flickable = (k: KeyDef) => !!k.base && !!k.shift && k.base !== " " && !k.dead && !kb.has("meta") && !kb.has("ctrl") && !kb.has("alt");
 
   function label(k: KeyDef) {
     void version;
@@ -29,23 +38,35 @@
 
   function down(e: PointerEvent, k: KeyDef) {
     e.preventDefault();
+    tick();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     pressed = { ...pressed, [e.pointerId]: k.code };
-    const t: { hold?: ReturnType<typeof setTimeout>; rep?: ReturnType<typeof setInterval>; mod?: boolean; held?: boolean; key: KeyDef } = { key: k };
+    const t: Press = { key: k };
     timers.set(e.pointerId, t);
     if (k.mod) {
       t.mod = true;
       t.hold = setTimeout(() => { t.held = true; kb.holdMod(k.mod!, true); }, HOLD_MS);
       return;
     }
-    kb.press(k, true);
+    if (flickable(k)) t.flick = { y0: Y(e), done: false, el: e.currentTarget as HTMLElement };
+    else kb.press(k, true);
     if (k.base && k.base !== " " && !kb.has("meta") && !kb.has("ctrl")) {
-      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const r = rectOf(e.currentTarget as HTMLElement); // el escenario puede estar girado
       popup = { x: r.left + r.width / 2, y: r.top, text: label(k) ?? "" };
     }
     if (k.repeat) {
       t.hold = setTimeout(() => { t.rep = setInterval(() => kb.press(k, true, true), REPEAT_EVERY); }, REPEAT_DELAY);
     }
+  }
+
+  function move(e: PointerEvent) {
+    const t = timers.get(e.pointerId);
+    const f = t?.flick;
+    if (!t || !f || f.done || Y(e) - f.y0 < FLICK_PX) return;
+    f.done = true;
+    kb.flick(t.key);
+    tick();
+    if (popup) popup = { ...popup, text: t.key.shift ?? "" };
   }
 
   function up(e: PointerEvent) {
@@ -62,29 +83,32 @@
       else kb.tapMod(t.key.mod!);
       return;
     }
+    if (t.flick) {
+      // También si iOS canceló el toque o quitó la captura (pasa al escribir rápido con dos pulgares): el
+      // dedo sí tocó la tecla, y perder la letra es peor que escribirla.
+      if (!t.flick.done) { kb.press(t.key, true); kb.press(t.key, false); }
+      return;
+    }
     kb.press(t.key, false);
   }
 
   onDestroy(() => { for (const t of timers.values()) { clearTimeout(t.hold); clearInterval(t.rep); } });
 
   const modClass = (k: KeyDef) => { void version; return k.mod ? kb.mods[k.mod] : k.code === "CapsLock" && kb.caps ? "locked" : "off"; };
+  // Sin fila de funciones (F1–F12): lo que aportaba son atajos, y están en la paleta. esc pasa a la fila
+  // de los números.
+  const KEY_ROWS: KeyDef[][] = [[{ code: "Escape", label: "esc", small: true, w: 1.2 }, ...ROWS[0]], ...ROWS.slice(1)];
   const isDown = (k: KeyDef) => Object.values(pressed).includes(k.code);
 </script>
 
-<div class="kb" class:fill role="group" aria-label="Teclado Mac">
-  <div class="row fn">
-    {#each FN_ROW as k (k.code)}
-      <button class="key small" class:down={isDown(k)} style:flex-grow={k.w ?? 1}
-        onpointerdown={(e) => down(e, k)} onpointerup={up} onpointercancel={up}>{k.label}</button>
-    {/each}
-  </div>
-  {#each ROWS as row, i (i)}
+<div class="kb" class:fill style:--kh={keyH ? `${keyH}px` : null} role="group" aria-label="Teclado Mac">
+  {#each KEY_ROWS as row, i (i)}
     <div class="row">
       {#each row as k, j (k.code + j)}
         <button class="key {modClass(k)}" class:small={k.small} class:mod={!!k.mod} class:dead={k.dead}
           class:down={isDown(k)} class:enter-low={k.code === "Enter" && i === 2} class:enter-top={k.code === "Enter" && i === 1}
           style:flex-grow={k.w ?? 1}
-          onpointerdown={(e) => down(e, k)} onpointerup={up} onpointercancel={up}>
+          onpointerdown={(e) => down(e, k)} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onclick={haptic}>
           {#if dual(k) && !kb.has("alt")}
             <span class="dual"><span class="top" class:lit={shiftLit()}>{k.shift}</span><span class="bot" class:lit={!shiftLit()}>{k.base}</span></span>
           {:else}
@@ -110,15 +134,13 @@
   .row { display: flex; gap: 4px; }
   .kb.fill { height: 100%; }
   .kb.fill .row { flex: 1 1 0; min-height: 0; }
-  .kb.fill .row.fn { flex: .6 1 0; }
-  .kb.fill .key, .kb.fill .row.fn .key { height: auto; }
+  .kb.fill .key { height: auto; }
   .kb.fill .key.enter-low { height: auto; margin-top: -5px; }
   .dual { display: flex; flex-direction: column; align-items: center; line-height: 1.05; }
   .dual .top, .dual .bot { font-size: 12px; color: #8e8e93; }
   .dual .lit { font-size: 16px; color: #f2f2f7; }
-  .row.fn .key { height: 26px; }
   .key {
-    flex: 1 1 0; min-width: 0; height: 40px; padding: 0; border-radius: 6px; position: relative;
+    flex: 1 1 0; min-width: 0; height: var(--kh, 40px); padding: 0; border-radius: 6px; position: relative;
     background: #2c2c2f; color: #f2f2f7; font-size: 17px; font-weight: 400; line-height: 1;
     box-shadow: 0 1px 0 rgba(0, 0, 0, .6); display: grid; place-items: center;
   }
@@ -131,7 +153,7 @@
   .key.held { background: #0060df; color: #fff; }
   .key.dead { color: #ffd60a; }
   .key.enter-top { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-  .key.enter-low { border-top-left-radius: 0; border-top-right-radius: 0; margin-top: -5px; height: 45px; }
+  .key.enter-low { border-top-left-radius: 0; border-top-right-radius: 0; margin-top: -5px; height: calc(var(--kh, 40px) + 5px); }
   sub { position: absolute; right: 4px; bottom: 3px; font-size: 9px; color: #8e8e93; }
   .dead-hint { position: absolute; right: 8px; top: -22px; font-size: 12px; color: #ffd60a; }
   .popup {
