@@ -8,6 +8,7 @@
   import Cursor from "./Cursor.svelte";
   import MacKeyboard from "./MacKeyboard.svelte";
   import Icon from "./Icon.svelte";
+  import { disableLock, enableLock, lockPref, lockSupported } from "../lib/lock";
   import { haptic, soundOn, setSound, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
   import { Keyboard } from "../lib/keyboard";
@@ -300,6 +301,17 @@
     } catch { clipMsg = "iOS no dejó leer el portapapeles"; }
   }
 
+  // ---- bloqueo con Face ID ----
+  let faceId = $state(lockPref() === "on");
+  let lockMsg = $state("");
+  async function setFaceId(on: boolean) {
+    lockMsg = "";
+    if (on === faceId) return;
+    if (!on) { disableLock(); faceId = false; return; }
+    try { await enableLock(); faceId = true; }
+    catch (e) { lockMsg = (e as Error).name === "NotAllowedError" ? "Se canceló." : (e as Error).message; }
+  }
+
   // ---- archivos al Mac (E5): el selector de iOS (Fotos, cámara, Archivos) → ~/Downloads ----
   let fileInput = $state<HTMLInputElement>();
   let upload = $state<{ text: string; pct?: number; error?: boolean } | null>(null);
@@ -519,6 +531,14 @@
 
       <button class="wide" onclick={() => { sheet = false; pickFiles(); }}>Subir fotos o archivos al Mac</button>
 
+      {#if lockSupported()}
+        <div class="seg-label">Pedir Face ID al abrir</div>
+        <div class="seg">
+          <button class:on={faceId} onclick={() => setFaceId(true)}>Sí</button>
+          <button class:on={!faceId} onclick={() => setFaceId(false)}>No</button>
+        </div>
+        {#if lockMsg}<div class="seg-label">{lockMsg}</div>{/if}
+      {/if}
       <div class="seg-label">Sonido y vibración al tocar una tecla o hacer clic</div>
       <div class="seg">
         <button class:on={keySound} onclick={() => { keySound = true; tick(); haptic(); }}>Sí</button>

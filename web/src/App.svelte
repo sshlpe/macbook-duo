@@ -3,6 +3,16 @@
   import { clearPairing, createPairing, loadPairing, parsePairingLink, requestPersistence, type Pairing } from "./lib/pairing";
   import Setup from "./components/Setup.svelte";
   import Viewer from "./components/Viewer.svelte";
+  import Lock from "./components/Lock.svelte";
+  import { lockPref, lockSupported, RELOCK_MS } from "./lib/lock";
+
+  // Bloqueo (Face ID): mientras está bloqueada no se monta el visor, así que no hay conexión con el Mac.
+  let locked = $state(lockSupported() && lockPref() !== "off");
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > RELOCK_MS && lockPref() === "on") locked = true;
+  });
 
   // raw: el objeto se guarda en IndexedDB y lleva CryptoKey; un proxy reactivo no se puede clonar.
   let pairing = $state.raw<Pairing | null>(null);
@@ -38,6 +48,8 @@
 
 {#if loading}
   <div class="center"><div class="spinner"></div></div>
+{:else if pairing && locked}
+  <Lock offer={lockPref() === "unset"} hostName={pairing.hostName} onUnlocked={() => (locked = false)} />
 {:else if pairing}
   <Viewer {pairing} onForget={forget} />
 {:else}
