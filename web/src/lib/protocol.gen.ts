@@ -37,6 +37,15 @@ export interface Rect {
   h: number;
 }
 
+/** Un monitor real del Mac (sin la pantalla virtual). */
+export interface MacDisplay {
+  id: number;
+  name: string;
+  pt: Size;
+  main: boolean;
+  builtin: boolean;
+}
+
 export type SessionDescriptionType = "offer" | "answer";
 export interface SessionDescription {
   type: SessionDescriptionType;
@@ -154,6 +163,13 @@ export interface DisplayRequest {
   px: Size;
   uiScale: number;
   fps: number;
+  target?: number;
+}
+
+/** host → teléfono: los monitores del Mac, al autenticar y cada vez que cambian (se conecta o desconecta uno). */
+export interface DisplayList {
+  t: "display.list";
+  displays: MacDisplay[];
 }
 
 export type DisplayStateMode = "virtual" | "mirror";
@@ -319,8 +335,8 @@ export interface ReleaseAll {
 
 export type SignalMessage = Presence | Turn | Join | Sdp | Ice | Bye;
 export const SIGNAL_TYPES = ["presence","turn","join","sdp","ice","bye"] as const;
-export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
-export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
+export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | DisplayList | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
+export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","display.list","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
 export type InputMessage = PointerSync | Button | Key | TextInsert | Shortcut | SysKey | Gesture | Action | ReleaseAll;
 export const INPUT_TYPES = ["pointer.sync","button","key","text.insert","shortcut","sysKey","gesture","action","release.all"] as const;
 export type MotionMessage = Move | MoveTo | Scroll;

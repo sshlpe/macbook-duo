@@ -137,23 +137,21 @@ Los gestos N3 (que siguen al dedo, con API privada) quedan para después del MVP
 
 Costo: $0. Todo cabe en el plan gratuito de Cloudflare, y la única dependencia pesada (libwebrtc) es gratuita.
 
-## Después del MVP (anotado el 2026-12-19)
+## Después del MVP (anotado el 2026-12-19, revisado el mismo día)
 
-Orden acordado, de lo más útil y barato a lo más grande:
+**Decisión (2026-12-19): queda como herramienta personal, no como producto.** Hay muchas apps de escritorio remoto y la ventaja de esta es que cubre exactamente lo que uso para trabajar sin pagar otra. Sigue siendo open source (MIT) para quien quiera montar su propio Worker, pero no hay servicio hospedado, pagos ni distribución firmada. Se descartan: Apple Developer + notarización + DMG + Sparkle, servicio hospedado/pagos, Android y Windows. El costo sigue en $0/mes.
 
-1. **Varios Macs por teléfono.** Hoy la PWA guarda un solo emparejamiento (`web/src/lib/pairing.ts`); el servidor ya tiene una sala por Mac. Lista de Macs con selector.
-2. **Distribución:** Apple Developer ($99/año), firma Developer ID + notarización, DMG, actualizaciones con Sparkle y onboarding dentro de la app (permisos de Grabación de pantalla y Accesibilidad, QR al primer arranque).
-3. **Decidir hospedado/pago.** Si se ofrece a otros: servidor por defecto propio, dominio, cuentas y pagos (Paddle o Lemon Squeezy), página y nota de privacidad, prueba en iPhone que no sean Duo y en iPad. Estimación: ~$0,43 por persona al mes (señalización ~$0,015 + TURN), precio sugerido $2/mes o $18/año con tope de relevo.
-4. **Android como cliente:** la PWA corre en Chrome y Chrome trae Viewport Segments en los plegables.
-5. **Windows como host:** solo si hay demanda; es reescribir el host y la promesa "se siente como un Mac" no aplica.
+Lo que queda, por utilidad:
 
-**Teclado: precisión al escribir sin mirar** (acordado el 2026-12-19, va antes de lo de arriba). Los toques en los huecos entre teclas ya van a la tecla más cercana; lo que queda son errores de tecla vecina (r por t, p por o):
+1. **Multipantalla:** hecho (2026-12-19), falta probar con dos monitores. Selector único: "A la medida" junta todo en la virtual; cada monitor real se ve tal cual.
+2. **Optimizar el streaming** (se siente algo lento): al final, cuando las funciones estén cerradas.
+3. **Varios Macs por teléfono**, solo si llega a hacer falta.
+
+**Teclado: precisión al escribir sin mirar** (hecho el 2026-12-19). Los toques en los huecos entre teclas ya van a la tecla más cercana; lo que queda son errores de tecla vecina (r por t, p por o):
 - **Corrección de puntería:** registrar dónde cae el dedo dentro de cada tecla mientras se escribe normal y compensar el desvío promedio (por tecla o por zona del teclado). Sin diccionario.
 - **Teclas que cambian de tamaño por dentro:** con la palabra en curso (lo escrito desde el último espacio, clic, flecha o Enter) y listas de palabras con frecuencia, un toque en el borde entre dos teclas va a la que forma palabra; un toque claro en una tecla sigue escribiendo esa tecla. Sin cambios visibles y con opción para apagarlo.
 - **Descartado por ahora:** autocorrección que reemplaza al apretar espacio (borra y reescribe en el Mac: rompe la terminal, el código y las contraseñas). Si hace falta, más adelante una barra de sugerencias que solo cambia la palabra cuando se toca.
 
-**Optimizaciones al final:** el streaming se siente algo lento (2026-12-19); se revisa después de las funciones.
-
 Pendientes chicos: gestos de 3 y 4 dedos con los atajos reales del Mac, silenciar los parlantes del Mac mientras suena en el teléfono, bloquear el Mac al desconectar, y probar una sesión completa por relevo TURN.
 
-**Costo de uso personal (solo yo): $0/mes.** Todo cabe en los planes gratuitos: Workers y Durable Objects (SQLite) gratis con tope diario holgado, Rate Limiting y la analítica GraphQL sin costo, y TURN con 1.000 GB gratis al mes (el tope del Worker es 20 GB por Mac). Si algún día se pasara un tope diario gratuito, el servicio se detiene hasta el día siguiente en vez de cobrar. Apple Developer y un dominio propio solo hacen falta para compartirla.
+**Costo de uso personal (solo yo): $0/mes.** Todo cabe en los planes gratuitos: Workers y Durable Objects (SQLite) gratis con tope diario holgado, Rate Limiting y la analítica GraphQL sin costo, y TURN con 1.000 GB gratis al mes (el tope del Worker es 20 GB por Mac). Si algún día se pasara un tope diario gratuito, el servicio se detiene hasta el día siguiente en vez de cobrar.

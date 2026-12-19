@@ -2,7 +2,7 @@
 // Reconecta solo: al caerse la red, al cerrarse el WebSocket y al volver la PWA a primer plano.
 import {
   CHANNELS, PROTOCOL_VERSION,
-  type ClientInfo, type ControlMessage, type Cursor, type DisplayState, type InputMessage, type MotionMessage,
+  type ClientInfo, type ControlMessage, type Cursor, type DisplayState, type MacDisplay, type InputMessage, type MotionMessage,
   type PairDeniedReason, type SignalMessage,
 } from "./protocol.gen";
 import { fingerprint, signAuth, signalKey, signalSignature } from "./crypto";
@@ -34,6 +34,8 @@ export class Session {
   onStream: (s: MediaStream | null) => void = () => {};
   onStats: (s: Stats) => void = () => {};
   onDisplay: (d: DisplayState) => void = () => {};
+  /** Monitores del Mac (al conectar y cuando se conecta o desconecta uno). */
+  onDisplays: (d: MacDisplay[]) => void = () => {};
   onCursor: (c: Cursor) => void = () => {};
   /** Texto nuevo en el portapapeles del Mac. */
   onClipboard: (text: string) => void = () => {};
@@ -284,6 +286,9 @@ export class Session {
       case "display.state":
         this.onDisplay(msg);
         break;
+      case "display.list":
+        this.onDisplays(msg.displays);
+        break;
       case "cursor":
         this.onCursor(msg);
         break;
@@ -321,9 +326,10 @@ export class Session {
   }
 
   /** Pide al Host la pantalla con la forma del área de video (E4). Solo con la sesión autenticada. */
-  requestDisplay(req: { mode: "virtual" | "mirror"; px: { w: number; h: number }; uiScale: number }) {
+  requestDisplay(req: { mode: "virtual" | "mirror"; px: { w: number; h: number }; uiScale: number; target?: number }) {
     if (this.phase.kind !== "connected") return;
-    this.sendControl({ t: "display.request", mode: req.mode, px: req.px, uiScale: req.uiScale, fps: 60 });
+    this.sendControl({ t: "display.request", mode: req.mode, px: req.px, uiScale: req.uiScale, fps: 60,
+      ...(req.mode === "mirror" && req.target ? { target: req.target } : {}) });
   }
 
   /**

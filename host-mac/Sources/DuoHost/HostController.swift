@@ -33,6 +33,10 @@ final class HostController: NSObject, NSMenuDelegate {
     private var displayBusy = false
     private var displayApplied = false
     private var displaySummary = ""
+    /// Monitores reales y el último pedido del viewer (para reaplicarlo si se desconecta el monitor transmitido).
+    private let displays = Displays()
+    private var lastRequest: DisplayRequest?
+    private var sentDisplays: [MacDisplay]?
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
     init(server: URL) {
@@ -73,6 +77,8 @@ final class HostController: NSObject, NSMenuDelegate {
             guard let self, self.capturing else { return }
             self.audioDevice.push(sb)
         }
+
+        displays.onChange = { [weak self] in self?.displaysChanged() }
 
         signaling = SignalingClient(server: server, identity: store.identity)
         signaling.onConnected = { [weak self] _ in self?.updateIcon() }
@@ -119,6 +125,7 @@ final class HostController: NSObject, NSMenuDelegate {
         s.pairingCode = { [weak self] in self?.pairingCode }
         s.onDisplayRequest = { [weak self, weak s] r in
             guard let self, let s, s === self.session else { return }
+            self.lastRequest = r
             self.requestDisplay(.request(r))
         }
         s.onState = { [weak self, weak s] state in
@@ -148,6 +155,9 @@ final class HostController: NSObject, NSMenuDelegate {
     private func startCapture() {
         keepAwake(true)
         displayApplied = false
+        lastRequest = nil
+        sentDisplays = nil
+        sendDisplays()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.session?.isAuthenticated == true, !self.displayApplied, !self.displayBusy else { return }
             self.requestDisplay(.real)
@@ -183,6 +193,27 @@ final class HostController: NSObject, NSMenuDelegate {
         }
     }
 
+    /// Manda la lista de monitores al teléfono si cambió desde la última vez.
+    private func sendDisplays() {
+        guard let s = session, s.isAuthenticated else { return }
+        let list = displays.list()
+        guard list != sentDisplays else { return }
+        sentDisplays = list
+        s.sendDisplays(list)
+        duoLog("monitores: \(list.map { "\($0.name) \(Int($0.pt.w))×\(Int($0.pt.h))" }.joined(separator: ", "))")
+    }
+
+    /// Se conectó o desconectó un monitor. Si era el que se transmitía, se vuelve a aplicar el último pedido
+    /// (sin ese monitor, cae en la principal).
+    private func displaysChanged() {
+        guard session?.isAuthenticated == true else { return }
+        sendDisplays()
+        if virtualDisplay.displayID == nil, displayApplied, let id = capture.displayID, !Displays.isOnline(id) {
+            duoLog("el monitor transmitido se desconectó: se pasa a la principal")
+            requestDisplay(lastRequest.map { .request($0) } ?? .real)
+        }
+    }
+
     private func requestDisplay(_ t: DisplayTarget) {
         pendingDisplay = t
         guard !displayBusy else { return }
@@ -205,9 +236,14 @@ final class HostController: NSObject, NSMenuDelegate {
             let k = 2 * min(max(r.uiScale, 0.5), 2)
             wantVirtual = CGSize(width: r.px.w / k, height: r.px.h / k)
         }
+        // Espejo: el monitor pedido, si sigue conectado; si no, la principal.
+        var wantMonitor: CGDirectDisplayID?
+        if case .request(let r) = t, r.mode == .mirror, let id = r.target.map({ CGDirectDisplayID($0) }), Displays.isOnline(id) {
+            wantMonitor = id
+        }
         // Sin cambios (p. ej. el teléfono volvió a la misma postura): solo se reenvía el estado.
         let same = wantVirtual.map { VirtualDisplay.fit($0) == virtualDisplay.points && virtualDisplay.displayID != nil }
-            ?? (virtualDisplay.displayID == nil)
+            ?? (virtualDisplay.displayID == nil && capture.displayID == (wantMonitor ?? displays.main))
         if same, displayApplied, let id = capture.displayID {
             session?.setDisplay(id, mode: wantVirtual == nil ? .mirror : .virtual, px: capture.size)
             return
@@ -221,7 +257,7 @@ final class HostController: NSObject, NSMenuDelegate {
         } else {
             if wantVirtual != nil { duoLog("pantalla virtual no disponible: se transmite la pantalla real") }
             await releaseVirtualDisplay()
-            target = CGMainDisplayID()
+            target = wantMonitor ?? displays.main
         }
         guard session?.isAuthenticated == true else { return }
         do {
@@ -241,7 +277,7 @@ final class HostController: NSObject, NSMenuDelegate {
             capturing = true
             displayApplied = true
             let b = CGDisplayBounds(target)
-            displaySummary = mode == .virtual ? "Pantalla virtual \(Int(b.width))×\(Int(b.height))" : "Pantalla del Mac"
+            displaySummary = mode == .virtual ? "Pantalla virtual \(Int(b.width))×\(Int(b.height))" : displays.name(target)
             session?.setDisplay(target, mode: mode, px: capture.size)
         } catch {
             duoLog("no se pudo capturar: \(error.localizedDescription)")
@@ -412,6 +448,8 @@ final class HostController: NSObject, NSMenuDelegate {
         session?.close("identidad regenerada")
         signaling.stop()
         store.regenerate()
+        displays.onChange = { [weak self] in self?.displaysChanged() }
+
         signaling = SignalingClient(server: server, identity: store.identity)
         signaling.onConnected = { [weak self] _ in self?.updateIcon() }
         signaling.onMessage = { [weak self] msg in self?.handleSignal(msg) }

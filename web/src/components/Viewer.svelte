@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import { Session, type Phase, type Stats } from "../lib/session";
   import type { Pairing } from "../lib/pairing";
+  import type { MacDisplay } from "../lib/protocol.gen";
   import { Pointer, clamp, type Zoom } from "../lib/pointer";
   import { trackpad } from "../lib/trackpad";
   import { touchscreen } from "../lib/touchscreen";
@@ -53,7 +54,20 @@
   /** Cerrado y en vertical, la interfaz se dibuja girada para usar el teléfono en horizontal. */
   let rotPref = $state<Rotation>((Number(localStorage.getItem("rot") ?? 90) as Rotation));
   $effect(() => { localStorage.setItem("display", displayPref); localStorage.setItem("uiScale2", String(uiScale)); localStorage.setItem("rot", String(rotPref)); });
-  let displayState = $state<{ mode: string; w: number; h: number } | null>(null);
+  let displayState = $state<{ mode: string; w: number; h: number; id: number } | null>(null);
+  // Multipantalla: "A la medida" junta todo en la virtual; cada monitor real se ve tal cual (espejo de ese monitor).
+  let macDisplays = $state<MacDisplay[]>([]);
+  let displayTarget = $state<number>(Number(localStorage.getItem("displayTarget")) || 0);
+  $effect(() => localStorage.setItem("displayTarget", String(displayTarget)));
+  /** Monitor elegido en espejo: el guardado si sigue conectado, si no el principal. */
+  const mirrorTarget = $derived(macDisplays.find((d) => d.id === displayTarget) ?? macDisplays.find((d) => d.main));
+  let screenPicker = $state(false);
+  function chooseDisplay(id: number | "virtual") {
+    tick();
+    if (id === "virtual") displayPref = "virtual";
+    else { displayPref = "mirror"; displayTarget = id; }
+    screenPicker = false;
+  }
 
   let vw = $state(innerWidth), vh = $state(innerHeight);
   /** Giro del escenario: solo en compacto con el teléfono en vertical (ver coords.ts). */
@@ -98,6 +112,12 @@
    *  veces queda ~82 px más corta que la pantalla (el alto de la barra de estado): lvh sigue marcando 951,
    *  pero lo que se dibuje por debajo de innerHeight no se ve. Por eso no entra en fullH. */
   let lvhH = $state(0);
+  /** Alto de la zona segura de arriba (la barra de estado de iOS), medido con una sonda. */
+  let safeTop = $state(0);
+  /** La franja de la barra de estado se usa como barra propia (estado del Mac y botones rápidos) solo si es
+   *  alta (≥ 70 px, como en el Duo, que deja ~82 px con la hora y el wifi a la derecha) y sin giro: en un
+   *  iPhone normal (~59 px, hora a la izquierda) chocaría con la hora; ahí sigue la pastilla flotante. */
+  const topbar = $derived(rotation === 0 && safeTop >= 70);
   const fullH = $derived(Math.max(vh, vvH));
   /** Pliegue medido por los segmentos (laptop: y, libro: x); si no hay, la mitad del viewport. */
   let foldAt = $state<number | null>(foldPosition(detectMode()));
@@ -245,7 +265,8 @@
     };
     session.onPhase = (p) => (phase = p);
     session.onStats = (s) => (stats = s);
-    session.onDisplay = (d) => { pointer.display(d); displayState = { mode: d.mode, w: d.pt.w, h: d.pt.h }; };
+    session.onDisplay = (d) => { pointer.display(d); displayState = { mode: d.mode, w: d.pt.w, h: d.pt.h, id: d.displayId }; };
+    session.onDisplays = (d) => (macDisplays = d);
     session.onCursor = (c) => pointer.remote(c);
     session.onStream = (s) => {
       if (!video) return;
@@ -371,22 +392,35 @@
   // iOS o esconder el teclado no debe reacomodar las ventanas del Mac.
   let stageEl = $state<HTMLDivElement>();
   let lastDisplayKey = "";
+  let lastChoice = "";
+  let lastPx: { w: number; h: number } | null = null;
   $effect(() => { if (phase.kind !== "connected") lastDisplayKey = ""; });
   $effect(() => {
     void lw; void lh; void rotation; void screenBasis;
-    const req = { mode: displayPref, uiScale, connected: phase.kind === "connected" };
+    const target = displayPref === "mirror" ? mirrorTarget?.id : undefined;
+    const req = { mode: displayPref, uiScale, target, connected: phase.kind === "connected" };
     // Con el teclado escondido se mide igual, pero solo si aún no se pidió nada en esta conexión (p. ej. se
-    // reconectó en pantalla completa): si no, el Mac se quedaba en la pantalla real a 2940×1912.
+    // reconectó en pantalla completa): si no, el Mac se quedaba en la pantalla real a 2940×1912. Cambiar de
+    // pantalla (modo o monitor) sí se manda, con el área medida la última vez.
+    const choice = `${req.mode}:${target ?? ""}@${req.uiScale}`;
+    if (req.connected && !kbShown && lastPx && choice !== lastChoice) {
+      lastChoice = choice;
+      lastDisplayKey = `${choice}:${lastPx.w}x${lastPx.h}`;
+      session.requestDisplay({ mode: req.mode, px: lastPx, uiScale: req.uiScale, target });
+      return;
+    }
     if (!req.connected || !stageEl || !screenEl || (!kbShown && lastDisplayKey !== "")) return;
     const t = setTimeout(() => {
       const { width: w, height: h } = rectOf(screenEl!);
       if (w < 100 || h < 100) return;
       const dpr = devicePixelRatio || 2;
       const px = { w: Math.round(w * dpr), h: Math.round(h * dpr) };
-      const key = `${req.mode}:${px.w}x${px.h}@${req.uiScale}`;
+      const key = `${choice}:${px.w}x${px.h}`;
       if (key === lastDisplayKey) return;
       lastDisplayKey = key;
-      session.requestDisplay({ mode: req.mode, px, uiScale: req.uiScale });
+      lastChoice = choice;
+      lastPx = px;
+      session.requestDisplay({ mode: req.mode, px, uiScale: req.uiScale, target });
     }, 250);
     return () => clearTimeout(t);
   });
@@ -442,12 +476,24 @@
   );
 </script>
 
+{#snippet displayOptions()}
+  <button class:on={displayPref === "virtual"} onclick={() => chooseDisplay("virtual")}>A la medida</button>
+  {#if macDisplays.length}
+    {#each macDisplays as d (d.id)}
+      <button class:on={displayPref === "mirror" && mirrorTarget?.id === d.id} onclick={() => chooseDisplay(d.id)}>{d.name}</button>
+    {/each}
+  {:else}
+    <button class:on={displayPref === "mirror"} onclick={() => (displayPref = "mirror")}>Espejo</button>
+  {/if}
+{/snippet}
+
 <div class="stage split" bind:this={stageEl} class:kb-land={landscape && k2Visible}
   class:rot-cw={rotation === 90} class:rot-ccw={rotation === -90}
   style:width={rotation ? `${vh}px` : null} style:height={rotation ? `${vw}px` : `${fullH}px`}
   style:right={rotation ? "auto" : null} style:bottom="auto"
   style:top="0px" style:transform={stageTransform(rotation, vw, vh)}>
   <div class="lvh-probe" bind:clientHeight={lvhH} aria-hidden="true"></div>
+  <div class="safe-probe" bind:clientHeight={safeTop} aria-hidden="true"></div>
   <div class="main" class:beside={padBeside} style:flex-basis={screenBasis}>
   <div class="screen" bind:this={screenEl} class:fit={padBeside && displayState}
     style:aspect-ratio={padBeside && displayState ? `${displayState.w} / ${displayState.h}` : null}>
@@ -498,6 +544,9 @@
           <button class="sk icon" class:new={clipNew} onclick={openClip} aria-label="Portapapeles"><Icon name="paste" size={15} /></button>
           <button class="sk icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={15} /></button>
         {/if}
+        {#if macDisplays.length > 1}
+          <button class="sk icon" onclick={() => { tick(); screenPicker = !screenPicker; }} aria-label="Cambiar de pantalla"><Icon name="monitor" size={15} /></button>
+        {/if}
         <!-- Pantalla completa arriba, lejos de donde se sostiene el teléfono (abajo se tocaba sin querer). -->
         <button class="sk icon" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={15} /></button>
       </div>
@@ -535,6 +584,12 @@
       {#if clipMsg}<div class="clip-m">{clipMsg}</div>{/if}
     </div>
   {/if}
+  {#if screenPicker}
+    <div class="clip picker" role="dialog" aria-label="Pantalla del Mac">
+      <div class="clip-h">Pantalla del Mac <button class="x" onclick={() => (screenPicker = false)} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
+      <div class="seg wrap">{@render displayOptions()}</div>
+    </div>
+  {/if}
   {#if myWords}
     <div class="words" role="dialog" aria-label="Palabras aprendidas">
       <div class="clip-h">Palabras aprendidas ({myWords.length})
@@ -568,12 +623,30 @@
     <Palette onRun={(c) => kb.shortcut(c.keys)} onClose={() => (palette = false)} />
   {/if}
 
-  <button class="pill" class:ok={connected} onclick={() => (sheet = !sheet)} aria-label="Ajustes y estado">
-    <span class="dot"></span>{connected ? pairing.hostName : "Sin conexión"}
-  </button>
+  {#if topbar}
+    <!-- Barra propia en la franja de la barra de estado: el video queda sin nada encima. Los botones van
+         pegados al borde de abajo de la franja, lejos del borde de la pantalla que iOS usa para sus gestos. -->
+    <div class="topbar">
+      <button class="tb-status" class:ok={connected} onclick={() => { tick(); sheet = !sheet; }} aria-label="Ajustes y estado">
+        <span class="dot"></span><span class="tb-name">{connected ? pairing.hostName : "Sin conexión"}</span>
+        {#if connected && stats.rttMs != null}<span class="tb-rtt">{Math.round(stats.rttMs)} ms</span>{/if}
+      </button>
+      {#if connected}
+        <button class="tb-btn" onclick={() => {
+          if (macDisplays.length > 1) { tick(); screenPicker = !screenPicker; }
+          else chooseDisplay(displayPref === "virtual" ? (mirrorTarget?.id ?? displayTarget) : "virtual");
+        }} aria-label="Pantalla del Mac"><Icon name="monitor" size={14} /><span>{displayPref === "virtual" ? "A la medida" : "Espejo"}</span></button>
+        <button class="tb-btn icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={14} /></button>
+      {/if}
+    </div>
+  {:else}
+    <button class="pill" class:ok={connected} onclick={() => (sheet = !sheet)} aria-label="Ajustes y estado">
+      <span class="dot"></span>{connected ? pairing.hostName : "Sin conexión"}
+    </button>
+  {/if}
 
   {#if sheet}
-    <div class="sheet" role="dialog">
+    <div class="sheet" class:under={topbar} role="dialog">
       <h2>{pairing.hostName}</h2>
 
       <div class="seg-label">Sonido del Mac en el teléfono</div>
@@ -599,8 +672,7 @@
       </div>
       <div class="seg-label">Pantalla del Mac</div>
       <div class="seg">
-        <button class:on={displayPref === "virtual"} onclick={() => (displayPref = "virtual")}>A la medida</button>
-        <button class:on={displayPref === "mirror"} onclick={() => (displayPref = "mirror")}>Espejo</button>
+        {@render displayOptions()}
       </div>
       {#if displayPref === "virtual"}
         <div class="seg-label">Tamaño de la interfaz del Mac</div>
@@ -626,7 +698,7 @@
         {#if hasPosture}<dt>Modo</dt><dd>{MODE_NAMES[mode]}</dd>{/if}
         {#if connected}
           <dt>Viewport</dt><dd>{vw}×{vh} · visible {Math.round(vvH)} · lvh {lvhH} · pliegue {foldAt != null ? Math.round(foldAt) : "—"}</dd>
-          <dt>Pantalla</dt><dd>{displayState ? `${displayState.mode === "virtual" ? "A la medida" : "Espejo"} · ${Math.round(displayState.w)}×${Math.round(displayState.h)} pt` : "—"}</dd>
+          <dt>Pantalla</dt><dd>{displayState ? `${displayState.mode === "virtual" ? "A la medida" : (macDisplays.find((d) => d.id === displayState?.id)?.name ?? "Espejo")} · ${Math.round(displayState.w)}×${Math.round(displayState.h)} pt` : "—"}</dd>
           <dt>Ruta</dt><dd>{stats.route ?? "—"}</dd>
           <dt>Relevo</dt><dd>{stats.relay ?? "—"}</dd>
           <dt>Ida y vuelta de red</dt><dd>{stats.rttMs != null ? `${Math.round(stats.rttMs)} ms` : "—"}</dd>
@@ -791,15 +863,36 @@
     border-radius: 999px; color: var(--text-1); opacity: .9; z-index: 5;
   }
   .pill.ok { opacity: .55; }
+  .safe-probe { position: fixed; top: 0; left: 0; width: 0; height: env(safe-area-inset-top); visibility: hidden; pointer-events: none; }
+  /* Ocupa solo la mitad izquierda de la franja: a la derecha están la hora, el wifi y la batería de iOS. */
+  .topbar {
+    position: absolute; top: 0; left: calc(env(safe-area-inset-left) + 10px); right: 42%; height: env(safe-area-inset-top);
+    display: flex; align-items: flex-end; gap: 6px; padding-bottom: 6px; z-index: 5; pointer-events: none;
+  }
+  .topbar > * { pointer-events: auto; }
+  .tb-status, .tb-btn {
+    height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 999px;
+    font-size: 12.5px; font-weight: 600; color: var(--text-1); background: #1c1c1e; white-space: nowrap;
+  }
+  .tb-status { min-width: 0; flex: 0 1 auto; }
+  .tb-name { overflow: hidden; text-overflow: ellipsis; }
+  .tb-rtt { color: var(--text-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .tb-status .dot { flex: 0 0 auto; }
+  .tb-status.ok .dot { background: var(--green); }
+  .tb-btn { flex: 0 0 auto; color: #c7c7cc; font-weight: 500; }
+  .tb-btn.icon { width: 28px; padding: 0; justify-content: center; }
+  .tb-status:active, .tb-btn:active { background: #3a3a3c; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); }
   .pill.ok .dot { background: var(--green); }
 
   .sheet {
     position: absolute; top: calc(env(safe-area-inset-top) + 48px); right: calc(env(safe-area-inset-right) + 10px); z-index: 6;
+    /* Con la barra propia la hoja sale justo debajo de la franja, desde la izquierda (donde está el botón). */
     width: min(340px, calc(100vw - 20px)); max-height: calc(100vh - 70px); overflow: auto; padding: 16px; border-radius: 18px;
     background: rgba(30, 30, 32, .9); backdrop-filter: blur(30px) saturate(1.8); -webkit-backdrop-filter: blur(30px) saturate(1.8);
     box-shadow: 0 10px 40px rgba(0, 0, 0, .5);
   }
+  .sheet.under { top: calc(env(safe-area-inset-top) + 6px); left: calc(env(safe-area-inset-left) + 10px); right: auto; max-height: calc(100vh - env(safe-area-inset-top) - 16px); }
   .sheet h2 { font-size: 16px; margin: 0 0 10px; }
   .words {
     position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 8px; padding: 14px;
@@ -820,7 +913,8 @@
   .words-foot .danger { flex: 0 0 auto; background: var(--bg-3); }
   .seg-label { font-size: 12px; color: var(--text-3); margin: 10px 0 6px; }
   .seg { display: flex; background: var(--bg-3); border-radius: 10px; padding: 2px; }
-  .seg button { flex: 1; padding: 7px 0; font-size: 14px; border-radius: 8px; background: transparent; color: var(--text-2); }
+  .seg { flex-wrap: wrap; } /* con varios monitores las opciones pasan a otra línea */
+  .seg button { flex: 1; padding: 7px 8px; font-size: 14px; border-radius: 8px; background: transparent; color: var(--text-2); white-space: nowrap; }
   .seg button.on { background: #636366; color: var(--text-1); }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 14px 0; font-size: 13.5px; }
   dt { color: var(--text-3); }

@@ -17,6 +17,18 @@
       },
       "required": ["x", "y", "w", "h"]
     },
+    "MacDisplay": {
+      "type": "object",
+      "description": "Un monitor real del Mac (sin la pantalla virtual).",
+      "properties": {
+        "id": { "type": "integer" },
+        "name": { "type": "string" },
+        "pt": { "$ref": "#/$defs/Size" },
+        "main": { "type": "boolean" },
+        "builtin": { "type": "boolean" }
+      },
+      "required": ["id", "name", "pt", "main", "builtin"]
+    },
     "SessionDescription": {
       "type": "object",
       "properties": {
@@ -155,9 +167,17 @@
         "mode": { "enum": ["virtual", "mirror"] },
         "px": { "$ref": "#/$defs/Size" },
         "uiScale": { "type": "number" },
-        "fps": { "type": "integer" }
+        "fps": { "type": "integer" },
+        "target": { "type": "integer", "description": "mirror: el monitor a transmitir (MacDisplay.id). Sin él, o si ya no está, la principal." }
       },
       "required": ["mode", "px", "uiScale", "fps"]
+    },
+    "display.list": {
+      "x-channel": "control",
+      "description": "host → teléfono: los monitores del Mac, al autenticar y cada vez que cambian (se conecta o desconecta uno).",
+      "type": "object",
+      "properties": { "displays": { "type": "array", "items": { "$ref": "#/$defs/MacDisplay" } } },
+      "required": ["displays"]
     },
     "display.state": {
       "x-channel": "control",

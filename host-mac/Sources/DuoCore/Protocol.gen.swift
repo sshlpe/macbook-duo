@@ -40,6 +40,22 @@ public struct Rect: Codable, Equatable, Sendable {
     }
 }
 
+/// Un monitor real del Mac (sin la pantalla virtual).
+public struct MacDisplay: Codable, Equatable, Sendable {
+    public var id: Int
+    public var name: String
+    public var pt: Size
+    public var main: Bool
+    public var builtin: Bool
+    public init(id: Int, name: String, pt: Size, main: Bool, builtin: Bool) {
+        self.id = id
+        self.name = name
+        self.pt = pt
+        self.main = main
+        self.builtin = builtin
+    }
+}
+
 public enum SessionDescriptionType: String, Codable, Equatable, Sendable {
     case offer = "offer"
     case answer = "answer"
@@ -262,11 +278,23 @@ public struct DisplayRequest: Codable, Equatable, Sendable {
     public var px: Size
     public var uiScale: Double
     public var fps: Int
-    public init(mode: DisplayRequestMode, px: Size, uiScale: Double, fps: Int) {
+    public var target: Int?
+    public init(mode: DisplayRequestMode, px: Size, uiScale: Double, fps: Int, target: Int? = nil) {
         self.mode = mode
         self.px = px
         self.uiScale = uiScale
         self.fps = fps
+        self.target = target
+    }
+}
+
+/// host → teléfono: los monitores del Mac, al autenticar y cada vez que cambian (se conecta o desconecta uno).
+public struct DisplayList: Codable, Equatable, Sendable {
+    public static let type = "display.list"
+    public var t: String = "display.list"
+    public var displays: [MacDisplay]
+    public init(displays: [MacDisplay]) {
+        self.displays = displays
     }
 }
 
@@ -648,6 +676,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
     case pairOk(PairOk)
     case pairDenied(PairDenied)
     case displayRequest(DisplayRequest)
+    case displayList(DisplayList)
     case displayState(DisplayState)
     case streamKeyframe(StreamKeyframe)
     case stats(Stats)
@@ -673,6 +702,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case "pair.ok": self = .pairOk(try PairOk(from: decoder))
         case "pair.denied": self = .pairDenied(try PairDenied(from: decoder))
         case "display.request": self = .displayRequest(try DisplayRequest(from: decoder))
+        case "display.list": self = .displayList(try DisplayList(from: decoder))
         case "display.state": self = .displayState(try DisplayState(from: decoder))
         case "stream.keyframe": self = .streamKeyframe(try StreamKeyframe(from: decoder))
         case "stats": self = .stats(try Stats(from: decoder))
@@ -698,6 +728,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case .pairOk(let m): try m.encode(to: encoder)
         case .pairDenied(let m): try m.encode(to: encoder)
         case .displayRequest(let m): try m.encode(to: encoder)
+        case .displayList(let m): try m.encode(to: encoder)
         case .displayState(let m): try m.encode(to: encoder)
         case .streamKeyframe(let m): try m.encode(to: encoder)
         case .stats(let m): try m.encode(to: encoder)

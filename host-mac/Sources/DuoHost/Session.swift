@@ -266,6 +266,12 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         pollCursor(force: true)
     }
 
+    /// Los monitores del Mac, para el selector del teléfono.
+    func sendDisplays(_ list: [MacDisplay]) {
+        guard isAuthenticated else { return }
+        sendControl(.displayList(DisplayList(displays: list)))
+    }
+
     // MARK: estadísticas (latencia)
 
     /// Cada segundo: contadores del envío (encode, fps, cuadros enormes, motivo de la limitación). Van al
