@@ -186,6 +186,18 @@ export interface ScreenshotGet {
   id: string;
 }
 
+export interface FileSaved {
+  t: "file.saved";
+  id: string;
+  name: string;
+}
+
+export interface FileError {
+  t: "file.error";
+  id: string;
+  reason: string;
+}
+
 export interface ClipboardChanged {
   t: "clipboard.changed";
   text: string;
@@ -287,8 +299,8 @@ export interface ReleaseAll {
 
 export type SignalMessage = Presence | Join | Sdp | Ice | Bye;
 export const SIGNAL_TYPES = ["presence","join","sdp","ice","bye"] as const;
-export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | ClipboardChanged | ClipboardSet | Cursor;
-export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","clipboard.changed","clipboard.set","cursor"] as const;
+export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
+export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
 export type InputMessage = PointerSync | Button | Key | TextInsert | Shortcut | SysKey | Gesture | Action | ReleaseAll;
 export const INPUT_TYPES = ["pointer.sync","button","key","text.insert","shortcut","sysKey","gesture","action","release.all"] as const;
 export type MotionMessage = Move | MoveTo | Scroll;

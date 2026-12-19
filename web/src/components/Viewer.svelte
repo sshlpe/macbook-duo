@@ -269,6 +269,35 @@
   });
   onDestroy(() => session?.stop());
 
+  // ---- archivos al Mac (E5): el selector de iOS (Fotos, cámara, Archivos) → ~/Downloads ----
+  let fileInput = $state<HTMLInputElement>();
+  let upload = $state<{ text: string; pct?: number; error?: boolean } | null>(null);
+  let uploadHide: ReturnType<typeof setTimeout> | undefined;
+  function pickFiles() { tick(); fileInput?.click(); }
+  async function sendFiles(list: FileList | null) {
+    const files = [...(list ?? [])];
+    if (fileInput) fileInput.value = ""; // permite volver a elegir el mismo archivo
+    if (!files.length) return;
+    clearTimeout(uploadHide);
+    const total = files.reduce((a, f) => a + f.size, 0);
+    let done = 0;
+    const saved: string[] = [];
+    try {
+      for (const [i, f] of files.entries()) {
+        const label = files.length > 1 ? `${i + 1} de ${files.length}: ${f.name}` : f.name;
+        upload = { text: `Subiendo ${label}`, pct: total ? (done / total) * 100 : 0 };
+        saved.push(await session.sendFile(f, (sent) => {
+          upload = { text: `Subiendo ${label}`, pct: total ? ((done + Math.min(sent, f.size)) / total) * 100 : 100 };
+        }));
+        done += f.size;
+      }
+      upload = { text: saved.length > 1 ? `${saved.length} archivos en Descargas del Mac` : `En Descargas del Mac: ${saved[0]}` };
+    } catch (e) {
+      upload = { text: `No se pudo subir${saved.length ? ` (${saved.length} sí llegaron)` : ""}: ${(e as Error).message}`, error: true };
+    }
+    uploadHide = setTimeout(() => (upload = null), 4000);
+  }
+
   // ---- display.request: la pantalla del Mac con la forma del área de video ----
   // Se mide el área *nominal* (la pantalla con el teclado a la vista), no la del momento: abrir el teclado de
   // iOS o esconder el teclado no debe reacomodar las ventanas del Mac.
@@ -393,6 +422,7 @@
       <div class="kbar">
         <button onclick={() => (palette = true)}>⌘ Atajos</button>
         <span class="grow"></span>
+        <button class="hide" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={16} /></button>
         <button class="hide" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={16} /></button>
       </div>
       <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} /></div>
@@ -400,6 +430,13 @@
     </div>
   {:else if connected}
     <button class="kb-fab" onclick={() => { tick(); setDeck("kbpad"); }} aria-label="Mostrar teclado y trackpad"><Icon name="kbpad" size={22} /></button>
+  {/if}
+  <input type="file" multiple hidden bind:this={fileInput} onchange={(e) => sendFiles((e.currentTarget as HTMLInputElement).files)} />
+  {#if upload}
+    <div class="upload" class:error={upload.error} role="status">
+      <span>{upload.text}</span>
+      {#if upload.pct != null}<div class="bar"><div style:width="{upload.pct}%"></div></div>{/if}
+    </div>
   {/if}
   {#if palette}
     <Palette onRun={(c) => kb.shortcut(c.keys)} onClose={() => (palette = false)} />
@@ -412,6 +449,8 @@
   {#if sheet}
     <div class="sheet" role="dialog">
       <h2>{pairing.hostName}</h2>
+
+      <button class="wide" onclick={() => { sheet = false; pickFiles(); }}>Subir fotos o archivos al Mac</button>
 
       <div class="seg-label">Sonido y vibración al tocar una tecla o hacer clic</div>
       <div class="seg">
@@ -511,6 +550,16 @@
   /* En vertical el teclado se lleva ~72 % del alto de los controles y el trackpad el resto (mín. 96 px). */
   .kbwrap.fill { flex: 2.6 1 0; min-height: 0; }
   .kbar button.hide { display: grid; place-items: center; padding: 5px 12px; }
+  .upload {
+    position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 10px); transform: translateX(-50%); z-index: 30;
+    width: min(92%, 420px); padding: 10px 14px; border-radius: 12px; font-size: 14px; color: var(--text-1);
+    background: rgba(30, 30, 32, .92); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .5); pointer-events: none;
+  }
+  .upload span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .upload.error { color: #ff9f0a; }
+  .upload .bar { margin-top: 8px; height: 4px; border-radius: 2px; background: #3a3a3c; overflow: hidden; }
+  .upload .bar div { height: 100%; background: #0a84ff; transition: width .2s; }
   .kb-fab {
     position: absolute; right: calc(env(safe-area-inset-right) + 12px); bottom: calc(env(safe-area-inset-bottom) + 12px); z-index: 5;
     display: grid; place-items: center; width: 50px; height: 50px; padding: 0; border-radius: 50%; color: var(--text-1); opacity: .85;
@@ -571,5 +620,6 @@
   dt { color: var(--text-3); }
   dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
   .actions { display: flex; flex-direction: column; gap: 8px; }
+  .sheet .wide { width: 100%; padding: 10px; font-size: 14px; border-radius: 10px; background: #0a84ff; color: #fff; margin-bottom: 4px; }
   .danger { color: var(--red); }
 </style>

@@ -330,6 +330,28 @@ public struct ScreenshotGet: Codable, Equatable, Sendable {
     }
 }
 
+public struct FileSaved: Codable, Equatable, Sendable {
+    public static let type = "file.saved"
+    public var t: String = "file.saved"
+    public var id: String
+    public var name: String
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+public struct FileError: Codable, Equatable, Sendable {
+    public static let type = "file.error"
+    public var t: String = "file.error"
+    public var id: String
+    public var reason: String
+    public init(id: String, reason: String) {
+        self.id = id
+        self.reason = reason
+    }
+}
+
 public struct ClipboardChanged: Codable, Equatable, Sendable {
     public static let type = "clipboard.changed"
     public var t: String = "clipboard.changed"
@@ -593,6 +615,8 @@ public enum ControlMessage: Codable, Equatable, Sendable {
     case capabilities(Capabilities)
     case screenshotNew(ScreenshotNew)
     case screenshotGet(ScreenshotGet)
+    case fileSaved(FileSaved)
+    case fileError(FileError)
     case clipboardChanged(ClipboardChanged)
     case clipboardSet(ClipboardSet)
     case cursor(Cursor)
@@ -615,6 +639,8 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case "capabilities": self = .capabilities(try Capabilities(from: decoder))
         case "screenshot.new": self = .screenshotNew(try ScreenshotNew(from: decoder))
         case "screenshot.get": self = .screenshotGet(try ScreenshotGet(from: decoder))
+        case "file.saved": self = .fileSaved(try FileSaved(from: decoder))
+        case "file.error": self = .fileError(try FileError(from: decoder))
         case "clipboard.changed": self = .clipboardChanged(try ClipboardChanged(from: decoder))
         case "clipboard.set": self = .clipboardSet(try ClipboardSet(from: decoder))
         case "cursor": self = .cursor(try Cursor(from: decoder))
@@ -637,6 +663,8 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case .capabilities(let m): try m.encode(to: encoder)
         case .screenshotNew(let m): try m.encode(to: encoder)
         case .screenshotGet(let m): try m.encode(to: encoder)
+        case .fileSaved(let m): try m.encode(to: encoder)
+        case .fileError(let m): try m.encode(to: encoder)
         case .clipboardChanged(let m): try m.encode(to: encoder)
         case .clipboardSet(let m): try m.encode(to: encoder)
         case .cursor(let m): try m.encode(to: encoder)

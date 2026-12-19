@@ -186,6 +186,18 @@
       "properties": { "id": { "type": "string" } },
       "required": ["id"]
     },
+    "file.saved": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "name": { "type": "string" } },
+      "required": ["id", "name"]
+    },
+    "file.error": {
+      "x-channel": "control",
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "reason": { "type": "string" } },
+      "required": ["id", "reason"]
+    },
     "clipboard.changed": {
       "x-channel": "control",
       "type": "object",

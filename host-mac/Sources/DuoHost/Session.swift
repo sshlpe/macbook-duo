@@ -38,6 +38,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private let keys = KeyInjector()
     private var cursorTimer: Timer?
     private var statsTimer: Timer?
+    private var files: [String: FileReceiver] = [:]
     /// Pantalla del teléfono en píxeles (del hello): tope de la captura si el viewer no pide pantalla.
     private(set) var viewportPx: CGSize?
     /// Lo último que reportó el teléfono (jitter buffer, decode, descartados) y los contadores del envío.
@@ -98,6 +99,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         authTimer?.invalidate()
         cursorTimer?.invalidate()
         statsTimer?.invalidate()
+        for f in files.values { f.cancel("sesión cerrada") }
+        files = [:]
         injector?.releaseAll() // nunca dejar un botón ni una tecla apretados en el Mac
         keys.releaseAll()
         injector = nil
@@ -407,5 +410,24 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     func peerConnection(_ pc: RTCPeerConnection, didChange newState: RTCIceConnectionState) {}
     func peerConnection(_ pc: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
     func peerConnection(_ pc: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
-    func peerConnection(_ pc: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
+    /// Canales que abre el teléfono: por ahora solo "file:<id>" (un archivo cada uno). El delegado se fija
+    /// aquí mismo para no perder el primer mensaje; el receptor no procesa nada hasta confirmar la autenticación.
+    func peerConnection(_ pc: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {
+        let label = dataChannel.label
+        guard label.hasPrefix("file:") else { return }
+        let id = String(label.dropFirst(5).prefix(64))
+        let r = FileReceiver(channel: dataChannel, id: id) { [weak self] r, result in
+            guard let self else { return }
+            self.files[r.id] = nil
+            switch result {
+            case .success(let name): self.sendControl(.fileSaved(FileSaved(id: r.id, name: name)))
+            case .failure(let e): self.sendControl(.fileError(FileError(id: r.id, reason: e.localizedDescription)))
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isAuthenticated else { r.accept(); r.cancel("sin autenticar"); return }
+            self.files[id] = r
+            r.accept()
+        }
+    }
 }

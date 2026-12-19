@@ -78,6 +78,12 @@ Reglas:
 { "t": "screenshot.new", "id": "uuid", "thumb": "b64 jpeg", "bytes": 812345 }
 { "t": "screenshot.get", "id": "uuid" }   // Viewer → Host; el archivo se envía troceado por un DataChannel temporal `file`
 
+// Archivos del teléfono al Mac (E5). El Viewer abre un DataChannel por archivo, label "file:<id>", confiable
+// y ordenado. En él: 1) texto {"name","size","mime"}; 2) los bytes en mensajes binarios de 64 KiB; 3) texto "end".
+// El Host lo guarda en ~/Downloads (sin sobreescribir: "foto 2.jpg") y responde por control:
+{ "t": "file.saved", "id": "uuid", "name": "foto 2.jpg" }   // Host → Viewer
+{ "t": "file.error", "id": "uuid", "reason": "..." }        // Host → Viewer
+
 // Portapapeles (solo texto en v1)
 { "t": "clipboard.changed", "text": "..." }                 // Host → Viewer
 { "t": "clipboard.set", "text": "..." }                     // Viewer → Host

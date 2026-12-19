@@ -48,6 +48,8 @@ export class Session {
   private prevBytes: number | null = null;
   private prevIn: { jb: number; jbn: number; dec: number; decn: number; drop: number } | null = null;
   private lastTx: Stats["tx"];
+  /** Archivos en camino al Mac: id → promesa que resuelve el file.saved (o rechaza el file.error). */
+  private uploads = new Map<string, { ok: (name: string) => void; fail: (e: Error) => void }>();
   private watchdog: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private pairing: Pairing, private origin = location.origin) {
@@ -198,6 +200,8 @@ export class Session {
 
   private closePeer() {
     if (this.statsTimer) { clearInterval(this.statsTimer); this.statsTimer = null; }
+    for (const u of this.uploads.values()) u.fail(new Error("se cortó la conexión"));
+    this.uploads.clear();
     this.pc?.close();
     this.pc = this.control = this.input = this.motion = null;
     this.onStream(null);
@@ -241,6 +245,12 @@ export class Session {
       case "cursor":
         this.onCursor(msg);
         break;
+      case "file.saved":
+        this.uploads.get(msg.id)?.ok(msg.name);
+        break;
+      case "file.error":
+        this.uploads.get(msg.id)?.fail(new Error(msg.reason));
+        break;
       case "stats":
         this.lastTx = { fps: msg.fps, encodeMs: msg.encodeMs, limitedBy: msg.limitedBy, encoder: msg.encoder };
         break;
@@ -257,6 +267,44 @@ export class Session {
   requestDisplay(req: { mode: "virtual" | "mirror"; px: { w: number; h: number }; uiScale: number }) {
     if (this.phase.kind !== "connected") return;
     this.sendControl({ t: "display.request", mode: req.mode, px: req.px, uiScale: req.uiScale, fps: 60 });
+  }
+
+  /**
+   * Manda un archivo al Mac (~/Downloads) por un DataChannel propio (protocolo.md: "file:<id>"). Devuelve el
+   * nombre con que quedó guardado. Con control de flujo: no se encolan más de 4 MiB, así un video de 1 GB no
+   * llena la memoria del teléfono ni frena el video del Mac.
+   */
+  async sendFile(file: File, onProgress: (sent: number) => void): Promise<string> {
+    const pc = this.pc;
+    if (!pc || this.phase.kind !== "connected") throw new Error("sin conexión con el Mac");
+    const id = crypto.randomUUID();
+    const ch = pc.createDataChannel(`file:${id}`, { ordered: true });
+    ch.binaryType = "arraybuffer";
+    ch.bufferedAmountLowThreshold = 1 << 20;
+    const result = new Promise<string>((ok, fail) => this.uploads.set(id, { ok, fail }));
+    const closed = new Promise<never>((_, fail) => { ch.onclose = () => fail(new Error("se cortó la conexión")); });
+    result.catch(() => {}); closed.catch(() => {});
+    try {
+      await Promise.race([new Promise<void>((ok) => { ch.onopen = () => ok(); }), closed]);
+      ch.send(JSON.stringify({ name: file.name || "archivo", size: file.size, mime: file.type }));
+      const CHUNK = 64 << 10;
+      for (let off = 0; off < file.size; off += CHUNK) {
+        if (ch.bufferedAmount > 4 << 20) {
+          await Promise.race([new Promise<void>((ok) => { ch.onbufferedamountlow = () => ok(); }), closed]);
+        }
+        if (ch.readyState !== "open") throw new Error("se cortó la conexión");
+        ch.send(await file.slice(off, off + CHUNK).arrayBuffer());
+        onProgress(Math.max(0, off + CHUNK - ch.bufferedAmount));
+      }
+      ch.send("end");
+      // El Mac contesta por control cuando el archivo ya está con su nombre final.
+      const name = await Promise.race([result, closed.catch((e) => result.then((n) => n, () => { throw e; }))]);
+      onProgress(file.size);
+      return name;
+    } finally {
+      this.uploads.delete(id);
+      ch.onclose = null;
+    }
   }
 
   private sendControl(msg: ControlMessage) {
