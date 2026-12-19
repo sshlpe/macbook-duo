@@ -622,7 +622,7 @@
   .kbar .sk.icon { flex: .6 1 0; }
   .kbar .sk:active { background: #58585e; }
   /* Trackpad con columnas de botones a los lados (subir, pantalla completa, ajustes). */
-  .padrow { flex: 1; min-height: 96px; display: flex; gap: 10px; align-items: stretch; }
+  .padrow { flex: 1; min-height: 112px; display: flex; gap: 10px; align-items: stretch; }
   .padrow .pad { min-height: 0; }
   .side { flex: 0 0 48px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; }
   .round {
@@ -630,11 +630,12 @@
     background: linear-gradient(#2e2e32, #262629); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 2px rgba(0, 0, 0, .6);
   }
   .round:active { background: #58585e; }
-  .side { gap: 4px; }
-  .side .cap + .round { margin-top: 10px; }
+  /* Dos botones con su nombre deben caber en el alto mínimo del trackpad (~110 px): botones de 40 px. */
+  .side { gap: 2px; justify-content: space-evenly; min-height: 0; overflow: hidden; }
+  .side .round { width: 40px; height: 40px; flex: 0 0 auto; }
   .round.new, .sk.new { position: relative; }
   .round.new::after, .sk.new::after {
-    content: ""; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: #0a84ff;
+    content: ""; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: #0a84ff;
   }
   .clip {
     position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 16px); transform: translateX(-50%); z-index: 25;
@@ -654,7 +655,8 @@
   .clip .wide:disabled { opacity: .4; }
   .clip .wide.alt { background: #3a3a3c; }
   .clip-m { font-size: 13px; color: var(--text-2); text-align: center; }
-  .cap { font-size: 10px; color: var(--text-3); }
+  .cap { font-size: 10px; line-height: 12px; color: var(--text-3); }
+  .side .cap + .round { margin-top: 4px; }
   .kbwrap { flex: 0 0 auto; }
   /* En vertical el teclado se lleva ~72 % del alto de los controles y el trackpad el resto (mín. 96 px). */
   .kbwrap.fill { flex: 2.6 1 0; min-height: 0; }

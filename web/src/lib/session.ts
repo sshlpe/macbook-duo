@@ -53,11 +53,28 @@ export class Session {
   /** Archivos en camino al Mac: id → promesa que resuelve el file.saved (o rechaza el file.error). */
   private uploads = new Map<string, { ok: (name: string) => void; fail: (e: Error) => void }>();
   private watchdog: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Latido: el Mac manda stats por control cada segundo. Al volver de segundo plano iOS deja la conexión
+   * muerta pero "connected" hasta ~30 s; sin mensajes en LIVENESS_MS se reconecta enseguida.
+   */
+  private lastControlAt = 0;
+  private graceUntil = 0;
+  private hiddenAt = 0;
+  private liveness: ReturnType<typeof setInterval> | null = null;
 
   constructor(private pairing: Pairing, private origin = location.origin) {
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && !this.stopped && this.phase.kind !== "connected") this.reconnectNow();
+      if (document.visibilityState === "hidden") { this.hiddenAt = Date.now(); return; }
+      if (this.stopped) return;
+      const away = Date.now() - this.hiddenAt;
+      if (this.phase.kind !== "connected") {
+        // Tras un rato suspendido el WebSocket puede seguir "abierto" sin estarlo: se abre uno nuevo.
+        this.reconnectNow(away > 3000);
+      } else {
+        this.graceUntil = Date.now() + 1500; // si la conexión sigue viva, el próximo stats llega en ≤1 s
+      }
     });
+    this.liveness = setInterval(() => this.checkLiveness(), 500);
     addEventListener("online", () => { if (!this.stopped) this.reconnectNow(); });
   }
 
@@ -158,10 +175,20 @@ export class Session {
     this.backoff = Math.min(this.backoff * 2, 15000);
   }
 
-  private reconnectNow() {
+  private checkLiveness() {
+    if (this.stopped || this.phase.kind !== "connected" || document.visibilityState !== "visible") return;
+    const now = Date.now();
+    if (now < this.graceUntil || now - this.lastControlAt < 4000) return;
+    console.warn("sin noticias del Mac: reconectando");
+    this.closePeer();
+    this.setPhase({ kind: "signaling" });
+    this.reconnectNow(true);
+  }
+
+  private reconnectNow(fresh = false) {
     if (this.retry) { clearTimeout(this.retry); this.retry = null; }
     this.backoff = 1000;
-    if (this.ws?.readyState === WebSocket.OPEN) this.send({ t: "join", viewerId: this.pairing.deviceId });
+    if (!fresh && this.ws?.readyState === WebSocket.OPEN) this.send({ t: "join", viewerId: this.pairing.deviceId });
     else { this.ws?.close(); this.ws = null; this.connectSignaling(); }
   }
 
@@ -177,7 +204,7 @@ export class Session {
     this.input = pc.createDataChannel("input", { negotiated: true, id: CHANNELS.input.id, ordered: true });
     this.motion = pc.createDataChannel("motion", { negotiated: true, id: CHANNELS.motion.id, ordered: false, maxRetransmits: 0 });
     this.control.onopen = () => this.sendHello();
-    this.control.onmessage = (e) => this.onControl(JSON.parse(e.data));
+    this.control.onmessage = (e) => { this.lastControlAt = Date.now(); this.onControl(JSON.parse(e.data)); };
 
     pc.ontrack = (e) => {
       if ("jitterBufferTarget" in e.receiver) {

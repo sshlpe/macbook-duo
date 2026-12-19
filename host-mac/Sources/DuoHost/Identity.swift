@@ -29,6 +29,8 @@ final class Store {
     private(set) var devices: [PairedDevice]
 
     init() {
+        let t0 = Date()
+        defer { duoLog(String(format: "llavero: identidad y dispositivos leídos en %.0f ms", Date().timeIntervalSince(t0) * 1000)) }
         identity = Store.load(service: service, account: "identity") ?? {
             let id = HostIdentity.generate()
             Store.save(id, service: "dev.macbookduo.host", account: "identity")
