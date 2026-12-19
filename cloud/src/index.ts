@@ -9,9 +9,13 @@
 // conexión. Todo lo que pase de eso se corta, para que nadie use el Worker como túnel de datos ni lo inunde.
 
 import { DurableObject } from "cloudflare:workers";
-import { SIGNAL_SKEW_S, SIGNAL_TYPES } from "./protocol.gen";
+import { SIGNAL_SKEW_S, SIGNAL_TYPES, type Turn } from "./protocol.gen";
+import {
+  type Credential, type TurnEnv, generateCredential, monthEgressBytes, monthlyCapBytes, revokeCredential,
+  STUN_ONLY, turnConfigured,
+} from "./turn";
 
-interface Env {
+interface Env extends TurnEnv {
   ROOM: DurableObjectNamespace<Room>;
   ASSETS: Fetcher;
   /** Rate Limiting de Workers (wrangler.jsonc). Opcionales: sin ellos (otro despliegue, tests) no se aplican. */
@@ -32,7 +36,14 @@ const CONNECTS_PER_MIN = 30;
 /** Tras pasarse del límite, ese rol queda fuera de la sala por este tiempo. */
 const PENALTY_MS = 60_000;
 const CLOSE_RATE = 4008;
-const FORWARDED = new Set<string>(SIGNAL_TYPES.filter((t) => t !== "presence"));
+// presence y turn los emite solo el DO: un cliente no puede hacérselos llegar al otro.
+const FORWARDED = new Set<string>(SIGNAL_TYPES.filter((t) => t !== "presence" && t !== "turn"));
+/** Credenciales TURN: duran 4 h y se reutilizan mientras les quede más de 1 h (cada reconexión no pide una nueva). */
+const TURN_TTL_S = 4 * 3600;
+const TURN_REUSE_MIN_MS = 3600_000;
+/** El uso del mes se vuelve a consultar como mucho cada 10 min; con credenciales vivas, se revisa cada 15 min. */
+const USAGE_FRESH_MS = 10 * 60_000;
+const USAGE_CHECK_MS = 15 * 60_000;
 
 const MAC_RE = /^[0-9a-f]{32}$/;
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
@@ -75,6 +86,7 @@ export default {
 
 /** Contadores en memoria: se pierden al hibernar, y está bien, porque un DO hibernado no está gastando. */
 interface Usage { windowStart: number; msgs: number; bytes: number }
+interface MonthUsage { month: string; bytes: number; at: number }
 
 export class Room extends DurableObject<Env> {
   private usage = new Map<WebSocket, Usage>();
@@ -123,6 +135,7 @@ export class Room extends DurableObject<Env> {
 
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [role]);
+    server.serializeAttachment({ mac }); // sobrevive a la hibernación: el macId etiqueta el uso de TURN
     this.broadcastPresence();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -136,6 +149,15 @@ export class Room extends DurableObject<Env> {
     let t: unknown;
     try { t = JSON.parse(msg)?.t; } catch { return; }
     if (typeof t !== "string" || !FORWARDED.has(t) || msg.length > (MAX_BY_TYPE[t] ?? MAX_MESSAGE)) return;
+
+    // Antes de pedir la oferta, los dos reciben los servidores ICE (con TURN si queda cupo este mes).
+    if (t === "join" && role === "viewer" && turnConfigured(this.env)) {
+      const mac = (ws.deserializeAttachment() as { mac?: string } | null)?.mac;
+      if (mac) {
+        const turn = JSON.stringify(await this.turnFor(mac));
+        for (const s of [...this.open("host"), ...this.open("viewer")]) { try { s.send(turn); } catch {} }
+      }
+    }
 
     const target: Role = role === "host" ? "viewer" : "host";
     for (const other of this.open(target)) {
@@ -173,6 +195,60 @@ export class Room extends DurableObject<Env> {
   async webSocketError(ws: WebSocket) {
     this.usage.delete(ws);
     this.broadcastPresence(ws);
+  }
+
+  // ---------- TURN con tope mensual ----------
+
+  private async turnFor(mac: string): Promise<Turn> {
+    let bytes: number;
+    try { bytes = await this.monthUsage(mac); } catch (e) {
+      console.log(`TURN: no se pudo leer el uso (${(e as Error).message}); solo STUN`);
+      return { t: "turn", iceServers: STUN_ONLY, relay: false, reason: "usage-unavailable" };
+    }
+    if (bytes >= monthlyCapBytes(this.env)) return { t: "turn", iceServers: STUN_ONLY, relay: false, reason: "quota" };
+
+    let cred = await this.ctx.storage.get<Credential>("turnCred");
+    if (!cred || cred.expires - Date.now() < TURN_REUSE_MIN_MS) {
+      try { cred = await generateCredential(this.env, mac, TURN_TTL_S); } catch (e) {
+        console.log(`TURN: ${(e as Error).message}; solo STUN`);
+        return { t: "turn", iceServers: STUN_ONLY, relay: false, reason: "error" };
+      }
+      const issued = (await this.ctx.storage.get<{ username: string; expires: number }[]>("turnIssued")) ?? [];
+      issued.push({ username: cred.username, expires: cred.expires });
+      await this.ctx.storage.put({ turnCred: cred, turnIssued: issued.filter((c) => c.expires > Date.now()), turnMac: mac });
+    }
+    if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + USAGE_CHECK_MS);
+    return { t: "turn", iceServers: cred.iceServers, relay: true };
+  }
+
+  private async monthUsage(mac: string, force = false): Promise<number> {
+    const month = new Date().toISOString().slice(0, 7);
+    const cached = await this.ctx.storage.get<MonthUsage>("turnUsage");
+    if (!force && cached && cached.month === month && Date.now() - cached.at < USAGE_FRESH_MS) return cached.bytes;
+    const bytes = await monthEgressBytes(this.env, mac);
+    await this.ctx.storage.put("turnUsage", { month, bytes, at: Date.now() } satisfies MonthUsage);
+    return bytes;
+  }
+
+  /** Mientras haya credenciales vivas: si el Mac pasó el tope, se revocan (la sesión por relevo se corta). */
+  async alarm() {
+    const issued = ((await this.ctx.storage.get<{ username: string; expires: number }[]>("turnIssued")) ?? [])
+      .filter((c) => c.expires > Date.now());
+    const mac = await this.ctx.storage.get<string>("turnMac");
+    if (!issued.length || !mac || !turnConfigured(this.env)) { await this.ctx.storage.delete(["turnIssued", "turnCred"]); return; }
+
+    let bytes: number | null = null;
+    try { bytes = await this.monthUsage(mac, true); } catch (e) { console.log(`TURN: revisión de uso falló (${(e as Error).message})`); }
+    if (bytes !== null && bytes >= monthlyCapBytes(this.env)) {
+      console.log(`TURN: ${mac.slice(0, 8)}… llegó al tope (${(bytes / 1e9).toFixed(2)} GB); revocando ${issued.length}`);
+      await Promise.allSettled(issued.map((c) => revokeCredential(this.env, c.username)));
+      await this.ctx.storage.delete(["turnIssued", "turnCred"]);
+      const turn = JSON.stringify({ t: "turn", iceServers: STUN_ONLY, relay: false, reason: "quota" } satisfies Turn);
+      for (const s of [...this.open("host"), ...this.open("viewer")]) { try { s.send(turn); } catch {} }
+      return;
+    }
+    await this.ctx.storage.put("turnIssued", issued);
+    await this.ctx.storage.setAlarm(Date.now() + USAGE_CHECK_MS);
   }
 
   private open(role: Role, except?: WebSocket): WebSocket[] {

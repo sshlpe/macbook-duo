@@ -587,6 +587,7 @@
           <dt>Viewport</dt><dd>{vw}×{vh} · visible {Math.round(vvH)} · lvh {lvhH} · pliegue {foldAt != null ? Math.round(foldAt) : "—"}</dd>
           <dt>Pantalla</dt><dd>{displayState ? `${displayState.mode === "virtual" ? "A la medida" : "Espejo"} · ${Math.round(displayState.w)}×${Math.round(displayState.h)} pt` : "—"}</dd>
           <dt>Ruta</dt><dd>{stats.route ?? "—"}</dd>
+          <dt>Relevo</dt><dd>{stats.relay ?? "—"}</dd>
           <dt>Ida y vuelta de red</dt><dd>{stats.rttMs != null ? `${Math.round(stats.rttMs)} ms` : "—"}</dd>
           <dt>Video</dt><dd>{stats.width ? `${stats.width}×${stats.height} · ${Math.round(stats.fps ?? 0)} fps` : "—"}</dd>
           <dt>Bitrate</dt><dd>{stats.kbps != null ? `${(stats.kbps / 1000).toFixed(1)} Mbps` : "—"}</dd>

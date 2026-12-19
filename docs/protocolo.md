@@ -12,6 +12,10 @@ El DO **no interpreta** SDP ni ICE; solo reenvía mensajes y gestiona la presenc
 // Presencia (DO → cliente)
 { "t": "presence", "host": true, "viewer": false }
 
+// Servidores ICE (DO → los dos, justo antes de reenviar cada join). Solo si el servidor tiene TURN configurado.
+// relay=false: solo STUN; reason = "quota" (tope del mes) | "usage-unavailable" | "error".
+{ "t": "turn", "iceServers": [{ "urls": ["turn:…"], "username": "…", "credential": "…" }], "relay": true }
+
 // Host ↔ Viewer, reenviados tal cual por el DO
 { "t": "sdp",  "sdp": { "type": "offer" | "answer", "sdp": "..." } }
 { "t": "ice",  "candidate": { /* RTCIceCandidateInit */ } }

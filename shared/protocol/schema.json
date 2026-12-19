@@ -25,6 +25,15 @@
       },
       "required": ["type", "sdp"]
     },
+    "IceServer": {
+      "type": "object",
+      "properties": {
+        "urls": { "type": "array", "items": { "type": "string" } },
+        "username": { "type": "string" },
+        "credential": { "type": "string" }
+      },
+      "required": ["urls"]
+    },
     "IceCandidate": {
       "type": "object",
       "properties": {
@@ -58,6 +67,16 @@
       "type": "object",
       "properties": { "host": { "type": "boolean" }, "viewer": { "type": "boolean" } },
       "required": ["host", "viewer"]
+    },
+    "turn": {
+      "x-channel": "signal", "description": "DO → los dos: servidores ICE para la próxima conexión. relay=false: sin relevo TURN (reason: quota | usage-unavailable | error).",
+      "type": "object",
+      "properties": {
+        "iceServers": { "type": "array", "items": { "$ref": "#/$defs/IceServer" } },
+        "relay": { "type": "boolean" },
+        "reason": { "type": "string" }
+      },
+      "required": ["iceServers", "relay"]
     },
     "join": {
       "x-channel": "signal", "description": "Viewer → Host (por el DO): pide una oferta nueva.",

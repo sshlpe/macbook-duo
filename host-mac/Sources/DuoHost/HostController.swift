@@ -91,6 +91,8 @@ final class HostController: NSObject, NSMenuDelegate {
 
     // MARK: señalización y sesión
 
+    private var iceServers: [IceServer] = []
+
     private func handleSignal(_ msg: SignalMessage) {
         switch msg {
         case .join(let m):
@@ -100,6 +102,10 @@ final class HostController: NSObject, NSMenuDelegate {
             session?.close("bye: \(m.reason)")
         case .presence(let p):
             if !p.viewer, let s = session, !s.isAuthenticated { s.close("el viewer se fue") }
+        case .turn(let m):
+            // Llega justo antes del join: la próxima sesión los usa. Sin turn (servidor sin TURN), solo STUN.
+            iceServers = m.iceServers
+            duoLog(m.relay ? "relevo TURN disponible" : "sin relevo TURN (\(m.reason ?? "?")): solo conexión directa")
         default:
             session?.handle(msg)
         }
@@ -107,7 +113,7 @@ final class HostController: NSObject, NSMenuDelegate {
 
     private func startSession() {
         session?.close("reemplazada por una conexión nueva")
-        let s = Session(factory: factory, track: track, audioTrack: audioTrack, store: store, hostName: hostName)
+        let s = Session(factory: factory, track: track, audioTrack: audioTrack, store: store, hostName: hostName, iceServers: iceServers)
         s.onAudio = { [weak self] on in self?.audioDevice.enabled = on; duoLog("audio del Mac: \(on ? "activado" : "desactivado")") }
         s.sendSignal = { [weak self] m in self?.signaling.send(m) }
         s.pairingCode = { [weak self] in self?.pairingCode }

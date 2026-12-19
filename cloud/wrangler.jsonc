@@ -9,6 +9,8 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/signal"]
   },
+  // TURN (relevo) con tope por Mac: ver README → TURN. Sin los secretos, solo STUN.
+  "vars": { "TURN_MONTHLY_GB": "20" },
   "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
   // Límites por IP (docs/seguridad.md § Límites). namespace_id: cualquier número, único dentro de tu cuenta.
   "ratelimits": [

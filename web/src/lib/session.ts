@@ -20,6 +20,8 @@ export type Phase =
 
 export interface Stats {
   rttMs?: number; fps?: number; width?: number; height?: number; kbps?: number; route?: string; codec?: string;
+  /** Relevo TURN para esta conexión: disponible, o por qué no (tope del mes, sin configurar…). */
+  relay?: string;
   /** Receptor, por intervalo: espera en el jitter buffer y decode por cuadro (ms), cuadros descartados. */
   jitterMs?: number; decodeMs?: number; dropped?: number;
   /** Emisor (lo reporta el Mac): fps enviados, encode por cuadro, motivo de la limitación. */
@@ -42,6 +44,8 @@ export class Session {
   private input: RTCDataChannel | null = null;
   private motion: RTCDataChannel | null = null;
   private iceQueue: RTCIceCandidateInit[] = [];
+  /** Lo último que mandó el servidor (antes de cada oferta). null: servidor sin TURN, solo STUN. */
+  private turn: { iceServers: RTCIceServer[]; relay: boolean; reason?: string } | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private backoff = 1000;
   private stopped = true;
@@ -151,6 +155,9 @@ export class Session {
         }
         break;
       }
+      case "turn":
+        this.turn = { iceServers: msg.iceServers, relay: msg.relay, reason: msg.reason };
+        break;
       case "sdp":
         if (msg.sdp.type === "offer") await this.answer(msg.sdp.sdp);
         break;
@@ -197,7 +204,7 @@ export class Session {
   private async answer(sdp: string) {
     this.closePeer();
     this.setPhase({ kind: "negotiating" });
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] });
+    const pc = new RTCPeerConnection({ iceServers: this.turn?.iceServers ?? [{ urls: "stun:stun.cloudflare.com:3478" }] });
     this.pc = pc;
     this.iceQueue = [];
     this.control = pc.createDataChannel("control", { negotiated: true, id: CHANNELS.control.id, ordered: true });
@@ -217,6 +224,11 @@ export class Session {
       if (this.pc !== pc) return;
       if (pc.connectionState === "failed" || pc.connectionState === "closed") {
         this.closePeer();
+        // Sin relevo por el tope del mes, en una red que no deja conexión directa: reintentar no sirve.
+        if (pc.connectionState === "failed" && this.turn?.reason === "quota") {
+          this.setPhase({ kind: "error", message: "Esta red no permite conexión directa y usaste todo el relevo del mes. Prueba con otra red (otro wifi o datos móviles)." });
+          return;
+        }
         if (!this.stopped) { this.setPhase({ kind: "signaling" }); this.reconnectNow(); }
       }
     };
@@ -387,10 +399,14 @@ export class Session {
           const pair = report.get(r.selectedCandidatePairId);
           if (pair?.currentRoundTripTime != null) s.rttMs = pair.currentRoundTripTime * 1000;
           const local = pair && report.get(pair.localCandidateId);
-          if (local) s.route = local.candidateType === "relay" ? "relay" : local.candidateType === "host" ? "red local" : "internet directo";
+          const remote = pair && report.get(pair.remoteCandidateId);
+          if (local) s.route = local.candidateType === "relay" || remote?.candidateType === "relay" ? "relevo TURN (video limitado a 3 Mbps)"
+            : local.candidateType === "host" ? "red local" : "internet directo";
         }
       });
       s.tx = this.lastTx;
+      s.relay = !this.turn ? "no configurado en el servidor" : this.turn.relay ? "disponible"
+        : this.turn.reason === "quota" ? "usaste el tope del mes" : "no disponible ahora";
       this.onStats(s);
       // El Mac lo registra junto a sus números de encode: así se ve en un solo log dónde se va el tiempo.
       if (this.control?.readyState === "open") {

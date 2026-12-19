@@ -53,7 +53,14 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     /// Un rechazo es definitivo: después de pair.denied no se procesa nada más en esta sesión.
     private var denied = false
 
-    init(factory: RTCPeerConnectionFactory, track: RTCVideoTrack, audioTrack: RTCAudioTrack, store: Store, hostName: String) {
+    private let iceServers: [IceServer]
+    /// Por relevo TURN se paga cada GB: el video baja a este tope (y vuelve a maxMbps si la ruta pasa a directa).
+    private let relayMaxMbps = 3.0
+    private var relayed = false
+
+    init(factory: RTCPeerConnectionFactory, track: RTCVideoTrack, audioTrack: RTCAudioTrack, store: Store, hostName: String,
+         iceServers: [IceServer] = []) {
+        self.iceServers = iceServers
         self.factory = factory
         self.track = track
         self.audioTrack = audioTrack
@@ -66,7 +73,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     func start() {
         let rtc = RTCConfiguration()
         rtc.sdpSemantics = .unifiedPlan
-        rtc.iceServers = [RTCIceServer(urlStrings: ["stun:stun.cloudflare.com:3478"])]
+        rtc.iceServers = iceServers.isEmpty
+            ? [RTCIceServer(urlStrings: ["stun:stun.cloudflare.com:3478"])]
+            : iceServers.map { RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential) }
         rtc.continualGatheringPolicy = .gatherContinually
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         guard let pc = factory.peerConnection(with: rtc, constraints: constraints, delegate: self) else {
@@ -267,6 +276,15 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard let self else { return }
             var out: [String: NSObject]?
             for s in report.statistics.values where s.type == "outbound-rtp" && (s.values["kind"] as? String) == "video" { out = s.values }
+            let relayed = Self.isRelayed(report)
+            if relayed != self.relayed {
+                DispatchQueue.main.async {
+                    guard relayed != self.relayed else { return }
+                    self.relayed = relayed
+                    duoLog(relayed ? "ruta por relevo TURN: video limitado a \(Int(self.relayMaxMbps)) Mbps" : "ruta directa: video sin límite de relevo")
+                    self.applyEncodingParameters()
+                }
+            }
             guard let o = out else { return }
             func num(_ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
             let now = Date()
@@ -375,11 +393,23 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         return out
     }
 
+    /// La ruta elegida pasa por TURN si cualquiera de las dos puntas usa un candidato relay.
+    private static func isRelayed(_ report: RTCStatisticsReport) -> Bool {
+        let stats = report.statistics
+        guard let transport = stats.values.first(where: { $0.type == "transport" }),
+              let pairId = transport.values["selectedCandidatePairId"] as? String,
+              let pair = stats[pairId] else { return false }
+        return ["localCandidateId", "remoteCandidateId"].contains { key in
+            guard let id = pair.values[key] as? String else { return false }
+            return (stats[id]?.values["candidateType"] as? String) == "relay"
+        }
+    }
+
     private func applyEncodingParameters() {
         guard let sender = transceiver?.sender else { return }
         let p = sender.parameters
         if let e = p.encodings.first {
-            e.maxBitrateBps = NSNumber(value: Int(maxMbps * 1e6))
+            e.maxBitrateBps = NSNumber(value: Int((relayed ? min(maxMbps, relayMaxMbps) : maxMbps) * 1e6))
             e.maxFramerate = NSNumber(value: fps)
         }
         p.degradationPreference = NSNumber(value: RTCDegradationPreference.maintainResolution.rawValue)

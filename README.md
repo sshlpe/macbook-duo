@@ -39,6 +39,22 @@ Si es tu primer Worker, Wrangler te pide elegir un subdominio de `workers.dev`. 
 
 En el iPhone Duo, los modos por postura (laptop, libro, tablet) usan dos APIs que Safari trae detrás de flags: Ajustes → Apps → Safari → Avanzado → Feature Flags → activa las de **Device Posture** y **Viewport Segments**. Sin ellas funciona en modo tablet.
 
+**4. Opcional: relevo TURN.** Sin TURN, la conexión es directa entre el Mac y el teléfono, y funciona en la mayoría de las redes (wifi de casa, datos móviles). En redes que la bloquean (algunas wifi de oficinas, hoteles o universidades), el video tiene que pasar por un relevo. Cloudflare Realtime TURN cuesta $0,05/GB con 1.000 GB gratis al mes; el Worker pone un tope por Mac (`TURN_MONTHLY_GB` en `cloud/wrangler.jsonc`, 20 por defecto) y por relevo el video baja a 3 Mbps.
+
+1. En el panel de Cloudflare: **Realtime → TURN Server → Create**. Anota el **Key ID** y el **secreto** (se muestra una sola vez).
+2. **My Profile → API Tokens → Create Token → Custom**, con el permiso **Account → Account Analytics → Read**. Sirve para medir el uso por Mac.
+3. Carga los cuatro secretos (cada comando te pide el valor):
+
+```sh
+cd cloud
+npx wrangler secret put TURN_KEY_ID
+npx wrangler secret put TURN_KEY_API_TOKEN
+npx wrangler secret put CF_ACCOUNT_ID        # el Account ID que aparece en el panel de Workers
+npx wrangler secret put CF_ANALYTICS_TOKEN
+```
+
+En la app, *Ajustes → Detalles de conexión → Relevo* muestra si está disponible.
+
 **Desarrollo:** `cd cloud && npx wrangler dev` levanta el Worker local y `DUO_SERVER=http://127.0.0.1:8787 make -C host-mac run` corre la app del Mac contra él sin tocar su configuración. Más en [host-mac/README.md](host-mac/README.md).
 
 ## Prioridades de producto

@@ -54,6 +54,17 @@ public struct SessionDescription: Codable, Equatable, Sendable {
     }
 }
 
+public struct IceServer: Codable, Equatable, Sendable {
+    public var urls: [String]
+    public var username: String?
+    public var credential: String?
+    public init(urls: [String], username: String? = nil, credential: String? = nil) {
+        self.urls = urls
+        self.username = username
+        self.credential = credential
+    }
+}
+
 public struct IceCandidate: Codable, Equatable, Sendable {
     public var candidate: String
     public var sdpMid: String?
@@ -106,6 +117,20 @@ public struct Presence: Codable, Equatable, Sendable {
     public init(host: Bool, viewer: Bool) {
         self.host = host
         self.viewer = viewer
+    }
+}
+
+/// DO → los dos: servidores ICE para la próxima conexión. relay=false: sin relevo TURN (reason: quota | usage-unavailable | error).
+public struct Turn: Codable, Equatable, Sendable {
+    public static let type = "turn"
+    public var t: String = "turn"
+    public var iceServers: [IceServer]
+    public var relay: Bool
+    public var reason: String?
+    public init(iceServers: [IceServer], relay: Bool, reason: String? = nil) {
+        self.iceServers = iceServers
+        self.relay = relay
+        self.reason = reason
     }
 }
 
@@ -579,6 +604,7 @@ public struct ReleaseAll: Codable, Equatable, Sendable {
 
 public enum SignalMessage: Codable, Equatable, Sendable {
     case presence(Presence)
+    case turn(Turn)
     case join(Join)
     case sdp(Sdp)
     case ice(Ice)
@@ -590,6 +616,7 @@ public enum SignalMessage: Codable, Equatable, Sendable {
         let t = try decoder.container(keyedBy: MessageTypeKey.self).decode(String.self, forKey: .t)
         switch t {
         case "presence": self = .presence(try Presence(from: decoder))
+        case "turn": self = .turn(try Turn(from: decoder))
         case "join": self = .join(try Join(from: decoder))
         case "sdp": self = .sdp(try Sdp(from: decoder))
         case "ice": self = .ice(try Ice(from: decoder))
@@ -601,6 +628,7 @@ public enum SignalMessage: Codable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         switch self {
         case .presence(let m): try m.encode(to: encoder)
+        case .turn(let m): try m.encode(to: encoder)
         case .join(let m): try m.encode(to: encoder)
         case .sdp(let m): try m.encode(to: encoder)
         case .ice(let m): try m.encode(to: encoder)

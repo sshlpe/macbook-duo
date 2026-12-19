@@ -43,6 +43,12 @@ export interface SessionDescription {
   sdp: string;
 }
 
+export interface IceServer {
+  urls: string[];
+  username?: string;
+  credential?: string;
+}
+
 export interface IceCandidate {
   candidate: string;
   sdpMid?: string;
@@ -69,6 +75,14 @@ export interface Presence {
   t: "presence";
   host: boolean;
   viewer: boolean;
+}
+
+/** DO → los dos: servidores ICE para la próxima conexión. relay=false: sin relevo TURN (reason: quota | usage-unavailable | error). */
+export interface Turn {
+  t: "turn";
+  iceServers: IceServer[];
+  relay: boolean;
+  reason?: string;
 }
 
 /** Viewer → Host (por el DO): pide una oferta nueva. */
@@ -303,8 +317,8 @@ export interface ReleaseAll {
   t: "release.all";
 }
 
-export type SignalMessage = Presence | Join | Sdp | Ice | Bye;
-export const SIGNAL_TYPES = ["presence","join","sdp","ice","bye"] as const;
+export type SignalMessage = Presence | Turn | Join | Sdp | Ice | Bye;
+export const SIGNAL_TYPES = ["presence","turn","join","sdp","ice","bye"] as const;
 export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
 export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
 export type InputMessage = PointerSync | Button | Key | TextInsert | Shortcut | SysKey | Gesture | Action | ReleaseAll;
