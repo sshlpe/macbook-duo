@@ -13,6 +13,7 @@ import (
 
 	"github.com/sshlpe/macbook-duo/host-win/internal/host"
 	"github.com/sshlpe/macbook-duo/host-win/internal/logx"
+	"github.com/sshlpe/macbook-duo/host-win/internal/platform"
 )
 
 const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
@@ -35,6 +36,7 @@ func onReady(c *host.Controller, pair bool, logPath string) {
 	mDisc.Disable()
 	systray.AddSeparator()
 	mStart := systray.AddMenuItemCheckbox("Abrir al iniciar Windows", "", autostartEnabled())
+	mServer := systray.AddMenuItem("Cambiar servidor…", c.Server.Host)
 	mUpdate := systray.AddMenuItem("Buscar actualizaciones", "")
 	mLog := systray.AddMenuItem("Abrir el registro (log)", "Para enviarlo si algo falla")
 	mForget := systray.AddMenuItem("Olvidar los teléfonos emparejados", "Habrá que volver a emparejar")
@@ -94,6 +96,8 @@ func onReady(c *host.Controller, pair bool, logPath string) {
 				} else {
 					mStart.Uncheck()
 				}
+			case <-mServer.ClickedCh:
+				go changeServer(c)
 			case <-mLog.ClickedCh:
 				_ = exec.Command("notepad.exe", logPath).Start()
 			case <-mForget.ClickedCh:
@@ -204,3 +208,35 @@ func fatal(format string, args ...any) {
 // Aplicación de ventana (-H windowsgui): no hay consola.
 func consoleLog() bool     { return false }
 func platformName() string { return "Windows" }
+
+// changeServer pide otra URL en el navegador, la guarda y reinicia Tinybook con ella. Los teléfonos ya
+// emparejados apuntan al servidor anterior: con otro servidor hay que volver a emparejarlos.
+var changingServer sync.Mutex
+
+func changeServer(c *host.Controller) {
+	if !changingServer.TryLock() {
+		return
+	}
+	defer changingServer.Unlock()
+	u, err := host.AskServer(c.Server.String(), platform.OpenURL, 15*time.Minute)
+	if err != nil {
+		logx.Printf("cambiar servidor: %v", err)
+		return
+	}
+	if u.String() == c.Server.String() {
+		return
+	}
+	if err := c.Store.SetServer(u.String()); err != nil {
+		messageBox("No se pudo guardar el servidor: "+err.Error(), windows.MB_OK|windows.MB_ICONERROR)
+		return
+	}
+	logx.Printf("servidor cambiado a %s; reiniciando", u)
+	exe, err := os.Executable()
+	if err == nil {
+		err = exec.Command(exe, "-restarted").Start()
+	}
+	if err != nil {
+		messageBox("Servidor guardado. Vuelve a abrir Tinybook para usarlo.", windows.MB_OK|windows.MB_ICONINFORMATION)
+	}
+	systray.Quit()
+}

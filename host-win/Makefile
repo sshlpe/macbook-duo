@@ -1,6 +1,8 @@
 .PHONY: windows release publish test clean
 VERSION ?= 0.1.0
-SERVER ?= https://macbook-duo.seba98-lepe.workers.dev
+# Sin SERVER, el .exe pregunta la URL del Worker la primera vez (así salen los releases públicos).
+# Para una copia de prueba propia: make windows SERVER=https://…workers.dev
+SERVER ?=
 LDFLAGS = -s -w -H windowsgui -X main.version=$(VERSION) -X main.defaultServer=$(SERVER)
 
 # El .exe para Windows (x64), compilado desde el Mac sin toolchain de C: dist/Tinybook.exe
@@ -10,6 +12,7 @@ windows:
 # El .exe más su firma de actualización (dist/Tinybook.exe.sig). Necesita la clave privada
 # (~/Library/Application Support/Tinybook/win-update.key, o TINYBOOK_WIN_KEY): ver cmd/signrelease.
 # Siempre recompila: un exe viejo en dist/ podría ser de otra versión.
+release: SERVER =
 release: windows
 	go run ./cmd/signrelease -version $(VERSION) dist/Tinybook.exe
 

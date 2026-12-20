@@ -3,7 +3,8 @@
 El mismo host que `host-mac/`, para Windows. Habla el mismo protocolo (`docs/protocolo.md`) contra el mismo Worker, así que la PWA no cambia. Para instalarlo, ver [docs/instalar-windows.md](../docs/instalar-windows.md).
 
 ```
-make windows   # dist/Tinybook.exe (x64), compilado desde el Mac: sin cgo ni toolchain de C
+make windows   # dist/Tinybook.exe (x64), compilado desde el Mac: sin cgo ni toolchain de C. Sin servidor: lo pide al abrirse
+make windows SERVER=https://…workers.dev   # copia propia con el servidor ya puesto
 make test      # pruebas en el Mac (brew install openh264 ffmpeg)
 go run ./cmd/tinybook -server https://… -pair   # el host completo en el Mac, con un patrón de prueba
 ```
@@ -17,6 +18,10 @@ make publish VERSION=0.2.0   # compila, firma y crea el release "win-v0.2.0" en 
 - Cada release de Windows lleva el tag `win-v<versión>` y se publica con `--latest=false`, así el "latest" del repo sigue siendo el del Mac (lo que lee su actualizador). El de Windows lista los releases y toma el `win-v` más nuevo que traiga `Tinybook.exe` y `Tinybook.exe.sig`.
 - **La firma:** Ed25519 sobre `tinybook-win-update-v1|<versión>|<sha256 del exe>`. La clave pública va compilada (`internal/update.PublicKey`). La privada está en `~/Library/Application Support/Tinybook/win-update.key`. **Respáldala junto al .p12 del Mac:** si se pierde, las copias instaladas dejan de aceptar actualizaciones y hay que reinstalar a mano con una clave nueva.
 - **En el PC:** revisa una vez al día y desde el menú. Pregunta Sí (actualizar) / No (más tarde) / Cancelar (saltar esta versión). Nunca pregunta solo con un teléfono conectado; en ese caso la versión queda ofrecida en el menú. Baja el exe sin la marca de internet (no vuelve a aparecer SmartScreen), lo verifica, renombra el actual a `.old`, pone el nuevo y lo abre (`-updated <versión>`). El nuevo espera a que el viejo suelte el mutex y borra el `.old`. Si algo falla, deja todo como estaba y ofrece la página de descargas.
+
+## Servidor
+
+El .exe público no trae servidor: el repo es público y cualquiera que lo bajara usaría tu Worker (y su tope de TURN, que es por sala). La primera vez se abre una página local (127.0.0.1, ruta aleatoria, como la del QR) que pide la URL, comprueba que responda un servidor de Tinybook y la guarda. *Cambiar servidor…* en el menú hace lo mismo y reinicia. El orden de precedencia es `-server` > `DUO_SERVER` > el guardado > el compilado.
 
 ## Piezas
 

@@ -6,11 +6,10 @@ package main
 
 import (
 	"flag"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
+	"time"
 
 	"github.com/sshlpe/macbook-duo/host-win/internal/h264"
 	"github.com/sshlpe/macbook-duo/host-win/internal/host"
@@ -26,30 +25,12 @@ var defaultServer = ""
 // version se fija al compilar.
 var version = "dev"
 
-func parseServer(raw string) (*url.URL, error) {
-	s := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if s == "" {
-		return nil, fmt.Errorf("falta la URL del servidor")
-	}
-	if !strings.Contains(s, "://") {
-		s = "https://" + s
-	}
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("URL inválida: %q", raw)
-	}
-	local := u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost"
-	if u.Scheme != "https" && !local {
-		return nil, fmt.Errorf("el servidor tiene que ser https: %q", raw)
-	}
-	return u, nil
-}
-
 func main() {
 	serverFlag := flag.String("server", "", "URL del Worker (https://…workers.dev)")
 	pair := flag.Bool("pair", false, "abrir la página de emparejamiento al arrancar")
 	selftest := flag.Bool("selftest", false, "probar captura y encoder, escribir el resultado en el log y salir")
 	updated := flag.String("updated", "", "uso interno: la versión que se acaba de instalar")
+	restarted := flag.Bool("restarted", false, "uso interno: reinicio tras cambiar el servidor")
 	flag.Parse()
 
 	dataDir := store.Dir()
@@ -82,12 +63,6 @@ func main() {
 		return
 	}
 
-	// Recién actualizado: la versión vieja todavía se está cerrando; se la espera.
-	if !singleInstance(*updated != "") {
-		logx.Printf("ya hay otro Tinybook corriendo")
-		return
-	}
-
 	st, err := store.Open()
 	if err != nil {
 		fatal("%v", err)
@@ -98,12 +73,26 @@ func main() {
 			raw = cand
 		}
 	}
-	server, err := parseServer(raw)
-	if err != nil {
+	var server *url.URL
+	if raw == "" {
+		// Primera vez (el .exe público no trae servidor): se pide en el navegador. Va antes del candado de una
+		// sola instancia, para que si se cierra la pestaña y se vuelve a abrir el .exe, salga otra página.
+		logx.Printf("sin servidor configurado: se pide en el navegador")
+		if server, err = host.AskServer("", platform.OpenURL, 15*time.Minute); err != nil {
+			fatal("Tinybook necesita la URL de tu servidor para funcionar (%v). Vuelve a abrirlo para escribirla.", err)
+		}
+	} else if server, err = host.ParseServer(raw); err != nil {
 		fatal("Servidor: %v", err)
 	}
-	if *serverFlag != "" {
+	if server.String() != st.Server() && (raw == "" || *serverFlag != "") {
 		_ = st.SetServer(server.String())
+		logx.Printf("servidor guardado: %s", server)
+	}
+
+	// Recién actualizado o reiniciado: la instancia vieja todavía se está cerrando; se la espera.
+	if !singleInstance(*updated != "" || *restarted) {
+		logx.Printf("ya hay otro Tinybook corriendo")
+		return
 	}
 
 	c := host.NewController(server, st)
