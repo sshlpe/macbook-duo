@@ -111,24 +111,23 @@ final class SystemAudioDevice: NSObject, RTCAudioDevice {
         for i in 0..<frames * ch { peak = max(peak, pcm[i] == .min ? .max : abs(pcm[i])) }
         diag.peak = max(diag.peak, peak)
 
-        // En trozos de 10 ms (inputIOBufferDuration): ScreenCaptureKit entrega 20 ms (960 muestras) y el ADM de
-        // WebRTC se quedaba solo con los primeros 10 ms de cada entrega. Salían 25 paquetes/s en vez de 50, sin
-        // ninguno perdido en la red, y el teléfono inventaba la mitad del sonido (cortes, ruido, aceleración).
-        let chunk = Int(Self.rate * inputIOBufferDuration)
-        pcm.withUnsafeMutableBytes { bytes in
-            var off = 0
-            while off < frames {
-                let n = min(chunk, frames - off)
-                var out = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
-                    mNumberChannels: UInt32(ch), mDataByteSize: UInt32(n * ch * 2), mData: bytes.baseAddress! + off * ch * 2))
-                var flags = AudioUnitRenderActionFlags()
-                var ts = AudioTimeStamp()
-                ts.mSampleTime = sampleTime
-                ts.mFlags = .sampleTimeValid
-                _ = delegate.deliverRecordedData(&flags, &ts, 1, UInt32(n), &out, nil, nil)
-                sampleTime += Double(n)
-                off += n
+        // Por el renderBlock, no por inputData: con inputData el ADM de WebRTC (objc_audio_device.mm,
+        // OnDeliverRecordedData) toma num_frames como cantidad de int16, y en estéreo eso es la mitad del bloque.
+        // Al encoder llegaban 0,50 s de audio por segundo: el teléfono inventaba la mitad (cortes, ruido, apuro).
+        // Con renderBlock el ADM arma su búfer de frames × canales y aquí solo se copia.
+        pcm.withUnsafeBytes { src in
+            var flags = AudioUnitRenderActionFlags()
+            var ts = AudioTimeStamp()
+            ts.mSampleTime = sampleTime
+            ts.mFlags = .sampleTimeValid
+            _ = delegate.deliverRecordedData(&flags, &ts, 1, UInt32(frames), nil, nil) { _, _, _, frameCount, abl, _ in
+                let dst = UnsafeMutableAudioBufferListPointer(abl)
+                guard let buf = dst.first, let out = buf.mData else { return -1 }
+                let bytes = min(Int(buf.mDataByteSize), Int(frameCount) * ch * 2, src.count)
+                out.copyMemory(from: src.baseAddress!, byteCount: bytes)
+                return noErr
             }
         }
+        sampleTime += Double(frames)
     }
 }
