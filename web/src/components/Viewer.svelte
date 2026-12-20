@@ -838,7 +838,7 @@
       {#if displayPref === "virtual"}
         <div class="seg-label">Tamaño de la interfaz del Mac</div>
         <div class="seg">
-          {#each [[0.65, "Más espacio"], [0.8, "Normal"], [1, "Grande"]] as [v, name] (v)}
+          {#each [[0.65, "Más espacio"], [0.8, "Normal"], [0.9, "Grande"], [1, "Muy grande"]] as [v, name] (v)}
             <button class:on={uiScale === v} onclick={() => (uiScale = v as number)}>{name}</button>
           {/each}
         </div>
