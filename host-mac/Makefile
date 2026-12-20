@@ -1,4 +1,6 @@
-.PHONY: build app run install latency clean
+.PHONY: build app run install release publish latency clean
+DUO_VERSION ?= 0.1.0
+export DUO_VERSION
 build:
 	swift build -c release
 # La app de barra de menú, firmada, en build.noindex/MacBook Duo.app
@@ -11,6 +13,13 @@ install: app
 	-osascript -e 'tell application id "dev.macbookduo.host" to quit' 2>/dev/null; sleep 1
 	mkdir -p ~/Applications && rm -rf ~/Applications/"MacBook Duo.app" && ditto "build.noindex/MacBook Duo.app" ~/Applications/"MacBook Duo.app"
 	open ~/Applications/"MacBook Duo.app"
+# DMG para GitHub Releases, firmado con el certificado propio (sin Developer ID): dist/Tinybook-<versión>.dmg
+release:
+	./scripts/release.sh
+# Sube el DMG como release v<versión> (necesita gh con sesión iniciada)
+publish:
+	test -f dist/Tinybook-$(DUO_VERSION).dmg || $(MAKE) release
+	gh release create v$(DUO_VERSION) dist/Tinybook-$(DUO_VERSION).dmg --title "Tinybook $(DUO_VERSION)" --notes-file ../docs/instalar-mac.md
 # Emisor del spike de latencia (spikes/README.md §3b)
 latency:
 	swift run -c release DuoLatency $(ARGS)

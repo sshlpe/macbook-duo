@@ -15,7 +15,11 @@ make app       # arma y firma build.noindex/MacBook Duo.app
 make install   # la copia a ~/Applications y la abre
 make run       # la corre con los logs en la terminal
 make latency ARGS="--load scroll"
+make release   # arma dist/Tinybook-<versión>.dmg (exige el certificado; DUO_VERSION=0.2.0 para otra versión)
+make publish   # lo sube como release v<versión> a GitHub (necesita gh)
 ```
+
+Instalar desde el DMG, sin compilar: [docs/instalar-mac.md](../docs/instalar-mac.md). El DMG no lleva Developer ID ni notarización: la primera vez se abre con *Abrir de todas formas*. Va firmado con el certificado de abajo, nunca ad-hoc, porque con ad-hoc macOS olvidaría los permisos en cada actualización. Si el certificado cambia, todos tienen que volver a darlos una vez, así que guarda una copia exportada (.p12).
 
 La primera vez, macOS pide el permiso de **Grabación de pantalla** (y desde E2, **Accesibilidad**). El menú **Permisos** muestra el estado y abre los Ajustes.
 

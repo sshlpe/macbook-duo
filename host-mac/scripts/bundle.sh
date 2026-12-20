@@ -15,7 +15,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resourc
 cp "$BIN/DuoHost" "$APP/Contents/MacOS/DuoHost"
 ditto "$BIN/WebRTC.framework" "$APP/Contents/Frameworks/WebRTC.framework"
 
-VERSION="0.1.0"
+VERSION="${DUO_VERSION:-0.1.0}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -41,6 +41,10 @@ PLIST
 HASH="$(security find-identity -p codesigning | grep "\"$IDENTITY\"" | head -1 | awk '{print $2}')"
 if [ -n "$HASH" ]; then
   SIGN="$HASH"
+elif [ "${DUO_REQUIRE_CERT:-0}" = 1 ]; then
+  # Un release firmado ad-hoc haría perder Grabación de pantalla y Accesibilidad en cada actualización.
+  echo "error: no existe el certificado \"$IDENTITY\" y este build lo exige (ver host-mac/README.md)." >&2
+  exit 1
 else
   SIGN="-"
   echo "aviso: no existe el certificado \"$IDENTITY\"; firmo ad-hoc (macOS pedirá los permisos de nuevo en cada build)."
