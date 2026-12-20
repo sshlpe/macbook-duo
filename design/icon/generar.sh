@@ -37,4 +37,7 @@ iconutil -c icns "$T/AppIcon.iconset" -o "$ROOT/host-mac/Resources/AppIcon.icns"
 # Windows: máscara blanca de 32 px; icons.go la tiñe con el color de cada estado.
 magick "$T/tray.png" -trim +repage -resize 30x30 -background none -gravity center -extent 32x32 \
   "$ROOT/host-win/cmd/tinybook/tray.png"
-echo "listo: web/public, host-mac/Resources/AppIcon.icns, host-win/cmd/tinybook/tray.png"
+# Barra de menú del Mac: la misma silueta en negro (imagen plantilla: macOS la pinta según el tema). 36 px = 18 pt @2x.
+magick "$T/tray.png" -trim +repage -resize 34x34 -background none -gravity center -extent 36x36 \
+  -channel RGB -evaluate set 0 +channel "$ROOT/host-mac/Resources/MenuIcon.png"
+echo "listo: web/public, host-mac/Resources (AppIcon.icns, MenuIcon.png), host-win/cmd/tinybook/tray.png"

@@ -458,11 +458,31 @@ final class HostController: NSObject, NSMenuDelegate {
 
     private func updateIcon() {
         let connected = session?.isAuthenticated == true
-        let name = connected ? "iphone.gen3.radiowaves.left.and.right" : "iphone.gen3"
-        let img = NSImage(systemSymbolName: name, accessibilityDescription: "Tinybook")
-        img?.isTemplate = !connected
-        statusItem.button?.image = connected ? img?.withSymbolConfiguration(.init(paletteColors: [.systemGreen])) : img
+        statusItem.button?.image = connected ? Self.menuIconConnected : Self.menuIcon
         statusItem.button?.appearsDisabled = !(signaling?.connected ?? false) && !connected
+    }
+
+    /// La silueta del ícono de Tinybook (Resources/MenuIcon.png, de design/icon/generar.sh) como plantilla, para que
+    /// macOS la pinte según el tema; con un teléfono conectado va en verde. Sin el archivo (swift run) usa un símbolo.
+    private static let menuIcon: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "MenuIcon", withExtension: "png"), let img = NSImage(contentsOf: url) else {
+            return NSImage(systemSymbolName: "laptopcomputer", accessibilityDescription: "Tinybook")
+        }
+        img.size = NSSize(width: 18, height: 18)
+        img.isTemplate = true
+        img.accessibilityDescription = "Tinybook"
+        return img
+    }()
+
+    private static let menuIconConnected: NSImage? = menuIcon.map { mask in
+        let img = NSImage(size: mask.size, flipped: false) { rect in
+            mask.draw(in: rect)
+            NSColor.systemGreen.set()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        img.accessibilityDescription = "Tinybook: conectado"
+        return img
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -470,7 +490,7 @@ final class HostController: NSObject, NSMenuDelegate {
         let status: String
         if case .authenticated(let n)? = session?.state { status = "Conectado: \(n)" }
         else if session?.state == .authenticating || session?.state == .negotiating { status = "Conectando…" }
-        else { status = signaling.connected ? "Esperando al Duo" : "Sin conexión con el servidor" }
+        else { status = signaling.connected ? "Listo, esperando al teléfono" : "Sin conexión con el servidor" }
         menu.addItem(disabled(status))
         if session?.isAuthenticated == true, !displaySummary.isEmpty { menu.addItem(disabled(displaySummary)) }
 
@@ -478,7 +498,7 @@ final class HostController: NSObject, NSMenuDelegate {
             menu.addItem(item("Desconectar", #selector(disconnect)))
         }
         menu.addItem(.separator())
-        menu.addItem(item("Emparejar dispositivo…", #selector(pair)))
+        menu.addItem(item("Emparejar un teléfono…", #selector(pair)))
 
         let devices = NSMenuItem(title: "Dispositivos", action: nil, keyEquivalent: "")
         let sub = NSMenu()
@@ -504,14 +524,14 @@ final class HostController: NSObject, NSMenuDelegate {
         let screen = CGPreflightScreenCaptureAccess()
         let ax = AXIsProcessTrusted()
         pm.addItem(item("Grabación de pantalla: \(screen ? "concedido ✓" : "falta — abrir Ajustes")", #selector(openScreenSettings)))
-        pm.addItem(item("Accesibilidad: \(ax ? "concedido ✓" : "falta — abrir Ajustes") (necesario desde E2)", #selector(openAXSettings)))
+        pm.addItem(item("Accesibilidad: \(ax ? "concedido ✓" : "falta — abrir Ajustes")", #selector(openAXSettings)))
         perms.submenu = pm
         menu.addItem(perms)
 
         let login = item("Abrir al iniciar sesión", #selector(toggleLoginItem))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
-        menu.addItem(item("Abrir la app web", #selector(openWeb)))
+        menu.addItem(item("Instalar en otro computador…", #selector(openDownloads)))
         menu.addItem(item("Cambiar servidor…", #selector(changeServer)))
         menu.addItem(.separator())
         if let s = updater.status { menu.addItem(disabled(s)) }
@@ -618,7 +638,16 @@ final class HostController: NSObject, NSMenuDelegate {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
-    @objc private func openWeb() { NSWorkspace.shared.open(server) }
+    /// La página de descargas del servidor, con el código de invitación en el fragmento (no llega al servidor) si este
+    /// Mac lo tiene: así sale el enlace para mandarle a otra persona o abrir en otro computador.
+    @objc private func openDownloads() {
+        var s = server.absoluteString
+        if s.hasSuffix("/") { s.removeLast() }
+        s += "/descargar"
+        let invite = ServerSetting.invite
+        if !invite.isEmpty { s += "#invite=" + (invite.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "") }
+        if let u = URL(string: s) { NSWorkspace.shared.open(u) }
+    }
 
     /// Otro Worker = otra sala de señalización: se guarda y se reinicia la app para empezar limpio.
     @objc private func changeServer() {

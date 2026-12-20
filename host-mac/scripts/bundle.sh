@@ -14,7 +14,7 @@ rm -rf "$APP" "build.noindex/MacBook Duo.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 cp "$BIN/DuoHost" "$APP/Contents/MacOS/DuoHost"
 ditto "$BIN/WebRTC.framework" "$APP/Contents/Frameworks/WebRTC.framework"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"   # sale de design/icon/generar.sh
+cp Resources/AppIcon.icns Resources/MenuIcon.png "$APP/Contents/Resources/"   # salen de design/icon/generar.sh
 
 VERSION="${DUO_VERSION:-0.2.1}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
