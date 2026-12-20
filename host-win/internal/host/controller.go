@@ -62,6 +62,7 @@ func (c *Controller) Start() {
 	sc := &signal.Client{
 		Server:   c.Server,
 		Identity: c.Store.Identity(),
+		Invite:   c.Store.Invite(),
 		OnMessage: func(m proto.Message) {
 			c.Loop.Post(func() { c.onSignal(m) })
 		},

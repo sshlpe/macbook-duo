@@ -21,6 +21,26 @@ interface Env extends TurnEnv {
   /** Rate Limiting de Workers (wrangler.jsonc). Opcionales: sin ellos (otro despliegue, tests) no se aplican. */
   SIGNAL_PER_IP?: RateLimit;
   NEW_ROOM_PER_IP?: RateLimit;
+  /** Código de invitación (secreto: wrangler secret put INVITE_CODE). Con él, registrar un computador nuevo lo exige
+   *  (cabecera X-Duo-Invite); los ya registrados no cambian. Sin él, cualquiera con la URL puede registrar uno. */
+  INVITE_CODE?: string;
+}
+
+/** Mayúsculas, sin espacios ni guiones: "abcd-efgh" = "ABCD EFGH". */
+function normalizeInvite(s: string): string {
+  return s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+/** ¿Este registro trae el código correcto? Sin INVITE_CODE configurado, siempre sí. Comparación en tiempo constante. */
+async function inviteOk(env: Env, offered: string | null): Promise<boolean> {
+  const want = normalizeInvite(env.INVITE_CODE ?? "");
+  if (!want) return true;
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(want)),
+    crypto.subtle.digest("SHA-256", enc.encode(normalizeInvite(offered ?? ""))),
+  ]);
+  return crypto.subtle.timingSafeEqual(a, b);
 }
 
 type Role = "host" | "viewer";
@@ -61,6 +81,7 @@ function text(status: number, body: string): Response {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
+    if (url.pathname === "/invite") return checkInvite(req, env);
     if (url.pathname !== "/signal") return env.ASSETS.fetch(req);
 
     const p = url.searchParams;
@@ -83,6 +104,21 @@ export default {
     return env.ROOM.get(env.ROOM.idFromName(mac)).fetch(req);
   },
 } satisfies ExportedHandler<Env>;
+
+/** POST /invite (cabecera X-Duo-Invite): para que la app compruebe el código al configurarse, antes de registrarse.
+ *  { required, ok }. Comparte el límite de registros nuevos por IP: no sirve para adivinar el código más rápido. */
+async function checkInvite(req: Request, env: Env): Promise<Response> {
+  if (req.method !== "POST") return text(405, "usa POST");
+  const required = normalizeInvite(env.INVITE_CODE ?? "") !== "";
+  const ip = req.headers.get("CF-Connecting-IP") ?? "local";
+  if (required && env.NEW_ROOM_PER_IP && !(await env.NEW_ROOM_PER_IP.limit({ key: ip })).success) {
+    return text(429, "demasiados intentos; espera un minuto");
+  }
+  const ok = await inviteOk(env, req.headers.get("X-Duo-Invite"));
+  return new Response(JSON.stringify({ required, ok }), {
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
 
 /** Contadores en memoria: se pierden al hibernar, y está bien, porque un DO hibernado no está gastando. */
 interface Usage { windowStart: number; msgs: number; bytes: number }
@@ -117,6 +153,8 @@ export class Room extends DurableObject<Env> {
       if (this.env.NEW_ROOM_PER_IP && !(await this.env.NEW_ROOM_PER_IP.limit({ key: ip })).success) {
         return text(429, "demasiados Macs nuevos desde esta red; espera un minuto");
       }
+      // Después del límite: cada intento con un código equivocado gasta uno de los registros del minuto.
+      if (!(await inviteOk(this.env, req.headers.get("X-Duo-Invite")))) return text(403, "código de invitación inválido");
       key = offered;
     } else if (role === "host" && offered && offered !== stored) {
       return text(409, "este Mac ya tiene otra clave; regenera el Mac (macId nuevo)");

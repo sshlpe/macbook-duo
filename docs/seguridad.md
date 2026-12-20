@@ -41,6 +41,7 @@ El Mac Host **da control total del Mac** a quien conecte, así que la seguridad 
 ## Cloudflare
 
 - `/signal` exige `sig = HMAC-SHA256(signalKey, "macId|role|ts")` con una ventana de ±60 s, donde `signalKey = HKDF-SHA256(roomSecret, salt vacío, info "duo-signal-v1")`. El DO la recibe del Host en su primer registro por la cabecera `X-Duo-Signal-Key` (TOFU) y nunca ve `roomSecret`. Un host que después presente otra clave recibe 409: para cambiar de clave, el Mac regenera su identidad (`macId` nuevo).
+- **Código de invitación** (`INVITE_CODE`, secreto opcional). La URL del Worker no es secreta, así que con el código configurado el primer registro de una sala exige `X-Duo-Invite`; si no lo trae o no coincide, responde 403. Las salas ya registradas, y los teléfonos, no lo necesitan. El código se normaliza (mayúsculas, sin espacios ni guiones) y se compara en tiempo constante. Los intentos van después del límite de salas nuevas por IP (5/min), igual que `POST /invite`, que usan las apps para validarlo al configurarse, así que adivinarlo por fuerza bruta no es práctico. No protege el acceso a los computadores (eso lo hacen el pairing y las firmas); protege el Worker y su cupo de TURN.
 - **Límites contra abuso.** No hay cuentas, así que cualquiera puede crear su propia sala; sin límites, dos sockets propios en una sala convierten el Worker en un túnel de datos gratis para el atacante y pagado por quien lo hospeda. La señalización real son ~25 mensajes y ~15 KB por conexión, así que los topes no tocan el uso legítimo:
 
   | Límite | Valor | Al pasarlo |

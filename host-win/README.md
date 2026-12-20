@@ -22,7 +22,7 @@ make publish VERSION=0.2.0   # compila, firma y crea el release "win-v0.2.0" en 
 
 ## Servidor
 
-El .exe público no trae servidor: el repo es público y cualquiera que lo bajara usaría tu Worker (y su tope de TURN, que es por sala). La primera vez se abre una página local (127.0.0.1, ruta aleatoria, como la del QR) que pide la URL, comprueba que responda un servidor de Tinybook y la guarda. *Cambiar servidor…* en el menú hace lo mismo y reinicia. El orden de precedencia es `-server` > `DUO_SERVER` > el guardado > el compilado.
+El .exe público no trae servidor: el repo es público y cualquiera que lo bajara usaría tu Worker (y su tope de TURN, que es por sala). La primera vez se abre una página local (127.0.0.1, ruta aleatoria, como la del QR) que pide la URL y el código de invitación. Comprueba que responda un servidor de Tinybook, valida el código con `POST /invite` y guarda los dos. El código viaja en `X-Duo-Invite` y solo cuenta en el primer registro de la sala (ver seguridad.md). *Cambiar servidor…* en el menú hace lo mismo y reinicia. El orden de precedencia es `-server` > `DUO_SERVER` > el guardado > el compilado.
 
 ## Piezas
 

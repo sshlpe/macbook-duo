@@ -34,9 +34,24 @@ function check(name, cond, extra = "") {
   if (!cond) failures++;
 }
 
-const hostHeaders = { "X-Duo-Signal-Key": b64url(signalKey) };
+let r;
+// Con DUO_INVITE (el INVITE_CODE con que corre el Worker), se prueba también el código de invitación.
+const invite = process.env.DUO_INVITE;
+const hostHeaders = { "X-Duo-Signal-Key": b64url(signalKey), ...(invite ? { "X-Duo-Invite": invite } : {}) };
 
-let r = await open(url("viewer"));
+if (invite) {
+  const httpBase = base.replace(/^ws/, "http");
+  const inv = async (code) => (await fetch(`${httpBase}/invite`, { method: "POST", headers: code ? { "X-Duo-Invite": code } : {} })).json();
+  let j = await inv("otro-codigo");
+  check("/invite con código equivocado → ok false", j.required === true && j.ok === false, JSON.stringify(j));
+  j = await inv(` ${invite.toLowerCase().replace(/(.{4})/, "$1-")} `);
+  check("/invite ignora mayúsculas, espacios y guiones", j.ok === true, JSON.stringify(j));
+  r = await open(url("host"), { "X-Duo-Signal-Key": b64url(signalKey) });
+  check("registro nuevo sin código → 403", !r.ok && r.status === 403, r.status);
+  await wait(61_000); // el límite de registros nuevos por IP (5/min) ya se gastó en parte
+}
+
+r = await open(url("viewer"));
 check("viewer antes de que exista el Mac → 404", !r.ok && r.status === 404, r.status);
 
 r = await open(url("host"));

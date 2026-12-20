@@ -32,7 +32,13 @@ func TestParseServer(t *testing.T) {
 
 // La página rechaza lo que no es un servidor de Tinybook y devuelve la URL cuando sí lo es.
 func TestAskServer(t *testing.T) {
+	// Un Worker que pide el código "ABCD-1234" (como el real: sin mayúsculas, espacios ni guiones).
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/invite" {
+			norm := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(r.Header.Get("X-Duo-Invite")))
+			json.NewEncoder(w).Encode(map[string]bool{"required": true, "ok": norm == "ABCD1234"})
+			return
+		}
 		io.WriteString(w, "<title>Tinybook</title>")
 	}))
 	defer worker.Close()
@@ -46,12 +52,12 @@ func TestAskServer(t *testing.T) {
 	}
 	out := make(chan res, 1)
 	go func() {
-		u, err := AskServer("", func(p string) error { page <- p; return nil }, 10*time.Second)
+		c, err := AskServer("", "", func(p string) error { page <- p; return nil }, 10*time.Second)
 		if err != nil {
 			out <- res{err: err}
 			return
 		}
-		out <- res{u: u.String()}
+		out <- res{u: c.URL.String() + "|" + c.Invite}
 	}()
 	p := <-page
 	if r, err := http.Get(p); err != nil || r.StatusCode != 200 {
@@ -60,8 +66,12 @@ func TestAskServer(t *testing.T) {
 	if r, _ := http.Get(strings.TrimSuffix(p, p[strings.LastIndex(p, "/")+1:]) + "otra"); r.StatusCode != 404 {
 		t.Fatal("la página responde sin el token")
 	}
-	post := func(u string) map[string]string {
-		b, _ := json.Marshal(map[string]string{"URL": u})
+	post := func(u string, invite ...string) map[string]string {
+		in := map[string]string{"URL": u}
+		if len(invite) > 0 {
+			in["Invite"] = invite[0]
+		}
+		b, _ := json.Marshal(in)
 		r, err := http.Post(p+"/save", "application/json", bytes.NewReader(b))
 		if err != nil {
 			t.Fatal(err)
@@ -76,10 +86,16 @@ func TestAskServer(t *testing.T) {
 	if m := post("http://no-es-https.example"); m["error"] == "" {
 		t.Fatalf("aceptó http: %v", m)
 	}
-	if m := post(worker.URL + "/"); m["ok"] != worker.URL {
-		t.Fatalf("rechazó el servidor bueno: %v", m)
+	if m := post(worker.URL + "/"); !strings.Contains(m["error"], "código de invitación") {
+		t.Fatalf("aceptó sin el código de invitación: %v", m)
 	}
-	if r := <-out; r.err != nil || r.u != worker.URL {
+	if m := post(worker.URL, "otro"); !strings.Contains(m["error"], "no es correcto") {
+		t.Fatalf("aceptó un código equivocado: %v", m)
+	}
+	if m := post(worker.URL+"/", " abcd-1234 "); m["ok"] != worker.URL {
+		t.Fatalf("rechazó el servidor bueno con su código: %v", m)
+	}
+	if r := <-out; r.err != nil || r.u != worker.URL+"|abcd-1234" {
 		t.Fatalf("AskServer = %+v", r)
 	}
 }
@@ -89,7 +105,7 @@ func TestCheckServerLive(t *testing.T) {
 		t.Skip()
 	}
 	u, _ := ParseServer("macbook-duo.seba98-lepe.workers.dev")
-	if err := CheckServer(t.Context(), u); err != nil {
+	if err := CheckServer(t.Context(), u, ""); err != nil {
 		t.Fatal(err)
 	}
 }

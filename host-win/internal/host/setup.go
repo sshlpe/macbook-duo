@@ -40,8 +40,49 @@ func ParseServer(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// CheckServer comprueba que en esa URL responde un servidor de Tinybook (la app web se llama así).
-func CheckServer(ctx context.Context, u *url.URL) error {
+// CheckServer comprueba que en esa URL responde un servidor de Tinybook (la app web se llama así) y, si el
+// servidor pide código de invitación, que invite sea el correcto.
+func CheckServer(ctx context.Context, u *url.URL, invite string) error {
+	if err := checkTinybook(ctx, u); err != nil {
+		return err
+	}
+	return checkInvite(ctx, u, invite)
+}
+
+func checkInvite(ctx context.Context, u *url.URL, invite string) error {
+	req, err := http.NewRequestWithContext(ctx, "POST", u.String()+"/invite", nil)
+	if err != nil {
+		return err
+	}
+	if invite != "" {
+		req.Header.Set("X-Duo-Invite", invite)
+	}
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return fmt.Errorf("no responde (%v)", errors.Unwrap(err))
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case 200:
+	case 429:
+		return errors.New("demasiados intentos: espera un minuto y vuelve a probar")
+	default:
+		return nil // un servidor anterior al código de invitación: no lo pide
+	}
+	var r struct{ Required, OK bool }
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&r); err != nil {
+		return nil
+	}
+	if r.Required && !r.OK {
+		if invite == "" {
+			return errors.New("este servidor pide un código de invitación: escríbelo abajo")
+		}
+		return errors.New("el código de invitación no es correcto")
+	}
+	return nil
+}
+
+func checkTinybook(ctx context.Context, u *url.URL) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", u.String()+"/", nil)
 	if err != nil {
 		return err
@@ -58,27 +99,35 @@ func CheckServer(ctx context.Context, u *url.URL) error {
 	return nil
 }
 
-// AskServer muestra en el navegador una página para escribir la URL del Worker y espera a que se guarde una
-// válida (o a que pase timeout). Igual que el QR, la página vive en 127.0.0.1 con una ruta aleatoria.
-func AskServer(current string, open func(string) error, timeout time.Duration) (*url.URL, error) {
+// ServerChoice: lo que se escribió en la página de configuración.
+type ServerChoice struct {
+	URL    *url.URL
+	Invite string
+}
+
+// AskServer muestra en el navegador una página para escribir la URL del Worker (y el código de invitación, si el
+// servidor lo pide) y espera a que se guarde una válida (o a que pase timeout). Igual que el QR, la página vive
+// en 127.0.0.1 con una ruta aleatoria.
+func AskServer(current, currentInvite string, open func(string) error, timeout time.Duration) (*ServerChoice, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	token := dcrypto.B64URL(dcrypto.RandomBytes(18))
-	done := make(chan *url.URL, 1)
+	done := make(chan *ServerChoice, 1)
 	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		switch {
 		case r.URL.Path == "/"+token && r.Method == "GET":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_ = setupTmpl.Execute(w, map[string]string{"Current": current})
+			_ = setupTmpl.Execute(w, map[string]string{"Current": current, "Invite": currentInvite})
 		case r.URL.Path == "/"+token+"/save" && r.Method == "POST":
-			var in struct{ URL string }
+			var in struct{ URL, Invite string }
 			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in)
+			in.Invite = strings.TrimSpace(in.Invite)
 			u, err := ParseServer(in.URL)
 			if err == nil {
-				err = CheckServer(r.Context(), u)
+				err = CheckServer(r.Context(), u, in.Invite)
 			}
 			w.Header().Set("Content-Type", "application/json")
 			if err != nil {
@@ -87,7 +136,7 @@ func AskServer(current string, open func(string) error, timeout time.Duration) (
 			}
 			_ = json.NewEncoder(w).Encode(map[string]string{"ok": u.String()})
 			select {
-			case done <- u:
+			case done <- &ServerChoice{URL: u, Invite: in.Invite}:
 			default:
 			}
 		default:
@@ -104,8 +153,8 @@ func AskServer(current string, open func(string) error, timeout time.Duration) (
 		return nil, err
 	}
 	select {
-	case u := <-done:
-		return u, nil
+	case c := <-done:
+		return c, nil
 	case <-time.After(timeout):
 		return nil, errors.New("no se configuró el servidor a tiempo")
 	}
@@ -124,12 +173,17 @@ var setupTmpl = template.Must(template.New("s").Parse(`<!doctype html>
   button { margin-top: 12px; font: inherit; padding: 9px 16px; border-radius: 8px; border: 0; background: #d97757; color: #fff; cursor: pointer; }
   button:disabled { opacity: .5; }
   .err { color: #d95c4a; min-height: 1.4em; }
+  label { display: block; margin: 14px 0 6px; font-weight: 600; font-size: 14px; }
+  .opt { font-weight: 400; opacity: .6; }
 </style></head>
 <body><main id="m">
   <h1>¿Cuál es tu servidor de Tinybook?</h1>
-  <p>Pega la URL que te pasaron (por ejemplo <code>https://algo.workers.dev</code>). Se guarda en este PC y no se vuelve a pedir.</p>
+  <p>Pega la URL y el código de invitación que te pasaron. Se guardan en este PC y no se vuelven a pedir.</p>
   <form id="f">
+    <label>URL del servidor</label>
     <input id="u" placeholder="https://…workers.dev" value="{{.Current}}" autofocus autocomplete="off" spellcheck="false">
+    <label>Código de invitación <span class="opt">(si te dieron uno)</span></label>
+    <input id="i" placeholder="ABCD-EFGH-JKLM" value="{{.Invite}}" autocomplete="off" spellcheck="false" autocapitalize="characters">
     <p class="err" id="e"></p>
     <button id="b">Guardar</button>
   </form>
@@ -141,7 +195,7 @@ var setupTmpl = template.Must(template.New("s").Parse(`<!doctype html>
     const b = document.getElementById("b"), e = document.getElementById("e");
     b.disabled = true; b.textContent = "Comprobando…"; e.textContent = "";
     try {
-      const r = await (await fetch(base + "/save", { method: "POST", body: JSON.stringify({ URL: document.getElementById("u").value }) })).json();
+      const r = await (await fetch(base + "/save", { method: "POST", body: JSON.stringify({ URL: document.getElementById("u").value, Invite: document.getElementById("i").value }) })).json();
       if (r.ok) {
         document.getElementById("m").innerHTML = "<h1>Listo ✓</h1><p>Tinybook quedó conectado a <b></b>. Ya puedes cerrar esta pestaña; si es la primera vez, se abre otra con el código para emparejar el teléfono.</p>";
         document.querySelector("#m b").textContent = r.ok;

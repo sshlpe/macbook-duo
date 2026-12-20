@@ -23,6 +23,7 @@ import (
 type Client struct {
 	Server      *url.URL
 	Identity    store.Identity
+	Invite      string // código de invitación: el Worker lo pide solo la primera vez que el PC se registra
 	OnMessage   func(proto.Message)
 	OnConnected func(bool)
 
@@ -88,6 +89,9 @@ func (c *Client) loop(ctx context.Context) {
 		h := http.Header{}
 		// TOFU: el Durable Object aprende signalKey en el primer registro y después solo la compara.
 		h.Set("X-Duo-Signal-Key", dcrypto.B64URL(c.Identity.SignalKey()))
+		if c.Invite != "" {
+			h.Set("X-Duo-Invite", c.Invite)
+		}
 		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		conn, resp, err := websocket.Dial(dctx, c.url(), &websocket.DialOptions{HTTPHeader: h})
 		cancel()
@@ -95,6 +99,9 @@ func (c *Client) loop(ctx context.Context) {
 			status := ""
 			if resp != nil {
 				status = " (HTTP " + strconv.Itoa(resp.StatusCode) + ")"
+				if resp.StatusCode == http.StatusForbidden {
+					status += ": el servidor pide un código de invitación válido (menú → Cambiar servidor…)"
+				}
 			}
 			logx.Printf("señalización: no conecta%s: %v; reintento en %v", status, err, backoff)
 			select {

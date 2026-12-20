@@ -38,6 +38,9 @@ final class SignalingClient: NSObject, URLSessionWebSocketDelegate {
         var req = URLRequest(url: comps.url!)
         // TOFU: el DO aprende signalKey en el primer registro y después solo lo compara.
         req.setValue(key.base64URL, forHTTPHeaderField: "X-Duo-Signal-Key")
+        // Solo cuenta la primera vez que este Mac se registra en el Worker (si el Worker pide invitación).
+        let invite = ServerSetting.invite
+        if !invite.isEmpty { req.setValue(invite, forHTTPHeaderField: "X-Duo-Invite") }
         task = session.webSocketTask(with: req)
         task?.resume()
         receive()
@@ -87,7 +90,8 @@ final class SignalingClient: NSObject, URLSessionWebSocketDelegate {
         setConnected(false)
         guard !stopped else { return }
         let status = (task.response as? HTTPURLResponse)?.statusCode
-        duoLog("señalización cerrada\(status.map { " (HTTP \($0))" } ?? ""); reintento en \(Int(backoff)) s")
+        let hint = status == 403 ? ": el servidor pide un código de invitación válido (menú → Cambiar servidor…)" : ""
+        duoLog("señalización cerrada\(status.map { " (HTTP \($0))" } ?? "")\(hint); reintento en \(Int(backoff)) s")
         DispatchQueue.main.asyncAfter(deadline: .now() + backoff) { [weak self] in self?.connect() }
         backoff = min(backoff * 2, 30)
     }

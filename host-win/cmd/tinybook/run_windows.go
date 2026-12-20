@@ -223,14 +223,16 @@ func changeServer(c *host.Controller) {
 		return
 	}
 	defer changingServer.Unlock()
-	u, err := host.AskServer(c.Server.String(), platform.OpenURL, 15*time.Minute)
+	choice, err := host.AskServer(c.Server.String(), c.Store.Invite(), platform.OpenURL, 15*time.Minute)
 	if err != nil {
 		logx.Printf("cambiar servidor: %v", err)
 		return
 	}
-	if u.String() == c.Server.String() {
+	u := choice.URL
+	if u.String() == c.Server.String() && choice.Invite == c.Store.Invite() {
 		return
 	}
+	_ = c.Store.SetInvite(choice.Invite)
 	if err := c.Store.SetServer(u.String()); err != nil {
 		messageBox("No se pudo guardar el servidor: "+err.Error(), windows.MB_OK|windows.MB_ICONERROR)
 		return

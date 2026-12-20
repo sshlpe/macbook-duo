@@ -84,6 +84,15 @@ Si es tu primer Worker, Wrangler te pide elegir un subdominio de `workers.dev`. 
 
 **Actualizar el servidor:** `git pull` y `npm run deploy` en `cloud/`. Así llega la versión nueva de la app del teléfono a todos los que usan tu servidor.
 
+**Recomendado: código de invitación.** La URL de tu Worker no es secreta, y cualquiera que la tenga puede registrar su propio computador en ella y gastar tu cupo de TURN. Con un código, solo quien lo tenga puede registrar computadores **nuevos**; los ya registrados no cambian. La app lo pide junto con la URL la primera vez. No distingue mayúsculas, espacios ni guiones.
+
+```sh
+cd cloud
+npx wrangler secret put INVITE_CODE   # por ejemplo ABCD-EFGH-JKLM; se lo das a quien quieras invitar
+```
+
+Para cambiarlo, vuelve a correr el comando: los computadores ya registrados siguen funcionando y el código viejo deja de servir para registrar nuevos.
+
 **Opcional: relevo TURN.** Sin TURN, la conexión es directa entre el Mac y el teléfono, y funciona en la mayoría de las redes (wifi de casa, datos móviles). En redes que la bloquean (algunas wifi de oficinas, hoteles o universidades), el video tiene que pasar por un relevo. Cloudflare Realtime TURN cuesta $0,05/GB con 1.000 GB gratis al mes, y lo paga la cuenta del servidor. El Worker pone un tope por Mac (`TURN_MONTHLY_GB` en `cloud/wrangler.jsonc`, 20 por defecto) y por relevo el video baja a 3 Mbps.
 
 1. En el panel de Cloudflare: **Realtime → TURN Server → Create**. Anota el **Key ID** y el **secreto** (se muestra una sola vez).

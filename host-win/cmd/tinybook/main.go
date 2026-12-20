@@ -78,11 +78,17 @@ func main() {
 		// Primera vez (el .exe público no trae servidor): se pide en el navegador. Va antes del candado de una
 		// sola instancia, para que si se cierra la pestaña y se vuelve a abrir el .exe, salga otra página.
 		logx.Printf("sin servidor configurado: se pide en el navegador")
-		if server, err = host.AskServer("", platform.OpenURL, 15*time.Minute); err != nil {
+		choice, err := host.AskServer("", "", platform.OpenURL, 15*time.Minute)
+		if err != nil {
 			fatal("Tinybook necesita la URL de tu servidor para funcionar (%v). Vuelve a abrirlo para escribirla.", err)
 		}
+		server = choice.URL
+		_ = st.SetInvite(choice.Invite)
 	} else if server, err = host.ParseServer(raw); err != nil {
 		fatal("Servidor: %v", err)
+	}
+	if inv := os.Getenv("DUO_INVITE"); inv != "" { // desarrollo
+		_ = st.SetInvite(inv)
 	}
 	if server.String() != st.Server() && (raw == "" || *serverFlag != "") {
 		_ = st.SetServer(server.String())

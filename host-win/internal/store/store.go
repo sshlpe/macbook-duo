@@ -50,6 +50,7 @@ type data struct {
 	Identity Identity `json:"identity"`
 	Devices  []Device `json:"devices"`
 	Server   string   `json:"server,omitempty"`
+	Invite   string   `json:"invite,omitempty"` // código de invitación del Worker (solo hace falta al registrarse)
 }
 
 // Store es seguro para usar desde varias goroutines.
@@ -134,6 +135,21 @@ func (s *Store) SetServer(u string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.d.Server = u
+	return s.saveLocked()
+}
+
+// Invite: el código de invitación guardado (vacío si el servidor no pide).
+func (s *Store) Invite() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.d.Invite
+}
+
+// SetInvite guarda el código de invitación.
+func (s *Store) SetInvite(code string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.d.Invite = code
 	return s.saveLocked()
 }
 

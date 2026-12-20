@@ -2,7 +2,7 @@
 
 1. **Descarga `Tinybook.exe`** desde [los releases de GitHub](https://github.com/sshlpe/macbook-duo/releases) (el más nuevo que diga *Tinybook para Windows*) y déjalo en una carpeta fija (por ejemplo `Documentos\Tinybook`). No necesita instalación.
 2. **Ábrelo.** Windows va a mostrar "Windows protegió tu PC" porque la app no está firmada: **Más información → Ejecutar de todas formas**. Si el antivirus lo bloquea, agrégalo como excepción: la app captura la pantalla y mueve el mouse, que es justo lo que miran los antivirus.
-3. La primera vez descarga el códec de video (openh264, ~1 MB, del sitio de Cisco) y **abre una página en el navegador que pide la URL del servidor**: pega la que te pasaron (termina en `workers.dev`) y dale *Guardar*. Se guarda y no se vuelve a pedir.
+3. La primera vez descarga el códec de video (openh264, ~1 MB, del sitio de Cisco) y **abre una página en el navegador que pide la URL del servidor y el código de invitación**: pega los que te pasaron (la URL termina en `workers.dev`) y dale *Guardar*. Se guardan y no se vuelven a pedir.
 4. Enseguida se abre **otra página con un código QR**.
 5. **En el teléfono:** abre la app web en la misma URL del servidor, instálala en la pantalla de inicio y, **desde la app instalada**, escanea el QR (o copia el enlace que está debajo del QR). El código vence en 2 minutos; si vence, pide uno nuevo desde el ícono.
 6. Listo: el ícono de Tinybook (dos paneles) queda en la bandeja, junto al reloj. **Gris** significa que está listo, **verde** que hay un teléfono conectado y **rojo** que no hay conexión con el servidor.
