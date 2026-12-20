@@ -167,7 +167,7 @@ final class HostController: NSObject, NSMenuDelegate {
         case .closed:
             direct = nil
             detailFull = false
-            dockSize.reset()
+            dockSize.sessionEnded()
             stopCapture()
         default:
             break
