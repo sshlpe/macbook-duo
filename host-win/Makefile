@@ -18,9 +18,12 @@ release: windows
 
 # Publica el release "win-v<versión>" en GitHub (necesita gh con sesión iniciada).
 # --latest=false: el "latest" del repo es siempre el del Mac, que es lo que lee su actualizador.
+# NOTES: las novedades de esta versión (lo que muestra el diálogo de actualización). Después de --- va la guía.
+NOTES ?= Primera versión de prueba para Windows.
 publish: release
+	{ printf '%s\n\n---\n\n' "$(NOTES)"; cat ../docs/instalar-windows.md; } > dist/notes.md
 	gh release create win-v$(VERSION) dist/Tinybook.exe dist/Tinybook.exe.sig --latest=false \
-		--title "Tinybook para Windows $(VERSION)" --notes-file ../docs/instalar-windows.md
+		--title "Tinybook para Windows $(VERSION)" --notes-file dist/notes.md
 
 # Pruebas en el Mac (necesitan brew install openh264 y ffmpeg): encoder real, sesión completa contra un viewer en Go.
 test:

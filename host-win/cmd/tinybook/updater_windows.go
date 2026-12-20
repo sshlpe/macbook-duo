@@ -134,7 +134,8 @@ func (u *updater) prompt(r *update.Release, userInitiated bool) {
 	if who := u.connected(); who != "" {
 		text += "\nLa sesión con " + who + " se va a cortar unos segundos."
 	}
-	if notes := strings.TrimSpace(r.Notes); notes != "" {
+	// Solo las novedades: make publish pone la guía de instalación después de una línea ---.
+	if notes := strings.TrimSpace(strings.SplitN(r.Notes, "\n---", 2)[0]); notes != "" {
 		if len([]rune(notes)) > 600 {
 			notes = string([]rune(notes)[:600]) + "…"
 		}
