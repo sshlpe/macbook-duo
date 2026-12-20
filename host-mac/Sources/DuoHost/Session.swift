@@ -61,6 +61,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private var rxStats: Stats?
     private var lastRxLog = Date.distantPast
     private var prevAudioTx: (pk: Double, by: Double, t: Date)?
+    private var prevAudioDur = 0.0
     private var lastAudioTxLog = Date.distantPast
     private var prevTx: (frames: Double, encode: Double, huge: Double, bytes: Double, key: Double, qp: Double, sent: Double, cap: Int, t: Date)?
     /// Cuadros que entregó la captura (HostController): si son muchos más que los encodados, el cuello está
@@ -339,13 +340,18 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             if let a = report.statistics.values.first(where: { $0.type == "outbound-rtp" && ($0.values["kind"] as? String) == "audio" }) {
                 let pk = (a.values["packetsSent"] as? NSNumber)?.doubleValue ?? 0
                 let by = (a.values["bytesSent"] as? NSNumber)?.doubleValue ?? 0
+                // Segundos de audio que entraron al encoder: por segundo real debería sumar 1.
+                let src = report.statistics.values.first { $0.type == "media-source" && ($0.values["kind"] as? String) == "audio" }
+                let dur = (src?.values["totalSamplesDuration"] as? NSNumber)?.doubleValue ?? 0
+                let level = (src?.values["audioLevel"] as? NSNumber)?.doubleValue ?? 0
                 DispatchQueue.main.async {
-                    defer { self.prevAudioTx = (pk, by, Date()) }
+                    defer { self.prevAudioTx = (pk, by, Date()); self.prevAudioDur = dur }
                     guard let p = self.prevAudioTx, Date().timeIntervalSince(self.lastAudioTxLog) >= 2 else { return }
                     let dt = max(Date().timeIntervalSince(p.t), 0.001)
                     guard pk > p.pk else { return }
                     self.lastAudioTxLog = Date()
-                    duoLog(String(format: "audio envío: %.0f paquetes/s (debería ~50) · %.0f kbps", (pk - p.pk) / dt, (by - p.by) * 8 / dt / 1000))
+                    duoLog(String(format: "audio envío: %.0f paquetes/s (debería ~50) · %.0f kbps · al encoder %.2f s de audio por s · nivel %.2f",
+                                  (pk - p.pk) / dt, (by - p.by) * 8 / dt / 1000, (dur - self.prevAudioDur) / dt, level))
                 }
             }
             for s in report.statistics.values where s.type == "outbound-rtp" && (s.values["kind"] as? String) == "video" { out = s.values }
@@ -480,6 +486,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         let opusPT = out.components(separatedBy: "\r\n").compactMap { l -> String? in
             guard l.hasPrefix("a=rtpmap:"), l.lowercased().contains(" opus/48000") else { return nil }
             return String(l.dropFirst(9).prefix { $0 != " " })
+        }
+        for l in out.components(separatedBy: "\r\n") where opusPT.contains(where: { l.hasPrefix("a=fmtp:\($0) ") }) || l.hasPrefix("a=ptime") || l.hasPrefix("a=maxptime") {
+            duoLog("respuesta, audio: \(l)")
         }
         out = out.components(separatedBy: "\r\n").map { line in
             if opusPT.contains(where: { line.hasPrefix("a=fmtp:\($0) ") }) {
