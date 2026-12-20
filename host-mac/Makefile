@@ -19,8 +19,8 @@ install: app
 release:
 	./scripts/release.sh
 # Sube el DMG como release v<versión> (necesita gh con sesión iniciada)
-publish:
-	test -f dist/Tinybook-$(DUO_VERSION).dmg || $(MAKE) release
+# Siempre rearma el DMG: uno viejo en dist/ podría ser de otro commit o de otra firma.
+publish: release
 	gh release create v$(DUO_VERSION) dist/Tinybook-$(DUO_VERSION).dmg --title "Tinybook $(DUO_VERSION)" --notes-file ../docs/instalar-mac.md
 # Emisor del spike de latencia (spikes/README.md §3b)
 latency:
