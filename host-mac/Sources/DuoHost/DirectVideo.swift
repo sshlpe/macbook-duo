@@ -141,8 +141,13 @@ final class DirectVideo {
         var next = targetBps
         // Solo con cola en dos mediciones seguidas: un keyframe solo la llena un instante y en ese rato sale poco,
         // lo que se leía como red lenta (bajaba a 1,4 Mbps al conectar; teléfono, 2026-12-20).
+        // Sube solo si de verdad se está usando lo que hay (como la validación de cwnd de TCP, RFC 7661): con la
+        // pantalla quieta sale ~0,2 Mbps y la cola vacía no prueba nada; antes el objetivo volvía al tope en ~10 s
+        // y la primera ráfaga (scroll, ventana nueva) salía a 19 Mbps contra un celular que daba ~2: cola de 90 KB
+        // en el Mac, más la que se forma en la red, y la ida y vuelta subía a 200–470 ms (celular, 2026-12-20).
+        let appLimited = rate < Double(targetBps) * 0.5
         if backlog > 0.03 && backlogBefore { next = min(targetBps, Int(rate * 0.8)) }
-        else if backlog < 0.01 { next = Int(Double(targetBps) * 1.06) }
+        else if backlog < 0.01 && !appLimited { next = Int(Double(targetBps) * 1.06) }
         next = min(max(next, minBps), maxBps)
         if abs(next - targetBps) * 20 > targetBps, let s = session { // cambios de más de 5 %
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: next as CFNumber)
