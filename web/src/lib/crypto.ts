@@ -29,7 +29,7 @@ export async function signalKey(roomSecretB64: string): Promise<CryptoKey> {
 }
 
 /** Firma de la URL de señalización: HMAC(signalKey, "macId|role|ts"). */
-export async function signalSignature(key: CryptoKey, macId: string, role: "viewer", ts: number): Promise<string> {
+export async function signalSignature(key: CryptoKey, macId: string, role: "viewer" | "status", ts: number): Promise<string> {
   return b64url(await crypto.subtle.sign("HMAC", key, enc.encode(`${macId}|${role}|${ts}`)));
 }
 

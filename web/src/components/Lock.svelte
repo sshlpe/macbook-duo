@@ -3,7 +3,13 @@
   import { onMount } from "svelte";
   import { enableLock, unlock } from "../lib/lock";
 
-  let { offer, hostName, onUnlocked, onRepair }: { offer: boolean; hostName: string; onUnlocked: () => void; onRepair: () => void } = $props();
+  let { offer, hostName, onUnlocked, onRepair, onCancel, auto = true }: {
+    offer: boolean; hostName: string; onUnlocked: () => void; onRepair: () => void;
+    /** Volver a la lista de computadores. */
+    onCancel?: () => void;
+    /** Intentar Face ID al aparecer (no, si ya se intentó desde el toque en la lista y falló). */
+    auto?: boolean;
+  } = $props();
   let busy = $state(false);
   let error = $state("");
   /** Tras un intento fallido se ofrece la salida: volver a emparejar (exige el QR del Mac, no se salta el bloqueo). */
@@ -33,7 +39,7 @@
 
 
   // Al abrir se intenta directo; si iOS pide un toque, queda el botón.
-  onMount(() => { if (!offer) tryUnlock(); });
+  onMount(() => { if (!offer && auto) tryUnlock(); });
 </script>
 
 <div class="lock">
@@ -41,8 +47,8 @@
     <path d="M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4" />
   </svg>
   {#if offer}
-    <h1>Protege el acceso a tu Mac</h1>
-    <p>Tinybook pide Face ID (o el código del teléfono) al abrir, y al volver tras más de 5 minutos fuera.</p>
+    <h1>Protege el acceso a tus computadores</h1>
+    <p>Tinybook pide Face ID (o el código del teléfono) al conectarte a un computador, y al volver tras más de 5 minutos fuera.</p>
     <button class="primary" disabled={busy} onclick={activate}>Activar Face ID</button>
   {:else}
     <h1>Tinybook</h1>
@@ -52,11 +58,12 @@
       <button class="link" onclick={() => (confirmRepair = true)}>¿No funciona Face ID?</button>
     {:else if confirmRepair}
       <p class="small">Si iOS no encuentra la llave de Tinybook (por ejemplo, se borró de Contraseñas), hay que
-        emparejar de nuevo: en el Mac, menú de Tinybook → Emparejar dispositivo… y escanear el código.</p>
+        emparejar de nuevo: en el computador, menú de Tinybook → Emparejar… y escanear el código.</p>
       <button class="link danger" onclick={onRepair}>Emparejar de nuevo</button>
     {/if}
   {/if}
   {#if error}<p class="err">{error}</p>{/if}
+  {#if onCancel}<button class="link" onclick={onCancel}>Volver a la lista</button>{/if}
 </div>
 
 <style>

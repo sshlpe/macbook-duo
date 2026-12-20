@@ -2,71 +2,105 @@
   import { BENCH } from "./lib/bench";
   import { onMount } from "svelte";
   import {
-    createPairing, listPairings, loadPairing, parsePairingLink, removePairing, requestPersistence, selectPairing, type Pairing,
+    createPairing, listPairings, parsePairingLink, removePairing, requestPersistence, selectPairing, type Pairing,
   } from "./lib/pairing";
   import Setup from "./components/Setup.svelte";
   import Download from "./components/Download.svelte";
+  import Computers from "./components/Computers.svelte";
   import Viewer from "./components/Viewer.svelte";
   import Lock from "./components/Lock.svelte";
-  import { disableLock, lockPref, lockSupported, RELOCK_MS } from "./lib/lock";
+  import { disableLock, lockPref, lockSupported, RELOCK_MS, unlock } from "./lib/lock";
 
-  // Bloqueo (Face ID): mientras está bloqueada no se monta el visor, así que no hay conexión con el Mac.
-  let locked = $state(lockSupported() && !BENCH); // obligatorio donde el navegador lo soporta (no en el banco local)
-  let hiddenAt = 0;
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
-    if (hiddenAt && Date.now() - hiddenAt > RELOCK_MS && lockPref() === "on") locked = true;
-  });
+  // Al abrir: la lista de computadores (con cuál está prendido). Face ID se pide al elegir uno, y otra vez al
+  // volver a la app tras RELOCK_MS fuera. Mientras está bloqueada no se monta el visor: no hay conexión.
+  const needLock = lockSupported() && !BENCH; // obligatorio donde el navegador lo soporta (no en el banco local)
 
   // raw: el objeto se guarda en IndexedDB y lleva CryptoKey; un proxy reactivo no se puede clonar.
+  /** El computador elegido (null: la lista). */
   let pairing = $state.raw<Pairing | null>(null);
-  /** Todos los computadores emparejados (para elegir en Ajustes). */
   let computers = $state.raw<Pairing[]>([]);
-  /** Emparejando otro computador sin soltar el actual (Setup con "Volver"). */
+  /** Elegido pero falta Face ID. */
+  let locked = $state(false);
+  /** La pantalla de bloqueo intenta Face ID sola (no, si ya falló el intento desde el toque en la lista). */
+  let lockAuto = $state(true);
+  /** Emparejando otro computador (Setup con "Volver"). */
   let adding = $state(false);
   let loading = $state(true);
   let error = $state("");
 
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+    if (pairing && !locked && hiddenAt && Date.now() - hiddenAt > RELOCK_MS && needLock && lockPref() === "on") {
+      lockAuto = true;
+      locked = true;
+    }
+  });
+
   async function refresh() { computers = await listPairings(); }
 
-  async function adopt(text: string): Promise<boolean> {
-    const link = parsePairingLink(text);
-    if (!link) { error = "Ese enlace no es un código de emparejamiento válido."; return false; }
+  /** Tocar un computador de la lista. Face ID va aquí, dentro del toque (iOS lo exige para no pedir otro). */
+  async function choose(p: Pairing) {
     error = "";
-    pairing = await createPairing(link);
-    adding = false;
-    await refresh();
-    return true;
+    if (needLock) {
+      if (lockPref() !== "on") { lockAuto = true; locked = true; pairing = p; return; } // primera vez: activarlo
+      let ok = false;
+      try { ok = await unlock(); } catch {}
+      if (!ok) { lockAuto = false; locked = true; pairing = p; return; } // queda el botón para reintentar
+    }
+    await open(p);
   }
 
-  async function choose(macId: string) {
-    const p = computers.find((c) => c.macId === macId);
-    if (!p || p.macId === pairing?.macId) return;
+  async function open(p: Pairing) {
+    locked = false;
     await selectPairing(p);
     pairing = p;
     await refresh();
   }
 
-  /** Olvida el computador actual y pasa al siguiente (o a emparejar, si no queda ninguno). */
+  function back() { pairing = null; locked = false; refresh(); }
+
+  async function adopt(text: string): Promise<boolean> {
+    const link = parsePairingLink(text);
+    if (!link) { error = "Ese enlace no es un código de emparejamiento válido."; return false; }
+    error = "";
+    const p = await createPairing(link);
+    adding = false;
+    await refresh();
+    // Recién emparejado: se conecta enseguida (así el computador confirma el registro), con Face ID si corresponde.
+    pairing = p;
+    lockAuto = true;
+    locked = needLock;
+    return true;
+  }
+
+  /** Olvida el computador elegido y vuelve a la lista (o a emparejar, si no queda ninguno). */
   async function forget() {
     if (pairing) await removePairing(pairing.macId);
+    pairing = null;
+    locked = false;
     await refresh();
-    pairing = computers[0] ?? null;
-    if (pairing) await selectPairing(pairing);
   }
 
   onMount(async () => {
     // Enlace abierto directamente (pegado en la barra o escaneado con la Cámara): se adopta y se borra
     // el fragmento para que el secreto no quede en el historial.
+    await refresh();
     if (location.hash.startsWith("#pair=")) {
       const hash = location.hash;
       history.replaceState(null, "", location.pathname);
       await adopt(hash);
     }
-    pairing ??= (await loadPairing()) ?? null;
-    await refresh();
-    if (pairing) requestPersistence();
+    if (computers.length) requestPersistence();
     loading = false;
+  });
+
+  // Un enlace de emparejamiento abierto con la app ya abierta solo cambia el fragmento: no recarga la página.
+  window.addEventListener("hashchange", () => {
+    if (!location.hash.startsWith("#pair=")) return;
+    const hash = location.hash;
+    history.replaceState(null, "", location.pathname);
+    adopt(hash);
   });
 </script>
 
@@ -75,16 +109,19 @@
   <Download />
 {:else if loading}
   <div class="center"><div class="spinner"></div></div>
+{:else if adding || computers.length === 0}
+  <Setup onLink={adopt} {error} onCancel={computers.length ? () => { adding = false; error = ""; } : undefined} />
 {:else if pairing && locked}
-  <Lock offer={lockPref() === "unset"} hostName={pairing.hostName} onUnlocked={() => (locked = false)}
-    onRepair={async () => { disableLock(); localStorage.removeItem("lock"); locked = false; await forget(); }} />
-{:else if pairing && !adding}
+  <Lock offer={lockPref() === "unset"} auto={lockAuto} hostName={pairing.hostName} onUnlocked={() => open(pairing!)}
+    onCancel={back}
+    onRepair={async () => { disableLock(); localStorage.removeItem("lock"); await forget(); }} />
+{:else if pairing}
   <!-- Al cambiar de computador se monta un Viewer nuevo: la sesión anterior se cierra en su onDestroy. -->
   {#key pairing.macId}
-    <Viewer {pairing} {computers} onForget={forget} onChoose={choose} onAdd={() => { error = ""; adding = true; }} />
+    <Viewer {pairing} onForget={forget} onBack={back} />
   {/key}
 {:else}
-  <Setup onLink={adopt} {error} onCancel={pairing ? () => (adding = false) : undefined} />
+  <Computers {computers} onChoose={choose} onAdd={() => { error = ""; adding = true; }} />
 {/if}
 
 <style>

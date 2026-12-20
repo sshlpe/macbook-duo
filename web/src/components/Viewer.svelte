@@ -22,13 +22,11 @@
   import { detectMode, foldPosition, hasPosture, onModeChange, type Mode } from "../lib/layout";
   import { local, rectOf, setRotation, stageTransform, type Rotation } from "../lib/coords";
 
-  let { pairing, computers = [], onForget, onChoose, onAdd }: {
+  let { pairing, onForget, onBack }: {
     pairing: Pairing;
-    /** Todos los emparejados, para cambiar de computador desde Ajustes. */
-    computers?: Pairing[];
     onForget: () => void;
-    onChoose?: (macId: string) => void;
-    onAdd?: () => void;
+    /** Volver a la lista de computadores (cierra la sesión). */
+    onBack?: () => void;
   } = $props();
   /** "PC" o "Mac", para los textos: de pair.ok mientras está conectado, o lo que se guardó la última vez. */
   const kind = $derived((hostInfo?.platform ?? pairing.platform) === "windows" ? "PC" : "Mac");
@@ -890,14 +888,9 @@
     <div class="sheet" class:under={topbar} role="dialog">
       <h2>{pairing.hostName}</h2>
 
-      <div class="seg-label">Computadores</div>
-      <div class="seg computers">
-        {#each computers as c (c.macId)}
-          <button class:on={c.macId === pairing.macId} onclick={() => { sheet = false; onChoose?.(c.macId); }}>
-            {c.hostName}<small>{c.macId === pairing.macId ? kind : c.platform === "windows" ? "PC" : "Mac"}</small></button>
-        {/each}
-        <button onclick={() => { sheet = false; onAdd?.(); }}>+ Agregar</button>
-      </div>
+      {#if onBack}
+        <div class="seg"><button onclick={() => { sheet = false; onBack?.(); }}>‹ Cambiar de computador</button></div>
+      {/if}
 
       <div class="seg-label">Sonido del Mac en el teléfono</div>
       <div class="seg">
@@ -1108,8 +1101,6 @@
   }
   .card-name { font-size: 13px; font-weight: 600; margin-top: 4px; }
   .card-where { font-size: 11px; color: var(--text-3); min-height: 13px; }
-  .computers { flex-wrap: wrap; }
-  .computers small { display: block; font-size: 11px; opacity: .6; font-weight: 400; }
   .sheet-mon { margin-top: 6px; }
   .sheet-mon button { white-space: normal; text-align: left; }
   .tb-mon { width: auto; display: flex; gap: 5px; padding: 0 8px; font-size: 12px; max-width: 130px; }

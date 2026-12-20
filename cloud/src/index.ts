@@ -82,6 +82,7 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/invite") return checkInvite(req, env);
+    if (url.pathname === "/status") return status(req, env, url);
     if (url.pathname.startsWith("/descargar/")) return download(url.pathname.slice("/descargar/".length));
     if (url.pathname !== "/signal") return env.ASSETS.fetch(req);
 
@@ -164,6 +165,19 @@ async function download(what: string): Promise<Response> {
   return Response.redirect(found[what]?.url ?? RELEASES_PAGE, 302);
 }
 
+/** GET /status?mac&ts&sig: ¿el computador está conectado al servidor? Para la lista de computadores de la PWA.
+ *  Sin abrir un WebSocket (abrirlo desplazaría al teléfono que lo esté usando). Firma propia, "macId|status|ts":
+ *  sirve para preguntar, no para conectarse como viewer. */
+async function status(req: Request, env: Env, url: URL): Promise<Response> {
+  const p = url.searchParams;
+  const mac = p.get("mac") ?? "", ts = Number(p.get("ts")), sig = p.get("sig") ?? "";
+  if (!MAC_RE.test(mac) || !Number.isInteger(ts) || !B64URL_RE.test(sig) || sig.length > 64) return text(400, "parámetros inválidos");
+  if (Math.abs(Date.now() / 1000 - ts) > SIGNAL_SKEW_S) return text(401, "hora fuera de rango");
+  const ip = req.headers.get("CF-Connecting-IP") ?? "local";
+  if (env.SIGNAL_PER_IP && !(await env.SIGNAL_PER_IP.limit({ key: ip })).success) return text(429, "demasiadas consultas");
+  return env.ROOM.get(env.ROOM.idFromName(mac)).fetch(new Request(`https://room/status?${p}`));
+}
+
 /** POST /invite (cabecera X-Duo-Invite): para que la app compruebe el código al configurarse, antes de registrarse.
  *  { required, ok }. Comparte el límite de registros nuevos por IP: no sirve para adivinar el código más rápido. */
 async function checkInvite(req: Request, env: Env): Promise<Response> {
@@ -189,6 +203,7 @@ export class Room extends DurableObject<Env> {
   private penaltyUntil: Partial<Record<Role, number>> = {};
 
   async fetch(req: Request): Promise<Response> {
+    if (new URL(req.url).pathname === "/status") return this.status(req);
     const p = new URL(req.url).searchParams;
     const role = p.get("role") as Role;
     const now = Date.now();
@@ -346,6 +361,16 @@ export class Room extends DurableObject<Env> {
     }
     await this.ctx.storage.put("turnIssued", issued);
     await this.ctx.storage.setAlarm(Date.now() + USAGE_CHECK_MS);
+  }
+
+  private async status(req: Request): Promise<Response> {
+    const p = new URL(req.url).searchParams;
+    const key = await this.ctx.storage.get<string>("signalKey");
+    if (!key) return text(404, "Mac desconocido");
+    if (!(await verifySig(key, `${p.get("mac")}|status|${p.get("ts")}`, p.get("sig")!))) return text(401, "firma inválida");
+    return new Response(JSON.stringify({ host: this.open("host").length > 0, viewer: this.open("viewer").length > 0 }), {
+      headers: { "content-type": "application/json", "cache-control": "no-store" },
+    });
   }
 
   private open(role: Role, except?: WebSocket): WebSocket[] {

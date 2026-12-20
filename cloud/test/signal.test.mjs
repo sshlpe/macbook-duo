@@ -69,10 +69,25 @@ check("host registra la clave (TOFU)", host.ok);
 r = await open(url("host"), { "X-Duo-Signal-Key": b64url(randomBytes(32)) });
 check("host con otra clave después del registro → 409", !r.ok && r.status === 409, r.status);
 
+const statusUrl = (role = "status", key = signalKey) => {
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = createHmac("sha256", key).update(`${macId}|${role}|${ts}`).digest("base64url");
+  return `${base.replace(/^ws/, "http")}/status?mac=${macId}&ts=${ts}&sig=${sig}`;
+};
+let st = await fetch(statusUrl());
+let sj = st.ok ? await st.json() : null;
+check("/status con el host conectado → host true, viewer false", sj?.host === true && sj?.viewer === false, JSON.stringify(sj));
+st = await fetch(statusUrl("viewer"));
+check("/status con firma de viewer (no de status) → 401", st.status === 401, st.status);
+st = await fetch(statusUrl("status", randomBytes(32)));
+check("/status con otra clave → 401", st.status === 401, st.status);
+
 const viewer = await open(url("viewer"));
 check("viewer con firma válida", viewer.ok);
 await wait(300);
 check("presencia host+viewer llega al host", host.inbox.some((m) => m.t === "presence" && m.host && m.viewer));
+sj = await (await fetch(statusUrl())).json();
+check("/status no desplaza al viewer y lo ve conectado", sj.viewer === true && viewer.closeCode === null, JSON.stringify(sj));
 
 viewer.ws.send(JSON.stringify({ t: "join", viewerId: "v1" }));
 viewer.ws.send(JSON.stringify({ t: "presence", host: false, viewer: false }));
