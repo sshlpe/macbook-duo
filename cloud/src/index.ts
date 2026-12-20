@@ -156,7 +156,8 @@ async function download(what: string): Promise<Response> {
   try { found = await installers(); } catch (e) { console.log(`descargas: ${e}`); }
   if (what === "info") {
     return new Response(JSON.stringify(found), {
-      headers: { "content-type": "application/json", "cache-control": `public, max-age=${RELEASES_TTL_S}` },
+      // Sin cache en el navegador: al publicar una versión, la página la muestra apenas vence el cache de arriba.
+      headers: { "content-type": "application/json", "cache-control": "no-store" },
     });
   }
   // Sin release (o GitHub caído): a la página de releases, que siempre sirve.
