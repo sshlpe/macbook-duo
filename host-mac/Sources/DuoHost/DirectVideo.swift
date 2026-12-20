@@ -189,10 +189,15 @@ final class DirectVideo {
         lastLog = now
     }
 
+    /// Encoder normal por hardware. El modo de baja latencia de VideoToolbox (EnableLowLatencyRateControl) se
+    /// probó en el banco el 2026-12-20: encode 10,8 ms contra 7,8 y sin mejora de punta a punta, con o sin
+    /// ExpectedFrameRate (sin él, además, baja a 17–43 fps). No vale la pena.
+    static let spec: [CFString: Any] = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true]
+
     private func makeSession(w: Int, h: Int) -> VTCompressionSession? {
         var s: VTCompressionSession?
         let st = VTCompressionSessionCreate(allocator: nil, width: Int32(w), height: Int32(h), codecType: kCMVideoCodecType_H264,
-                                            encoderSpecification: [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary,
+                                            encoderSpecification: Self.spec as CFDictionary,
                                             imageBufferAttributes: nil, compressedDataAllocator: nil,
                                             outputCallback: nil, refcon: nil, compressionSessionOut: &s)
         guard st == noErr, let s else { duoLog("video directo: no se pudo crear el encoder (\(st))"); return nil }
