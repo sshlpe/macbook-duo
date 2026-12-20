@@ -113,8 +113,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         let ainit = RTCRtpTransceiverInit()
         ainit.direction = .sendOnly
         ainit.streamIds = ["screen"] // mismo stream que el video: el teléfono lo reproduce en el mismo <video>
-        pc.addTransceiver(with: audioTrack, init: ainit)
+        let audioTransceiver = pc.addTransceiver(with: audioTrack, init: ainit)
         preferH264()
+        preferAudioRed(audioTransceiver)
 
         // Toda la sesión, incluida la autenticación, tiene que terminar a tiempo.
         authTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
@@ -476,6 +477,18 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         do { try transceiver.setCodecPreferences(h264 + rest, error: ()) } catch { duoLog("setCodecPreferences: \(error)") }
     }
 
+    /// Redundancia de audio (RED, RFC 2198): cada paquete lleva también el fragmento anterior de Opus, así un
+    /// paquete perdido suelto se recupera del siguiente sin esperar. Por celular se perdían 2–8 de 50 por segundo y
+    /// se oían como microcortes (2026-12-20). Cuesta el doble de bitrate de audio (~260 kbps) y nada de latencia.
+    private func preferAudioRed(_ t: RTCRtpTransceiver?) {
+        guard let t else { return }
+        let caps = factory.rtpSenderCapabilities(forKind: kRTCMediaStreamTrackKindAudio).codecs
+        let red = caps.filter { $0.mimeType.lowercased() == "audio/red" }
+        guard !red.isEmpty else { duoLog("audio: WebRTC no ofrece RED, va solo Opus"); return }
+        let rest = caps.filter { $0.mimeType.lowercased() != "audio/red" }
+        do { try t.setCodecPreferences(red + rest, error: ()) } catch { duoLog("audio RED: \(error)") }
+    }
+
     /// Safari anuncia H.264 nivel 3.1 (~8 fps a resolución Retina) y libwebrtc limita a ~2.5 Mbps sin
     /// x-google-max-bitrate: se corrigen los dos en la respuesta (spikes/README.md, corridas 2–5).
     private func mungeAnswer(_ sdp: String) -> String {
@@ -487,7 +500,11 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard l.hasPrefix("a=rtpmap:"), l.lowercased().contains(" opus/48000") else { return nil }
             return String(l.dropFirst(9).prefix { $0 != " " })
         }
-        for l in out.components(separatedBy: "\r\n") where opusPT.contains(where: { l.hasPrefix("a=fmtp:\($0) ") }) || l.hasPrefix("a=ptime") || l.hasPrefix("a=maxptime") {
+        let redPT = out.components(separatedBy: "\r\n").compactMap { l -> String? in
+            guard l.hasPrefix("a=rtpmap:"), l.lowercased().contains(" red/48000") else { return nil }
+            return String(l.dropFirst(9).prefix { $0 != " " })
+        }
+        for l in out.components(separatedBy: "\r\n") where redPT.contains(where: { l.hasPrefix("a=fmtp:\($0) ") }) || opusPT.contains(where: { l.hasPrefix("a=fmtp:\($0) ") }) || l.hasPrefix("a=ptime") || l.hasPrefix("a=maxptime") {
             duoLog("respuesta, audio: \(l)")
         }
         out = out.components(separatedBy: "\r\n").map { line in
@@ -496,6 +513,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             }
             // Piso y arranque: con la pantalla quieta la estimación de ancho de banda decae, y el primer cuadro al
             // volver el movimiento salía con muy poco bitrate (borroso) mientras la estimación volvía a subir.
+            if redPT.contains(where: { line.hasPrefix("a=fmtp:\($0) ") }) { return line } // RED de audio: "111/111" tal cual
             return line.hasPrefix("a=fmtp:") && !line.contains("apt=")
                 ? line + ";x-google-max-bitrate=\(maxK);x-google-min-bitrate=\(minK);x-google-start-bitrate=\(startK)" : line
         }.joined(separator: "\r\n")

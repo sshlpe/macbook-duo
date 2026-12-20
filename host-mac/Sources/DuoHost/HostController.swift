@@ -58,7 +58,8 @@ final class HostController: NSObject, NSMenuDelegate {
         // no retenga cuadros en su jitter buffer más que eso. Sin esto, tras un cambio de escritorio el buffer
         // sube a 150–230 ms y tarda segundos en bajar. Ajustable: defaults write dev.macbookduo.host playoutMaxMs -int N.
         let maxMs = UserDefaults.standard.object(forKey: "playoutMaxMs") as? Int ?? 40
-        RTCInitFieldTrialDictionary(["WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:\(maxMs)"])
+        RTCInitFieldTrialDictionary(["WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:\(maxMs)",
+                                     "WebRTC-Audio-Red-For-Opus": "Enabled"])
         duoLog("playout-delay: 0–\(maxMs) ms")
         factory = RTCPeerConnectionFactory(encoderFactory: LowLatencyEncoderFactory(),
                                            decoderFactory: RTCDefaultVideoDecoderFactory(), audioDevice: audioDevice)
