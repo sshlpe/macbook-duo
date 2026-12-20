@@ -137,6 +137,22 @@ Los gestos N3 (que siguen al dedo, con API privada) quedan para después del MVP
 
 Costo: $0. Todo cabe en el plan gratuito de Cloudflare, y la única dependencia pesada (libwebrtc) es gratuita.
 
+## Pendientes (al 2026-12-20)
+
+La lista viva de lo que falta. Las secciones de abajo quedan como historia.
+
+**Distribución del Mac (hecho el 2026-12-20, falta una prueba):** la app se instala desde un DMG en GitHub Releases (`make release` / `make publish`, ver [host-mac/README.md](../host-mac/README.md)), sin Developer ID ni notarización: se abre una vez con *Abrir de todas formas*. Revierte el descarte del DMG anotado abajo; Developer ID, notarización y Sparkle siguen descartados. La app ya se renombró a Tinybook (bundle id `io.github.sshlpe.tinybook`, certificado "Tinybook", con migración desde `dev.macbookduo.host`).
+- [ ] **Probar la descarga como otra persona:** bajar `Tinybook-0.1.0.dmg` del release desde el navegador, arrastrar a Aplicaciones y comprobar que aparece el bloqueo, el botón *Abrir de todas formas* en Ajustes, y que la app arranca y conserva los permisos. Simulado con cuarentena (Gatekeeper la rechaza, como se espera), pero no visto con clics reales.
+- [ ] Respaldar el certificado `Tinybook.p12` fuera del Mac (gestor de contraseñas o nube). Si se pierde, todos vuelven a dar los permisos una vez.
+- [ ] Subir `5502c3f` (`make publish` siempre rearma el DMG) con el próximo cambio.
+
+**Funciones:**
+- [ ] **Varios dispositivos:** poder vincular más de uno y gestionarlos desde una lista. Hoy el Mac ya guarda varios y el menú *Dispositivos* los muestra con *Revocar*; falta definir qué se quiere: emparejar uno más desde el menú sin perder los otros, la lista en la PWA, o varios Macs por teléfono.
+- [ ] **Multipantalla:** probar con dos monitores (el selector "A la medida" + cada monitor real ya existe).
+- [ ] **Mac lento en acomodarse** al rotar, plegar o cerrar la sesión (~1,6 s medido en el host). Hipótesis sin confirmar: el monitor Samsung externo espeja la pantalla virtual y se resincroniza en cada cambio. Prueba propuesta con DuoDisplayProbe; arreglos baratos: seguir transmitiendo la pantalla vieja hasta que la nueva esté lista, debounce 250 → 100 ms.
+- [ ] Host para Windows (y la PWA en Android) para mi hermano: mismo protocolo, pairing y Cloudflare.
+- [ ] Pendientes chicos de antes: gestos de 3 y 4 dedos con los atajos reales del Mac, silenciar los parlantes del Mac mientras suena en el teléfono, bloquear el Mac al desconectar, sesión completa por TURN.
+
 ## Después del MVP (anotado el 2026-12-19, revisado el mismo día)
 
 **Decisión (2026-12-19): queda como herramienta personal, no como producto.** Hay muchas apps de escritorio remoto y la ventaja de esta es que cubre exactamente lo que uso para trabajar sin pagar otra. Sigue siendo open source (MIT) para quien quiera montar su propio Worker, pero no hay servicio hospedado, pagos ni distribución firmada. Se descartan: Apple Developer + notarización + DMG + Sparkle, servicio hospedado/pagos, Android y Windows. El costo sigue en $0/mes.
