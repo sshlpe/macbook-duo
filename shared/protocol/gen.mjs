@@ -25,6 +25,9 @@ const CHANNELS = [
   { name: "control", id: 0, ordered: true },
   { name: "input", id: 1, ordered: true },
   { name: "motion", id: 2, ordered: false, maxRetransmits: 0 },
+  // Spike WebCodecs: cuadros H.264 en binario (encabezado propio, ver host DirectVideo.swift / web directvideo.ts).
+  // Confiable y en orden: el decoder necesita todos los cuadros en orden igual; un trozo perdido se reenvía en ~1 RTT.
+  { name: "video", id: 3, ordered: true },
 ];
 const CHANNEL_ORDER = ["signal", "control", "input", "motion"];
 

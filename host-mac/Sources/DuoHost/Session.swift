@@ -14,6 +14,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     /// El viewer pidió otra pantalla (E4). Lo resuelve HostController, que luego llama a `setDisplay`.
     var onDisplayRequest: ((DisplayRequest) -> Void)?
     var onAudio: ((Bool) -> Void)?
+    /// Spike WebCodecs: el teléfono pidió el video por el canal `video` (o volver a la pista de WebRTC con nil).
+    /// HostController manda ahí los cuadros capturados en vez de a la pista.
+    var onDirectVideo: ((DirectVideo?) -> Void)?
+    private var direct: DirectVideo?
 
     private(set) var state = State.negotiating { didSet { if state != oldValue { onState?(state) } } }
     var isAuthenticated: Bool { if case .authenticated = state { return true } else { return false } }
@@ -35,6 +39,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private var control: RTCDataChannel?
     private var input: RTCDataChannel?
     private var motion: RTCDataChannel?
+    private var videoChannel: RTCDataChannel?
     private var iceQueue: [RTCIceCandidate] = []
 
     private var deviceId: String?
@@ -93,6 +98,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         control = makeChannel(pc, Channels.control)
         input = makeChannel(pc, Channels.input)
         motion = makeChannel(pc, Channels.motion)
+        videoChannel = makeChannel(pc, Channels.video)
 
         let tinit = RTCRtpTransceiverInit()
         tinit.direction = .sendOnly
@@ -121,6 +127,12 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         }
     }
 
+    private func setDirect(_ d: DirectVideo?) {
+        direct?.stop()
+        direct = d
+        onDirectVideo?(d)
+    }
+
     func close(_ reason: String) {
         if case .closed = state { return }
         authTimer?.invalidate()
@@ -129,6 +141,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         for f in files.values { f.cancel("sesión cerrada") }
         clipboard.stop()
         latencyMarker.handle(LatencyProbe(id: 0, phase: .stop), display: 0) // si la sesión se corta a mitad de prueba
+        setDirect(nil)
         files = [:]
         injector?.releaseAll() // nunca dejar un botón ni una tecla apretados en el Mac
         keys.releaseAll()
@@ -250,6 +263,19 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard isAuthenticated, let inj = injector else { return }
             sendControl(.latencyAck(LatencyAck(id: m.id, size: Double(LatencyMarker.size))))
             latencyMarker.handle(m, display: inj.displayID)
+
+        case .videoTransport(let m):
+            guard isAuthenticated else { return }
+            if m.mode == .direct, let ch = videoChannel {
+                setDirect(DirectVideo(channel: ch, mbps: m.mbps ?? 20))
+            } else {
+                setDirect(nil)
+                duoLog("video por la pista de WebRTC")
+            }
+
+        case .streamKeyframe:
+            guard isAuthenticated else { return }
+            direct?.requestKeyframe()
 
         case .latencyReport(let m):
             duoLog(String(format: "latencia (%@): total %.0f ms p50 · %.0f ms p90 · red ida y vuelta %.0f ms · %d pruebas, %d perdidas",

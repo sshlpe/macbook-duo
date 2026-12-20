@@ -11,3 +11,4 @@ spikes/atajos/atajos
 .swiftpm/
 dist/
 build.noindex/
+bench/results/

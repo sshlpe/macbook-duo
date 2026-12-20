@@ -14,23 +14,44 @@ const MARKER_PT = 40;
 
 type VideoWithRVFC = HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number) => void) => number; cancelVideoFrameCallback?: (h: number) => void };
 
+/** De dónde salen los cuadros: la pista de WebRTC (<video>) o el canvas del video directo (spike WebCodecs). */
+export interface FrameSource {
+  width(): number;
+  image(): CanvasImageSource;
+  /** Llama a cb con el momento en que se muestra cada cuadro; devuelve cómo dejar de escuchar. */
+  subscribe(cb: (now: number) => void): () => void;
+}
+
+export function videoSource(el: HTMLVideoElement): FrameSource {
+  const video = el as VideoWithRVFC;
+  if (!video.requestVideoFrameCallback) throw new Error("Este navegador no informa cuándo muestra cada cuadro");
+  return {
+    width: () => video.videoWidth,
+    image: () => video,
+    subscribe(cb) {
+      let handle = 0, on = true;
+      const tick = (now: number) => { if (!on) return; cb(now); handle = video.requestVideoFrameCallback!(tick); };
+      handle = video.requestVideoFrameCallback!(tick);
+      return () => { on = false; video.cancelVideoFrameCallback?.(handle); };
+    },
+  };
+}
+
 const pct = (v: number[], q: number) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * q))] : NaN; };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function measureLatency(session: Session, el: HTMLVideoElement, displayPtWidth: number, mode: string,
+export async function measureLatency(session: Session, src: FrameSource, displayPtWidth: number, mode: string,
   onProgress: (done: number, total: number) => void): Promise<LatencyResult> {
-  const video = el as VideoWithRVFC;
-  if (!video.requestVideoFrameCallback) throw new Error("Este navegador no informa cuándo muestra cada cuadro");
-  if (!video.videoWidth || !displayPtWidth) throw new Error("Todavía no llega video del Mac");
+  if (!src.width() || !displayPtWidth) throw new Error("Todavía no llega video del Mac");
 
   // Muestra del centro del cuadro marcador, en píxeles del video.
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 4;
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
   const luminance = () => {
-    const k = video.videoWidth / displayPtWidth;
+    const k = src.width() / displayPtWidth;
     const c = (MARKER_PT / 2) * k, r = Math.max(2, MARKER_PT * k * 0.15);
-    ctx.drawImage(video, c - r, c - r, 2 * r, 2 * r, 0, 0, 4, 4);
+    ctx.drawImage(src.image(), c - r, c - r, 2 * r, 2 * r, 0, 0, 4, 4);
     const d = ctx.getImageData(0, 0, 4, 4).data;
     let sum = 0;
     for (let i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
@@ -39,16 +60,12 @@ export async function measureLatency(session: Session, el: HTMLVideoElement, dis
 
   // Espera, cuadro a cuadro, a que el marcador tenga el color pedido. Devuelve el momento en que se mostró.
   let want: { white: boolean; resolve: (t: number) => void } | null = null;
-  let handle = 0, running = true;
-  const onFrame = (now: number) => {
-    if (!running) return;
+  const unsubscribe = src.subscribe((now) => {
     if (want) {
       const l = luminance();
       if (want.white ? l > 170 : l < 80) { const w = want; want = null; w.resolve(now); }
     }
-    handle = video.requestVideoFrameCallback!(onFrame);
-  };
-  handle = video.requestVideoFrameCallback(onFrame);
+  });
   const seen = (white: boolean) => Promise.race([
     new Promise<number>((resolve) => { want = { white, resolve }; }),
     sleep(TIMEOUT_MS).then(() => { want = null; return NaN; }),
@@ -74,8 +91,7 @@ export async function measureLatency(session: Session, el: HTMLVideoElement, dis
       await sleep(150 + Math.random() * 250); // sin ritmo fijo: que no quede en fase con los cuadros
     }
   } finally {
-    running = false;
-    video.cancelVideoFrameCallback?.(handle);
+    unsubscribe();
     session.latencyProbe(0, "stop");
     session.onLatencyAck = () => {};
   }

@@ -50,7 +50,16 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         cfg.channelCount = 2
         cfg.excludesCurrentProcessAudio = true
 
-        let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: cfg, delegate: self)
+        // Solo banco de pruebas (bench/): DUO_EXCLUDE_APP=com.apple.Safari deja fuera de la captura al Safari que
+        // hace de teléfono en este mismo Mac; si no, el video se filma a sí mismo y la pantalla nunca está quieta.
+        let filter: SCContentFilter
+        if let bundle = ProcessInfo.processInfo.environment["DUO_EXCLUDE_APP"] {
+            let apps = content.applications.filter { $0.bundleIdentifier == bundle }
+            filter = SCContentFilter(display: display, excludingApplications: apps, exceptingWindows: [])
+        } else {
+            filter = SCContentFilter(display: display, excludingWindows: [])
+        }
+        let stream = SCStream(filter: filter, configuration: cfg, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         if onAudio != nil { try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue) }
         try await stream.startCapture()

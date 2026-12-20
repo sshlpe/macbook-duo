@@ -3,7 +3,9 @@
   import { Session, type Phase, type Stats } from "../lib/session";
   import type { Pairing } from "../lib/pairing";
   import type { MacDisplay } from "../lib/protocol.gen";
-  import { measureLatency, type LatencyResult } from "../lib/latency";
+  import { measureLatency, videoSource, type FrameSource, type LatencyResult } from "../lib/latency";
+  import { DirectVideoPlayer, directVideoSupported } from "../lib/directvideo";
+  import { BENCH } from "../lib/bench";
   import { Pointer, clamp, type Zoom } from "../lib/pointer";
   import { trackpad } from "../lib/trackpad";
   import { touchscreen } from "../lib/touchscreen";
@@ -23,6 +25,32 @@
   let phase = $state<Phase>({ kind: "idle" });
   let stats = $state<Stats>({});
   let video = $state<HTMLVideoElement>();
+  // Spike WebCodecs: video por el canal `video`, decodificado aquí y dibujado en un canvas (lib/directvideo.ts).
+  let canvasEl = $state<HTMLCanvasElement>();
+  let directOn = $state(directVideoSupported() && localStorage.getItem("videoDirect") !== "0"); // predeterminado desde 2026-12-20
+  let player: DirectVideoPlayer | null = null;
+  const DIRECT_MBPS = 20;
+  function setDirect(on: boolean) {
+    directOn = on && directVideoSupported();
+    localStorage.setItem("videoDirect", directOn ? "1" : "0");
+  }
+  const srcW = () => (directOn ? player?.width ?? 0 : video?.videoWidth ?? 0);
+  const srcH = () => (directOn ? player?.height ?? 0 : video?.videoHeight ?? 0);
+  function frameSource(): FrameSource {
+    if (!directOn) return videoSource(video!);
+    const p = player;
+    if (!p) throw new Error("Todavía no llega video del Mac");
+    return {
+      width: () => p.width,
+      image: () => canvasEl!,
+      // El cuadro se dibujó en el canvas; se ve en el próximo refresco de pantalla (rAF), como el rVFC del <video>.
+      subscribe(cb) {
+        const prev = p.onFrame;
+        p.onFrame = (c) => { prev(c); requestAnimationFrame((now) => cb(now)); };
+        return () => { p.onFrame = prev; };
+      },
+    };
+  }
   let screenEl = $state<HTMLDivElement>();
   let padEl = $state<HTMLDivElement>();
   let loupeEl = $state<HTMLCanvasElement>();
@@ -70,12 +98,19 @@
     lat = { done: 0, total: 20 };
     try {
       const mode = displayState?.mode === "virtual" ? "a la medida" : (macDisplays.find((d) => d.id === displayState?.id)?.name ?? "espejo");
-      const result = await measureLatency(session, video!, displayState?.w ?? 0, mode, (done, total) => { if (lat) lat = { ...lat, done, total }; });
+      const result = await measureLatency(session, frameSource(), displayState?.w ?? 0, directOn ? `${mode} · directo` : mode, (done, total) => { if (lat) lat = { ...lat, done, total }; });
       lat = { done: 20, total: 20, result };
     } catch (e) {
       lat = { done: 0, total: 20, error: (e as Error).message };
     }
   }
+  // Banco de pruebas (lib/bench.ts): lo que el script de safaridriver necesita manejar.
+  if (BENCH) (window as unknown as { __duo: unknown }).__duo = {
+    state: () => ({ phase: phase.kind, direct: directOn, frameW: srcW(), displayW: displayState?.w ?? 0, stats: $state.snapshot(stats), player: player?.peek() ?? null }),
+    setDirect: (on: boolean) => setDirect(on),
+    shortcut: (keys: string[]) => kb.shortcut(keys),
+    measure: (label: string) => measureLatency(session, frameSource(), displayState?.w ?? 0, label, () => {}),
+  };
   function chooseDisplay(id: number | "virtual") {
     tick();
     if (id === "virtual") displayPref = "virtual";
@@ -209,10 +244,11 @@
   };
 
   function measure() {
-    if (!screenEl || !video?.videoWidth) return;
+    const vw = srcW(), vh = srcH();
+    if (!screenEl || !vw) return;
     const r = rectOf(screenEl);
-    const s = Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
-    const w = video.videoWidth * s, h = video.videoHeight * s;
+    const s = Math.min(r.width / vw, r.height / vh);
+    const w = vw * s, h = vh * s;
     content = { x: (r.width - w) / 2, y: (r.height - h) / 2, w, h };
   }
 
@@ -244,16 +280,17 @@
   const LOUPE = 132, ZOOM = 2;
   const loupeOn = $derived(loupeAt !== null);
   $effect(() => {
-    if (!loupeOn || !loupeEl || !video) return;
+    const img = directOn ? canvasEl : video;
+    if (!loupeOn || !loupeEl || !img) return;
     const ctx = loupeEl.getContext("2d")!;
     let raf = 0;
     const draw = () => {
-      if (loupeAt && video!.videoWidth && content.w) {
-        const s = (content.w * zoom.z) / video!.videoWidth;   // px CSS por px de video, con el zoom actual
+      if (loupeAt && srcW() && content.w) {
+        const s = (content.w * zoom.z) / srcW();   // px CSS por px de video, con el zoom actual
         const vx = (loupeAt.x - content.x + zoom.px) / s, vy = (loupeAt.y - content.y + zoom.py) / s;
         const src = LOUPE / ZOOM / s;
         ctx.clearRect(0, 0, loupeEl!.width, loupeEl!.height);
-        ctx.drawImage(video!, vx - src / 2, vy - src / 2, src, src, 0, 0, loupeEl!.width, loupeEl!.height);
+        ctx.drawImage(img, vx - src / 2, vy - src / 2, src, src, 0, 0, loupeEl!.width, loupeEl!.height);
       }
       raf = requestAnimationFrame(draw);
     };
@@ -441,6 +478,25 @@
     return () => clearTimeout(t);
   });
 
+  // Video directo: un decoder por conexión. Al apagarlo, el Mac vuelve a la pista de WebRTC.
+  $effect(() => {
+    if (!directOn || !canvasEl || !connected) return;
+    const p = new DirectVideoPlayer(canvasEl, () => session.requestKeyframe());
+    p.onResize = measure;
+    player = p;
+    session.onVideoChunk = (d) => p.push(d);
+    session.directStats = () => p.stats();
+    session.setVideoTransport("direct", DIRECT_MBPS);
+    return () => {
+      p.close();
+      player = null;
+      session.onVideoChunk = () => {};
+      session.directStats = null;
+      session.setVideoTransport("webrtc", DIRECT_MBPS);
+      measure();
+    };
+  });
+
   // Medir el video cuando cambia el layout o llega el primer cuadro.
   $effect(() => {
     void kbShown; void screenBasis; void landscape; void vvH;
@@ -546,7 +602,8 @@
     <div class="surface" style:left="{content.x}px" style:top="{content.y}px" style:width="{content.w}px" style:height="{content.h}px"
       style:transform="translate({-zoom.px}px, {-zoom.py}px) scale({zoom.z})">
       <!-- svelte-ignore a11y_media_has_caption -->
-      <video bind:this={video} playsinline muted autoplay class:visible={connected} onloadedmetadata={measure} onresize={measure}></video>
+      <video bind:this={video} playsinline muted autoplay class:visible={connected && !directOn} onloadedmetadata={measure} onresize={measure}></video>
+      <canvas bind:this={canvasEl} class="direct" class:visible={connected && directOn}></canvas>
     </div>
 
     {#if connected && cursor.visible && content.w}
@@ -754,6 +811,13 @@
       </div>
       <div class="seg-label">Diagnóstico</div>
       <div class="seg"><button onclick={runLatency} disabled={!connected || !!(lat && !lat.result && !lat.error)}>Medir latencia</button></div>
+      {#if directVideoSupported()}
+        <div class="seg-label">Transporte de video</div>
+        <div class="seg">
+          <button class:on={!directOn} onclick={() => setDirect(false)}>WebRTC</button>
+          <button class:on={directOn} onclick={() => setDirect(true)}>Directo</button>
+        </div>
+      {/if}
       <div class="seg-label">Pantalla del Mac</div>
       <div class="seg">
         {@render displayOptions()}
@@ -837,6 +901,8 @@
     background: rgba(30, 30, 32, .78); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-radius: 999px;
   }
   video.visible { opacity: 1; }
+  canvas.direct { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; pointer-events: none; }
+  canvas.direct.visible { opacity: 1; }
 
   .deck { flex: 1; min-width: 0; min-height: 0; display: flex; padding: 10px; background: #0b0b0c; border-top: 1px solid #1f1f22; }
   .deck { flex-direction: column; gap: 6px; padding-bottom: calc(env(safe-area-inset-bottom) * .45 + 4px); }

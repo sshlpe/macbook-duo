@@ -26,6 +26,14 @@ final class HostController: NSObject, NSMenuDelegate {
     private var pairingWindow: PairingWindow?
     private var pairingCode: PairingCode?
     private var capturing = false
+    /// Spike WebCodecs: con esto puesto, los cuadros van al canal `video` y no a la pista de WebRTC.
+    /// Se lee en la cola de captura; el candado evita leerlo a medio cambiar.
+    private let directLock = NSLock()
+    private var _direct: DirectVideo?
+    private var direct: DirectVideo? {
+        get { directLock.lock(); defer { directLock.unlock() }; return _direct }
+        set { directLock.lock(); _direct = newValue; directLock.unlock() }
+    }
     // Pantalla transmitida (E4): pedidos serializados, gana el último.
     private let virtualDisplay = VirtualDisplay()
     private enum DisplayTarget { case real, request(DisplayRequest) }
@@ -70,6 +78,7 @@ final class HostController: NSObject, NSMenuDelegate {
         capture.onFrame = { [weak self] pb, ns in
             // Solo con una sesión autenticada sale video (seguridad.md). El flag se lee en la cola de captura.
             guard let self, self.capturing else { return }
+            if let d = self.direct { d.push(pb, ns: ns); return }
             let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pb), rotation: ._0, timeStampNs: ns)
             self.source.capturer(self.capturer, didCapture: frame)
         }
@@ -123,6 +132,10 @@ final class HostController: NSObject, NSMenuDelegate {
         s.onAudio = { [weak self] on in self?.audioDevice.enabled = on; duoLog("audio del Mac: \(on ? "activado" : "desactivado")") }
         s.sendSignal = { [weak self] m in self?.signaling.send(m) }
         s.capturedFrames = { [weak self] in self?.capture.framesDelivered ?? 0 }
+        s.onDirectVideo = { [weak self, weak s] d in
+            guard let self, let s, s === self.session else { return }
+            self.direct = d
+        }
         s.pairingCode = { [weak self] in self?.pairingCode }
         s.onDisplayRequest = { [weak self, weak s] r in
             guard let self, let s, s === self.session else { return }
@@ -144,6 +157,7 @@ final class HostController: NSObject, NSMenuDelegate {
             startCapture()
             notify("\(name) se conectó a este Mac")
         case .closed:
+            direct = nil
             stopCapture()
         default:
             break

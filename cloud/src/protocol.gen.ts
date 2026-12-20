@@ -22,6 +22,11 @@ export const CHANNELS = {
     "id": 2,
     "ordered": false,
     "maxRetransmits": 0
+  },
+  "video": {
+    "name": "video",
+    "id": 3,
+    "ordered": true
   }
 } as const;
 
@@ -164,6 +169,14 @@ export interface DisplayRequest {
   uiScale: number;
   fps: number;
   target?: number;
+}
+
+export type VideoTransportMode = "webrtc" | "direct";
+/** teléfono → host, al conectar: por dónde va el video. webrtc: la pista de video de siempre. direct (spike WebCodecs): cuadros H.264 por el canal video, sin jitter buffer en el teléfono; mbps fija el bitrate. */
+export interface VideoTransport {
+  t: "video.transport";
+  mode: VideoTransportMode;
+  mbps?: number;
 }
 
 export type LatencyProbePhase = "start" | "flip" | "stop";
@@ -361,8 +374,8 @@ export interface ReleaseAll {
 
 export type SignalMessage = Presence | Turn | Join | Sdp | Ice | Bye;
 export const SIGNAL_TYPES = ["presence","turn","join","sdp","ice","bye"] as const;
-export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | LatencyProbe | LatencyAck | LatencyReport | DisplayList | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
-export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","latency.probe","latency.ack","latency.report","display.list","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
+export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | VideoTransport | LatencyProbe | LatencyAck | LatencyReport | DisplayList | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
+export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","video.transport","latency.probe","latency.ack","latency.report","display.list","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
 export type InputMessage = PointerSync | Button | Key | TextInsert | Shortcut | SysKey | Gesture | Action | ReleaseAll;
 export const INPUT_TYPES = ["pointer.sync","button","key","text.insert","shortcut","sysKey","gesture","action","release.all"] as const;
 export type MotionMessage = Move | MoveTo | Scroll;

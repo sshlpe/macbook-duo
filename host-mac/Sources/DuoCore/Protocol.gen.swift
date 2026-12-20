@@ -14,6 +14,7 @@ public enum Channels {
     public static let control = ChannelSpec(name: "control", id: 0, ordered: true, maxRetransmits: nil)
     public static let input = ChannelSpec(name: "input", id: 1, ordered: true, maxRetransmits: nil)
     public static let motion = ChannelSpec(name: "motion", id: 2, ordered: false, maxRetransmits: 0)
+    public static let video = ChannelSpec(name: "video", id: 3, ordered: true, maxRetransmits: nil)
 }
 
 private enum MessageTypeKey: String, CodingKey { case t }
@@ -285,6 +286,23 @@ public struct DisplayRequest: Codable, Equatable, Sendable {
         self.uiScale = uiScale
         self.fps = fps
         self.target = target
+    }
+}
+
+public enum VideoTransportMode: String, Codable, Equatable, Sendable {
+    case webrtc = "webrtc"
+    case direct = "direct"
+}
+
+/// teléfono → host, al conectar: por dónde va el video. webrtc: la pista de video de siempre. direct (spike WebCodecs): cuadros H.264 por el canal video, sin jitter buffer en el teléfono; mbps fija el bitrate.
+public struct VideoTransport: Codable, Equatable, Sendable {
+    public static let type = "video.transport"
+    public var t: String = "video.transport"
+    public var mode: VideoTransportMode
+    public var mbps: Double?
+    public init(mode: VideoTransportMode, mbps: Double? = nil) {
+        self.mode = mode
+        self.mbps = mbps
     }
 }
 
@@ -726,6 +744,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
     case pairOk(PairOk)
     case pairDenied(PairDenied)
     case displayRequest(DisplayRequest)
+    case videoTransport(VideoTransport)
     case latencyProbe(LatencyProbe)
     case latencyAck(LatencyAck)
     case latencyReport(LatencyReport)
@@ -755,6 +774,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case "pair.ok": self = .pairOk(try PairOk(from: decoder))
         case "pair.denied": self = .pairDenied(try PairDenied(from: decoder))
         case "display.request": self = .displayRequest(try DisplayRequest(from: decoder))
+        case "video.transport": self = .videoTransport(try VideoTransport(from: decoder))
         case "latency.probe": self = .latencyProbe(try LatencyProbe(from: decoder))
         case "latency.ack": self = .latencyAck(try LatencyAck(from: decoder))
         case "latency.report": self = .latencyReport(try LatencyReport(from: decoder))
@@ -784,6 +804,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case .pairOk(let m): try m.encode(to: encoder)
         case .pairDenied(let m): try m.encode(to: encoder)
         case .displayRequest(let m): try m.encode(to: encoder)
+        case .videoTransport(let m): try m.encode(to: encoder)
         case .latencyProbe(let m): try m.encode(to: encoder)
         case .latencyAck(let m): try m.encode(to: encoder)
         case .latencyReport(let m): try m.encode(to: encoder)

@@ -1,5 +1,6 @@
 // Conexión del viewer: señalización firmada, RTCPeerConnection, DataChannels y autenticación (seguridad.md).
 // Reconecta solo: al caerse la red, al cerrarse el WebSocket y al volver la PWA a primer plano.
+import { BENCH, BENCH_PX } from "./bench";
 import {
   CHANNELS, PROTOCOL_VERSION,
   type ClientInfo, type ControlMessage, type Cursor, type DisplayState, type MacDisplay, type InputMessage, type MotionMessage,
@@ -38,6 +39,13 @@ export class Session {
   onDisplays: (d: MacDisplay[]) => void = () => {};
   /** Prueba de latencia (lib/latency.ts): el host recibió la prueba id. */
   onLatencyAck: (id: number) => void = () => {};
+  /** Spike WebCodecs: cada mensaje del canal `video` (trozos de cuadros H.264, ver lib/directvideo.ts). */
+  onVideoChunk: (data: ArrayBuffer) => void = () => {};
+  /** Con video directo, las estadísticas del decoder propio (no hay inbound-rtp de video). */
+  directStats: (() => { fps: number; decodeMs: number; drops: number; keyRequests: number }) | null = null;
+  private prevDcBytes: number | null = null;
+  /** Por dónde pedir el video al conectar (y al cambiarlo con la sesión abierta). */
+  videoTransport: { mode: "webrtc" | "direct"; mbps: number } = { mode: "webrtc", mbps: 20 };
   onCursor: (c: Cursor) => void = () => {};
   /** Texto nuevo en el portapapeles del Mac. */
   onClipboard: (text: string) => void = () => {};
@@ -47,6 +55,7 @@ export class Session {
   private control: RTCDataChannel | null = null;
   private input: RTCDataChannel | null = null;
   private motion: RTCDataChannel | null = null;
+  private video: RTCDataChannel | null = null;
   private iceQueue: RTCIceCandidateInit[] = [];
   /** Lo último que mandó el servidor (antes de cada oferta). null: servidor sin TURN, solo STUN. */
   private turn: { iceServers: RTCIceServer[]; relay: boolean; reason?: string } | null = null;
@@ -214,6 +223,9 @@ export class Session {
     this.control = pc.createDataChannel("control", { negotiated: true, id: CHANNELS.control.id, ordered: true });
     this.input = pc.createDataChannel("input", { negotiated: true, id: CHANNELS.input.id, ordered: true });
     this.motion = pc.createDataChannel("motion", { negotiated: true, id: CHANNELS.motion.id, ordered: false, maxRetransmits: 0 });
+    this.video = pc.createDataChannel("video", { negotiated: true, id: CHANNELS.video.id, ordered: true });
+    this.video.binaryType = "arraybuffer";
+    this.video.onmessage = (e) => this.onVideoChunk(e.data as ArrayBuffer);
     this.control.onopen = () => this.sendHello();
     this.control.onmessage = (e) => { this.lastControlAt = Date.now(); this.onControl(JSON.parse(e.data)); };
 
@@ -248,7 +260,7 @@ export class Session {
     for (const u of this.uploads.values()) u.fail(new Error("se cortó la conexión"));
     this.uploads.clear();
     this.pc?.close();
-    this.pc = this.control = this.input = this.motion = null;
+    this.pc = this.control = this.input = this.motion = this.video = null;
     this.onStream(null);
   }
 
@@ -284,6 +296,7 @@ export class Session {
         this.setPhase({ kind: "connected", hostName: msg.hostName ?? this.pairing.hostName });
         this.startStats();
         if (this.audioWanted) this.sendControl({ t: "audio.set", on: true });
+        if (this.videoTransport.mode === "direct") this.sendControl({ t: "video.transport", ...this.videoTransport });
         break;
       case "display.state":
         this.onDisplay(msg);
@@ -330,6 +343,14 @@ export class Session {
     this.sendControl({ t: "clipboard.set", text, paste });
   }
 
+  /** Cambia por dónde llega el video (spike WebCodecs). Con la sesión abierta se aplica al tiro. */
+  setVideoTransport(mode: "webrtc" | "direct", mbps: number) {
+    this.videoTransport = { mode, mbps };
+    if (this.phase.kind === "connected") this.sendControl({ t: "video.transport", mode, mbps });
+  }
+  /** El decoder directo perdió el hilo (error o empezó sin keyframe): pide uno al Mac. */
+  requestKeyframe() { if (this.phase.kind === "connected") this.sendControl({ t: "stream.keyframe" }); }
+
   latencyProbe(id: number, phase: "start" | "flip" | "stop") { this.sendControl({ t: "latency.probe", id, phase }); }
   latencyReport(r: { n: number; lost: number; totalP50: number; totalP90: number; netP50: number; mode: string }) {
     this.sendControl({ t: "latency.report", ...r });
@@ -338,6 +359,7 @@ export class Session {
   /** Pide al Host la pantalla con la forma del área de video (E4). Solo con la sesión autenticada. */
   requestDisplay(req: { mode: "virtual" | "mirror"; px: { w: number; h: number }; uiScale: number; target?: number }) {
     if (this.phase.kind !== "connected") return;
+    if (BENCH) req = { ...req, px: BENCH_PX };
     this.sendControl({ t: "display.request", mode: req.mode, px: req.px, uiScale: req.uiScale, fps: 60,
       ...(req.mode === "mirror" && req.target ? { target: req.target } : {}) });
   }
@@ -411,6 +433,10 @@ export class Session {
           const codec = report.get(r.codecId);
           if (codec) s.codec = codec.mimeType.replace("video/", "");
         }
+        if (r.type === "data-channel" && r.label === "video" && this.directStats) {
+          if (this.prevDcBytes != null) s.kbps = ((r.bytesReceived - this.prevDcBytes) * 8) / 1000;
+          this.prevDcBytes = r.bytesReceived;
+        }
         if (r.type === "transport" && r.selectedCandidatePairId) {
           const pair = report.get(r.selectedCandidatePairId);
           if (pair?.currentRoundTripTime != null) s.rttMs = pair.currentRoundTripTime * 1000;
@@ -420,6 +446,10 @@ export class Session {
             : local.candidateType === "host" ? "red local" : "internet directo";
         }
       });
+      if (this.directStats) {
+        const d = this.directStats();
+        Object.assign(s, { fps: d.fps, decodeMs: d.decodeMs, dropped: d.drops + d.keyRequests, jitterMs: 0, codec: "H264 directo" });
+      }
       s.tx = this.lastTx;
       s.relay = !this.turn ? "no configurado en el servidor" : this.turn.relay ? "disponible"
         : this.turn.reason === "quota" ? "usaste el tope del mes" : "no disponible ahora";

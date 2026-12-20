@@ -172,6 +172,13 @@
       },
       "required": ["mode", "px", "uiScale", "fps"]
     },
+    "video.transport": {
+      "x-channel": "control",
+      "description": "teléfono → host, al conectar: por dónde va el video. webrtc: la pista de video de siempre. direct (spike WebCodecs): cuadros H.264 por el canal video, sin jitter buffer en el teléfono; mbps fija el bitrate.",
+      "type": "object",
+      "properties": { "mode": { "enum": ["webrtc", "direct"] }, "mbps": { "type": "number" } },
+      "required": ["mode"]
+    },
     "latency.probe": {
       "x-channel": "control",
       "description": "teléfono → host: prueba de latencia de punta a punta. start muestra un cuadro negro en la esquina de arriba a la izquierda de la pantalla transmitida, flip lo pone blanco (id impar) o negro (id par), stop lo quita. El host contesta cada uno con latency.ack.",
