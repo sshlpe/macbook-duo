@@ -1,6 +1,8 @@
 // P1. Trackpad relativo (diseno.md § Puntero): el dedo mueve el cursor como en un MacBook.
 //   1 dedo: mover (con aceleración) · tap: clic · tap-tap: doble clic · tap y luego arrastrar: arrastre
 //           mantener quieto ~0,35 s: botón apretado (luego mover = arrastrar, soltar = soltar el botón)
+//           arrastrando, un segundo dedo puede "remar": el primero sostiene el clic y el otro mueve el cursor
+//           en pasadas cortas (apoyar, deslizar, levantar, repetir); el botón se suelta al levantar todos.
 //   2 dedos: tap = clic secundario · deslizar = scroll con inercia · pellizcar = zoom (si se pasa opts.zoom)
 // 3 y 4 dedos son E5.
 import { Momentum, PINCH_RATIO, Velocity, twoFingers, type Pointer, type Zoom } from "./pointer";
@@ -33,6 +35,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
   let maxFingers = 0;
   let lastTap = { t: 0, clicks: 0 };
   let tapDrag = false;   // este toque empezó justo después de un tap: si se mueve, arrastra
+  let anchorId = -1;     // en arrastre: el dedo que sostiene el clic (se ignora mientras otro dedo rema)
   let scrolling = false;
   let twoKind: "scroll" | "pinch" | null = null;
   let d0 = 0, dPrev = 0;
@@ -79,6 +82,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
         holdTimer = null;
         if (mode === "move" && touches.size === 1 && moved < TAP_SLOP) {
           mode = "drag";
+          anchorId = e.pointerId;
           pointer.button("left", true, 1);
         }
       }, HOLD_MS);
@@ -125,8 +129,10 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
       scrolling = true;
       return;
     }
-    // Un dedo: solo el primero mueve el cursor.
-    if (touches.size > 1 || (mode !== "move" && mode !== "drag")) { t.x = X(e); t.y = Y(e); return; }
+    // Arrastrando con más de un dedo: mueve cualquier dedo menos el que sostiene el clic (que puede temblar).
+    // Fuera del arrastre, solo un dedo mueve el cursor.
+    const rowing = mode === "drag" && touches.size > 1 && e.pointerId !== anchorId;
+    if (!rowing && (touches.size > 1 || (mode !== "move" && mode !== "drag"))) { t.x = X(e); t.y = Y(e); return; }
     const dx = X(e) - t.x, dy = Y(e) - t.y;
     t.x = X(e); t.y = Y(e);
     moved += Math.hypot(dx, dy);
@@ -134,6 +140,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
     if (tapDrag && mode === "move" && moved > TAP_SLOP / 2) {
       // Tap y enseguida arrastrar: igual que "arrastrar con toque" del trackpad del Mac.
       mode = "drag";
+      anchorId = e.pointerId;
       pointer.button("left", true, 1);
     }
     const g = gain(dx, dy, now - lastMoveT);
@@ -147,6 +154,8 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
     e.preventDefault();
     clearHold();
     const now = performance.now();
+    // Si se levanta el dedo que sostenía el clic y otro sigue apoyado, ese pasa a sostenerlo.
+    if (e.pointerId === anchorId && touches.size > 0) anchorId = touches.keys().next().value!;
     if (touches.size > 0) return; // se decide cuando se levantan todos los dedos
 
     if (mode === "three") {
@@ -177,6 +186,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
     }
     mode = "idle";
     tapDrag = false;
+    anchorId = -1;
     scrolling = false;
     twoKind = null;
   };
@@ -190,7 +200,10 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
       if (twoKind === "pinch") opts.zoom?.end();
       twoKind = null;
       mode = "idle";
+      anchorId = -1;
       scrolling = false;
+    } else if (e.pointerId === anchorId) {
+      anchorId = touches.keys().next().value!;
     }
   };
 

@@ -23,7 +23,7 @@ El "gesto en el Duo" se hace en el área de trackpad. En modo **pantalla táctil
 | Mover el puntero | 1 dedo arrastra | `mouseMoved` con aceleración | N1 |
 | Click | Tap 1 dedo | down/up | N1 |
 | Click secundario | Tap 2 dedos / long press | right down/up | N1 |
-| Arrastrar (o arrastrar con 3 dedos) | Doble tap y mantener, luego mover; o arrastrar con 3 dedos | `leftMouseDragged` | N1 |
+| Arrastrar (o arrastrar con 3 dedos) | Doble tap y mantener, luego mover; o arrastrar con 3 dedos. Con el clic sostenido por un dedo, otro dedo "rema" en pasadas cortas para llegar lejos | `leftMouseDragged` | N1 |
 | Scroll | 2 dedos arrastran | `scrollWheel` en píxeles con fases y **momentum propio** | N1 |
 | Atrás/adelante entre páginas | 2 dedos horizontal | Scroll horizontal con fases; fallback ⌘[ / ⌘] | N1 / N2 |
 | Smart zoom | Doble tap con 2 dedos | Gesto smart-magnify; fallback ⌘+ | N3 / N2 |
