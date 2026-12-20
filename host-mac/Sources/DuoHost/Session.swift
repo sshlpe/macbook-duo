@@ -60,6 +60,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     /// Lo último que reportó el teléfono (jitter buffer, decode, descartados) y los contadores del envío.
     private var rxStats: Stats?
     private var lastRxLog = Date.distantPast
+    private var prevAudioTx: (pk: Double, by: Double, t: Date)?
+    private var lastAudioTxLog = Date.distantPast
     private var prevTx: (frames: Double, encode: Double, huge: Double, bytes: Double, key: Double, qp: Double, sent: Double, cap: Int, t: Date)?
     /// Cuadros que entregó la captura (HostController): si son muchos más que los encodados, el cuello está
     /// en el encoder o en el control de tasa, no en la captura.
@@ -334,6 +336,18 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         pc?.statistics { [weak self] report in
             guard let self else { return }
             var out: [String: NSObject]?
+            if let a = report.statistics.values.first(where: { $0.type == "outbound-rtp" && ($0.values["kind"] as? String) == "audio" }) {
+                let pk = (a.values["packetsSent"] as? NSNumber)?.doubleValue ?? 0
+                let by = (a.values["bytesSent"] as? NSNumber)?.doubleValue ?? 0
+                DispatchQueue.main.async {
+                    defer { self.prevAudioTx = (pk, by, Date()) }
+                    guard let p = self.prevAudioTx, Date().timeIntervalSince(self.lastAudioTxLog) >= 2 else { return }
+                    let dt = max(Date().timeIntervalSince(p.t), 0.001)
+                    guard pk > p.pk else { return }
+                    self.lastAudioTxLog = Date()
+                    duoLog(String(format: "audio envío: %.0f paquetes/s (debería ~50) · %.0f kbps", (pk - p.pk) / dt, (by - p.by) * 8 / dt / 1000))
+                }
+            }
             for s in report.statistics.values where s.type == "outbound-rtp" && (s.values["kind"] as? String) == "video" { out = s.values }
             // Estimación de ancho de banda de la ruta elegida (lo que el control de congestión cree que cabe).
             var bwe: Double?
