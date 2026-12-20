@@ -186,7 +186,8 @@ final class DirectVideo {
         let sorted = encodeMs.sorted()
         let p50 = sorted.isEmpty ? 0 : sorted[sorted.count / 2]
         if sent + skipped > 0 {
-            duoLog(String(format: "directo: %.0f fps · objetivo %.1f · %.1f Mbps · encode %.1f ms · %d saltados por red · %d repeticiones%@ · cola %d KB",
+            let unusual = skipped > 0 || channel.bufferedAmount > 32 * 1024
+            duoLogPeriodic("directo", unusual: unusual, String(format: "directo: %.0f fps · objetivo %.1f · %.1f Mbps · encode %.1f ms · %d saltados por red · %d repeticiones%@ · cola %d KB",
                           Double(sent) / dt, Double(targetBps) / 1e6, Double(bytes) * 8 / dt / 1e6, p50, skipped, repeatsSent,
                           keys > 0 ? " · \(keys) keyframes" : "", Int(channel.bufferedAmount / 1024)))
         }

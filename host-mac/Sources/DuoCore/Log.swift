@@ -9,9 +9,29 @@ public func duoLog(_ msg: String) {
     LogFile.shared?.write(line)
 }
 
+/// Línea periódica de diagnóstico (cada ~2 s): se escribe siempre que algo esté fuera de lo normal (`unusual`,
+/// marcada con ⚠︎) y, si todo va bien, como resumen a lo más una vez por `every` segundos por cada `key`.
+/// Así el log dura días y al revisarlo saltan a la vista los momentos con problemas.
+public func duoLogPeriodic(_ key: String, unusual: Bool, every: Double = 60, _ msg: @autoclosure () -> String) {
+    let now = Date().timeIntervalSince1970
+    let due = PeriodicLog.lock.withLock { () -> Bool in
+        guard unusual || now - (PeriodicLog.last[key] ?? 0) >= every else { return false }
+        PeriodicLog.last[key] = now
+        return true
+    }
+    if due { duoLog((unusual ? "⚠︎ " : "") + msg()) }
+}
+
+private enum PeriodicLog {
+    static let lock = NSLock()
+    nonisolated(unsafe) static var last: [String: Double] = [:]
+}
+
 final class LogFile {
     static let shared: LogFile? = Bundle.main.bundleIdentifier == nil ? nil : LogFile()
     private let queue = DispatchQueue(label: "duo.log")
+    private static let maxBytes = 5_000_000
+    private static let keep = 4 // archivos viejos además de host.log
     private let url: URL
     private static let fmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"; return f }()
 
@@ -25,11 +45,13 @@ final class LogFile {
 
     func write(_ line: String) {
         queue.async { [url] in
-            // Rotación simple: al pasar 2 MB, el log anterior queda como host.1.log.
-            if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 2_000_000 {
-                let old = url.deletingLastPathComponent().appendingPathComponent("host.1.log")
-                try? FileManager.default.removeItem(at: old)
-                try? FileManager.default.moveItem(at: url, to: old)
+            // Rotación: al pasar 5 MB, host.log → host.1.log → … → host.4.log (el más viejo se borra). Máximo ~25 MB.
+            if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > Self.maxBytes {
+                let dir = url.deletingLastPathComponent()
+                func file(_ i: Int) -> URL { dir.appendingPathComponent("host.\(i).log") }
+                try? FileManager.default.removeItem(at: file(Self.keep))
+                for i in stride(from: Self.keep - 1, through: 1, by: -1) { try? FileManager.default.moveItem(at: file(i), to: file(i + 1)) }
+                try? FileManager.default.moveItem(at: url, to: file(1))
             }
             let data = Data((line + "\n").utf8)
             if let h = try? FileHandle(forWritingTo: url) {

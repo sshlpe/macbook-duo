@@ -351,8 +351,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
                     let dt = max(Date().timeIntervalSince(p.t), 0.001)
                     guard pk > p.pk else { return }
                     self.lastAudioTxLog = Date()
-                    duoLog(String(format: "audio envío: %.0f paquetes/s (debería ~50) · %.0f kbps · al encoder %.2f s de audio por s · nivel %.2f",
-                                  (pk - p.pk) / dt, (by - p.by) * 8 / dt / 1000, (dur - self.prevAudioDur) / dt, level))
+                    let pps = (pk - p.pk) / dt, secs = (dur - self.prevAudioDur) / dt
+                    duoLogPeriodic("audio.envio", unusual: pps < 45 || secs < 0.95 || secs > 1.05,
+                                   String(format: "audio envío: %.0f paquetes/s (debería ~50) · %.0f kbps · al encoder %.2f s de audio por s · nivel %.2f",
+                                          pps, (by - p.by) * 8 / dt / 1000, secs, level))
                 }
             }
             for s in report.statistics.values where s.type == "outbound-rtp" && (s.values["kind"] as? String) == "video" { out = s.values }
@@ -400,7 +402,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         }
     }
 
-    /// Lo que ve el teléfono, cada 2 s: la ida y vuelta de red (en video directo no hay otra línea que la anote) y
+    /// Lo que ve el teléfono (cada 2 s si algo anda mal; si no, un resumen por minuto): la ida y vuelta de red (en video directo no hay otra línea que la anote) y
     /// cómo llega el audio. Así un pico de latencia o un corte de sonido se cruza con las líneas "directo:" del log.
     private func logRx(_ m: Stats) {
         let hasAudio = m.audioConcealPct != nil
@@ -411,7 +413,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         if hasAudio {
             line += " · audio: buffer \(f(m.audioBufferMs)) ms · ocultado \(f(m.audioConcealPct, 1)) % · estirado \(f(m.audioStretchPct, 1)) % · perdidos \(f(m.audioLost))"
         }
-        duoLog(line)
+        let unusual = (m.rttMs ?? 0) > 100 || (m.audioConcealPct ?? 0) > 2 || (m.audioLost ?? 0) >= 3
+        duoLogPeriodic("rx", unusual: unusual, line)
     }
 
     // MARK: input (E2)

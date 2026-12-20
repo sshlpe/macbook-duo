@@ -73,7 +73,8 @@ final class SystemAudioDevice: NSObject, RTCAudioDevice {
         diag.last = now; diag.calls += 1; diag.frames += frames
         if now - diag.t >= 2 {
             let dt = now - diag.t
-            duoLog(String(format: "audio captura: %.0f entregas/s · %.0f muestras/s (debería ~48000) · %.0f por entrega · hueco máx %.0f ms · pico %.0f %%",
+            let rate = Double(diag.frames) / dt
+            duoLogPeriodic("audio.captura", unusual: abs(rate - Self.rate) > 1000 || diag.maxGap > 0.045, String(format: "audio captura: %.0f entregas/s · %.0f muestras/s (debería ~48000) · %.0f por entrega · hueco máx %.0f ms · pico %.0f %%",
                           Double(diag.calls) / dt, Double(diag.frames) / dt, Double(diag.frames) / Double(max(diag.calls, 1)), diag.maxGap * 1000,
                           Double(diag.peak) / 327.67))
             diag = (now, 0, 0, 0, now, 0)
