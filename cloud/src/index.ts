@@ -82,6 +82,7 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/invite") return checkInvite(req, env);
+    if (url.pathname.startsWith("/descargar/")) return download(url.pathname.slice("/descargar/".length));
     if (url.pathname !== "/signal") return env.ASSETS.fetch(req);
 
     const p = url.searchParams;
@@ -104,6 +105,63 @@ export default {
     return env.ROOM.get(env.ROOM.idFromName(mac)).fetch(req);
   },
 } satisfies ExportedHandler<Env>;
+
+// ---------- Descargas: /descargar/windows, /descargar/mac (redirigen al instalador más nuevo) y /descargar/info ----------
+// Releases separados por plataforma (host-win/README.md): Windows publica "win-v<versión>" con Tinybook.exe; el Mac
+// "v<versión>" o "mac-v<versión>" con un .dmg. Así el link que se comparte no cambia al publicar una versión nueva.
+
+const REPO = "sshlpe/macbook-duo";
+const RELEASES_PAGE = `https://github.com/${REPO}/releases`;
+const RELEASES_TTL_S = 300;
+
+interface Installer { version: string; url: string; size: number; page: string }
+
+function newerVersion(a: string, b: string): boolean {
+  const pa = a.split(".").map((x) => parseInt(x) || 0), pb = b.split(".").map((x) => parseInt(x) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
+  }
+  return false;
+}
+
+/** Los instaladores más nuevos de cada plataforma. Cacheado 5 min (la API de GitHub sin token permite 60/h por IP). */
+async function installers(): Promise<Partial<Record<"windows" | "mac", Installer>>> {
+  const api = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
+  const resp = await fetch(api, {
+    headers: { "User-Agent": "tinybook-worker", Accept: "application/vnd.github+json" },
+    cf: { cacheTtl: RELEASES_TTL_S, cacheEverything: true },
+  });
+  if (!resp.ok) throw new Error(`GitHub ${resp.status}`);
+  type Asset = { name: string; browser_download_url: string; size: number };
+  const list = (await resp.json()) as { tag_name: string; draft: boolean; prerelease: boolean; html_url: string; assets: Asset[] }[];
+  const out: Partial<Record<"windows" | "mac", Installer>> = {};
+  for (const r of list) {
+    if (r.draft || r.prerelease) continue;
+    const win = /^win-v(\d[\d.]*)$/.exec(r.tag_name), mac = /^(?:mac-)?v(\d[\d.]*)$/.exec(r.tag_name);
+    const platform = win ? "windows" : mac ? "mac" : null;
+    const version = (win ?? mac)?.[1];
+    const asset = r.assets.find((a) => (win ? a.name === "Tinybook.exe" : a.name.endsWith(".dmg")));
+    if (!platform || !version || !asset) continue;
+    const cur = out[platform];
+    if (!cur || newerVersion(version, cur.version)) {
+      out[platform] = { version, url: asset.browser_download_url, size: asset.size, page: r.html_url };
+    }
+  }
+  return out;
+}
+
+async function download(what: string): Promise<Response> {
+  if (what !== "windows" && what !== "mac" && what !== "info") return text(404, "no existe");
+  let found: Awaited<ReturnType<typeof installers>> = {};
+  try { found = await installers(); } catch (e) { console.log(`descargas: ${e}`); }
+  if (what === "info") {
+    return new Response(JSON.stringify(found), {
+      headers: { "content-type": "application/json", "cache-control": `public, max-age=${RELEASES_TTL_S}` },
+    });
+  }
+  // Sin release (o GitHub caído): a la página de releases, que siempre sirve.
+  return Response.redirect(found[what]?.url ?? RELEASES_PAGE, 302);
+}
 
 /** POST /invite (cabecera X-Duo-Invite): para que la app compruebe el código al configurarse, antes de registrarse.
  *  { required, ok }. Comparte el límite de registros nuevos por IP: no sirve para adivinar el código más rápido. */

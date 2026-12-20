@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { clearPairing, createPairing, loadPairing, parsePairingLink, requestPersistence, type Pairing } from "./lib/pairing";
   import Setup from "./components/Setup.svelte";
+  import Download from "./components/Download.svelte";
   import Viewer from "./components/Viewer.svelte";
   import Lock from "./components/Lock.svelte";
   import { disableLock, lockPref, lockSupported, RELOCK_MS } from "./lib/lock";
@@ -47,7 +48,10 @@
   });
 </script>
 
-{#if loading}
+{#if location.pathname.replace(/\/+$/, "") === "/descargar"}
+  <!-- Para instalar la app en el computador: no toca el emparejamiento ni pide Face ID. -->
+  <Download />
+{:else if loading}
   <div class="center"><div class="spinner"></div></div>
 {:else if pairing && locked}
   <Lock offer={lockPref() === "unset"} hostName={pairing.hostName} onUnlocked={() => (locked = false)}

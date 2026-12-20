@@ -1,5 +1,7 @@
 # Tinybook en Windows (versión de prueba)
 
+> **La forma fácil:** quien te invitó te manda un enlace a la página `/descargar` de su servidor, que trae estos mismos pasos y el texto para pegar con el código ya incluido.
+
 1. **Descarga `Tinybook.exe`** desde [los releases de GitHub](https://github.com/sshlpe/macbook-duo/releases) (el más nuevo que diga *Tinybook para Windows*) y déjalo en una carpeta fija (por ejemplo `Documentos\Tinybook`). No necesita instalación.
 2. **Ábrelo.** Windows va a mostrar "Windows protegió tu PC" porque la app no está firmada: **Más información → Ejecutar de todas formas**. Si el antivirus lo bloquea, agrégalo como excepción: la app captura la pantalla y mueve el mouse, que es justo lo que miran los antivirus.
 3. La primera vez descarga el códec de video (openh264, ~1 MB, del sitio de Cisco) y **abre una página en el navegador que pide la URL del servidor y el código de invitación**: pega los que te pasaron (la URL termina en `workers.dev`) y dale *Guardar*. Se guardan y no se vuelven a pedir.

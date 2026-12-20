@@ -44,7 +44,15 @@ enum ServerSetting {
         alert.addButton(withTitle: "Cancelar")
         alert.window.initialFirstResponder = field
         while alert.runModal() == .alertFirstButtonReturn {
-            guard let u = parse(field.stringValue) else {
+            // El enlace de /descargar trae el código adentro: https://…workers.dev/#invite=CÓDIGO
+            var raw = field.stringValue
+            if let r = raw.range(of: "#invite=") {
+                let inv = String(raw[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                raw = String(raw[..<r.lowerBound])
+                if code.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { code.stringValue = inv }
+                field.stringValue = raw
+            }
+            guard let u = parse(raw) else {
                 alert.informativeText = "Esa URL no sirve: tiene que ser https (por ejemplo https://macbook-duo.tu-usuario.workers.dev)."
                 continue
             }

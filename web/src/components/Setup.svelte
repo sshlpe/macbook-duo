@@ -46,7 +46,7 @@
   <header>
     <img src="/icon-180.png" alt="" width="64" height="64" />
     <h1>Tinybook</h1>
-    <p class="sub">Usa tu Mac desde el Duo.</p>
+    <p class="sub">Usa tu computador desde el teléfono.</p>
   </header>
 
   {#if !standalone}
@@ -62,8 +62,8 @@
   {/if}
 
   <section class="card">
-    <h2>Emparejar con tu Mac</h2>
-    <p>En el Mac, abre <b>Tinybook</b> en la barra de menú y elige <b>Emparejar dispositivo…</b></p>
+    <h2>Emparejar con tu computador</h2>
+    <p>En el computador, abre el menú de <b>Tinybook</b> (en la barra de menú del Mac, o en el ícono junto al reloj en Windows) y elige <b>Emparejar…</b></p>
     <button class="primary" onclick={scan}>Escanear el código QR</button>
 
     <div class="or">o</div>
@@ -73,6 +73,8 @@
     </div>
     {#if error || scanError}<p class="error">{error || scanError}</p>{/if}
   </section>
+
+  <p class="install">¿Todavía no tienes Tinybook en el computador? Abre <b>{location.host}/descargar</b> en el computador.</p>
 </main>
 
 {#if scanning}
@@ -80,7 +82,7 @@
     <!-- svelte-ignore a11y_media_has_caption -->
     <video bind:this={video} playsinline muted></video>
     <div class="frame"></div>
-    <p>Apunta al código QR de la pantalla del Mac</p>
+    <p>Apunta al código QR de la pantalla del computador</p>
     <button onclick={cancelScan}>Cancelar</button>
   </div>
 {/if}
@@ -104,6 +106,7 @@
   .or { text-align: center; color: var(--text-3); margin: 14px 0; font-size: 13px; }
   .paste { display: flex; gap: 8px; }
   .paste input { flex: 1; min-width: 0; }
+  .install { text-align: center; color: var(--text-3); font-size: 13px; line-height: 1.45; }
   .error { color: var(--red) !important; font-size: 14px !important; margin: 12px 0 0; }
 
   .scanner { position: fixed; inset: 0; background: #000; z-index: 10; display: grid; place-items: center; }

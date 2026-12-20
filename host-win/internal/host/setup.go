@@ -40,6 +40,16 @@ func ParseServer(raw string) (*url.URL, error) {
 	return u, nil
 }
 
+// SplitInvite separa el código de invitación de un enlace como https://…workers.dev/#invite=ABCD-EFGH-JKLM (el que
+// arma la página /descargar). Sin #invite=, devuelve el texto tal cual y "".
+func SplitInvite(raw string) (server, invite string) {
+	s := strings.TrimSpace(raw)
+	if i := strings.Index(s, "#invite="); i >= 0 {
+		return s[:i], strings.TrimSpace(s[i+len("#invite="):])
+	}
+	return s, ""
+}
+
 // CheckServer comprueba que en esa URL responde un servidor de Tinybook (la app web se llama así) y, si el
 // servidor pide código de invitación, que invite sea el correcto.
 func CheckServer(ctx context.Context, u *url.URL, invite string) error {
@@ -125,6 +135,12 @@ func AskServer(current, currentInvite string, open func(string) error, timeout t
 			var in struct{ URL, Invite string }
 			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in)
 			in.Invite = strings.TrimSpace(in.Invite)
+			if raw, inv := SplitInvite(in.URL); inv != "" {
+				in.URL = raw
+				if in.Invite == "" {
+					in.Invite = inv
+				}
+			}
 			u, err := ParseServer(in.URL)
 			if err == nil {
 				err = CheckServer(r.Context(), u, in.Invite)
@@ -190,6 +206,13 @@ var setupTmpl = template.Must(template.New("s").Parse(`<!doctype html>
 </main>
 <script>
   const base = location.pathname;
+  // Si pegan el enlace de /descargar (…/#invite=CÓDIGO), el código pasa solo a su campo.
+  document.getElementById("u").addEventListener("input", (ev) => {
+    const v = ev.target.value, i = v.indexOf("#invite=");
+    if (i < 0) return;
+    ev.target.value = v.slice(0, i);
+    document.getElementById("i").value = v.slice(i + 8).trim();
+  });
   document.getElementById("f").onsubmit = async (ev) => {
     ev.preventDefault();
     const b = document.getElementById("b"), e = document.getElementById("e");

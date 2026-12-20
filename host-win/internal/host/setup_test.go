@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+func TestSplitInvite(t *testing.T) {
+	s, i := SplitInvite(" https://x.workers.dev/#invite=ABCD-1234 ")
+	if s != "https://x.workers.dev/" || i != "ABCD-1234" {
+		t.Fatalf("%q %q", s, i)
+	}
+	if s, i := SplitInvite("https://x.workers.dev"); s != "https://x.workers.dev" || i != "" {
+		t.Fatalf("%q %q", s, i)
+	}
+}
+
 func TestParseServer(t *testing.T) {
 	for in, want := range map[string]string{
 		"algo.workers.dev":             "https://algo.workers.dev",
@@ -92,6 +102,9 @@ func TestAskServer(t *testing.T) {
 	if m := post(worker.URL, "otro"); !strings.Contains(m["error"], "no es correcto") {
 		t.Fatalf("aceptó un código equivocado: %v", m)
 	}
+	if m := post(worker.URL + "/#invite=otro"); !strings.Contains(m["error"], "no es correcto") {
+		t.Fatalf("aceptó un código equivocado dentro del enlace: %v", m)
+	}
 	if m := post(worker.URL+"/", " abcd-1234 "); m["ok"] != worker.URL {
 		t.Fatalf("rechazó el servidor bueno con su código: %v", m)
 	}
@@ -105,7 +118,11 @@ func TestCheckServerLive(t *testing.T) {
 		t.Skip()
 	}
 	u, _ := ParseServer("macbook-duo.seba98-lepe.workers.dev")
-	if err := CheckServer(t.Context(), u, ""); err != nil {
+	// Sin el código: el Worker real lo pide, así que se comprueba solo que responda y que lo exija.
+	if err := checkTinybook(t.Context(), u); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkInvite(t.Context(), u, "NO-ES-EL-CODIGO"); err == nil || !strings.Contains(err.Error(), "no es correcto") {
 		t.Fatal(err)
 	}
 }
