@@ -1,5 +1,5 @@
 .PHONY: windows release publish test clean
-VERSION ?= 0.1.0
+VERSION ?= 0.1.2
 # Sin SERVER, el .exe pregunta la URL del Worker la primera vez (así salen los releases públicos).
 # Para una copia de prueba propia: make windows SERVER=https://…workers.dev
 SERVER ?=
