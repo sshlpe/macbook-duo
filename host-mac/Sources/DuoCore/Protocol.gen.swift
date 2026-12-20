@@ -49,12 +49,28 @@ public struct MacDisplay: Codable, Equatable, Sendable {
     public var pt: Size
     public var main: Bool
     public var builtin: Bool
-    public init(id: Int, name: String, pt: Size, main: Bool, builtin: Bool) {
+    public var frame: Rect?
+    public init(id: Int, name: String, pt: Size, main: Bool, builtin: Bool, frame: Rect? = nil) {
         self.id = id
         self.name = name
         self.pt = pt
         self.main = main
         self.builtin = builtin
+        self.frame = frame
+    }
+}
+
+/// Miniatura fija de lo que muestra un monitor (el reemplazado por la virtual: lo que muestra la virtual).
+public struct DisplayThumb: Codable, Equatable, Sendable {
+    public var id: Int
+    public var jpeg: String
+    public var w: Int
+    public var h: Int
+    public init(id: Int, jpeg: String, w: Int, h: Int) {
+        self.id = id
+        self.jpeg = jpeg
+        self.w = w
+        self.h = h
     }
 }
 
@@ -343,12 +359,14 @@ public struct DisplayRequest: Codable, Equatable, Sendable {
     public var uiScale: Double
     public var fps: Int
     public var target: Int?
-    public init(mode: DisplayRequestMode, px: Size, uiScale: Double, fps: Int, target: Int? = nil) {
+    public var replace: Int?
+    public init(mode: DisplayRequestMode, px: Size, uiScale: Double, fps: Int, target: Int? = nil, replace: Int? = nil) {
         self.mode = mode
         self.px = px
         self.uiScale = uiScale
         self.fps = fps
         self.target = target
+        self.replace = replace
     }
 }
 
@@ -451,11 +469,31 @@ public struct DisplayState: Codable, Equatable, Sendable {
     public var px: Size
     public var pt: Size
     public var displayId: Int
-    public init(mode: DisplayStateMode, px: Size, pt: Size, displayId: Int) {
+    public var replaces: Int?
+    public init(mode: DisplayStateMode, px: Size, pt: Size, displayId: Int, replaces: Int? = nil) {
         self.mode = mode
         self.px = px
         self.pt = pt
         self.displayId = displayId
+        self.replaces = replaces
+    }
+}
+
+/// teléfono → host: al abrir el selector de pantallas. El host contesta con display.thumbs.
+public struct DisplayThumbsGet: Codable, Equatable, Sendable {
+    public static let type = "display.thumbs.get"
+    public var t: String = "display.thumbs.get"
+    public init() {
+    }
+}
+
+/// host → teléfono: una miniatura por monitor (~320 px de ancho).
+public struct DisplayThumbs: Codable, Equatable, Sendable {
+    public static let type = "display.thumbs"
+    public var t: String = "display.thumbs"
+    public var thumbs: [DisplayThumb]
+    public init(thumbs: [DisplayThumb]) {
+        self.thumbs = thumbs
     }
 }
 
@@ -834,6 +872,8 @@ public enum ControlMessage: Codable, Equatable, Sendable {
     case latencyReport(LatencyReport)
     case displayList(DisplayList)
     case displayState(DisplayState)
+    case displayThumbsGet(DisplayThumbsGet)
+    case displayThumbs(DisplayThumbs)
     case streamKeyframe(StreamKeyframe)
     case stats(Stats)
     case capabilities(Capabilities)
@@ -867,6 +907,8 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case "latency.report": self = .latencyReport(try LatencyReport(from: decoder))
         case "display.list": self = .displayList(try DisplayList(from: decoder))
         case "display.state": self = .displayState(try DisplayState(from: decoder))
+        case "display.thumbs.get": self = .displayThumbsGet(try DisplayThumbsGet(from: decoder))
+        case "display.thumbs": self = .displayThumbs(try DisplayThumbs(from: decoder))
         case "stream.keyframe": self = .streamKeyframe(try StreamKeyframe(from: decoder))
         case "stats": self = .stats(try Stats(from: decoder))
         case "capabilities": self = .capabilities(try Capabilities(from: decoder))
@@ -900,6 +942,8 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case .latencyReport(let m): try m.encode(to: encoder)
         case .displayList(let m): try m.encode(to: encoder)
         case .displayState(let m): try m.encode(to: encoder)
+        case .displayThumbsGet(let m): try m.encode(to: encoder)
+        case .displayThumbs(let m): try m.encode(to: encoder)
         case .streamKeyframe(let m): try m.encode(to: encoder)
         case .stats(let m): try m.encode(to: encoder)
         case .capabilities(let m): try m.encode(to: encoder)

@@ -13,6 +13,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     var pairingCode: (() -> PairingCode?)?
     /// El viewer pidió otra pantalla (E4). Lo resuelve HostController, que luego llama a `setDisplay`.
     var onDisplayRequest: ((DisplayRequest) -> Void)?
+    /// El viewer abrió el selector de pantallas: HostController arma las miniaturas y llama a `sendThumbs`.
+    var onThumbsRequest: (() -> Void)?
     var onAudio: ((Bool) -> Void)?
     /// Spike WebCodecs: el teléfono pidió el video por el canal `video` (o volver a la pista de WebRTC con nil).
     /// HostController manda ahí los cuadros capturados en vez de a la pista.
@@ -271,6 +273,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard isAuthenticated else { return }
             onDisplayRequest?(m)
 
+        case .displayThumbsGet:
+            guard isAuthenticated else { return }
+            onThumbsRequest?()
         case .hostUpdate(let m):
             guard case .authenticated(let name) = state else { return }
             onHostUpdate?(m.action, name)
@@ -321,13 +326,19 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     }
 
     /// La pantalla transmitida cambió: el input apunta a ella y el viewer recibe sus medidas.
-    func setDisplay(_ id: CGDirectDisplayID, mode: DisplayStateMode, px: CGSize) {
+    func setDisplay(_ id: CGDirectDisplayID, mode: DisplayStateMode, px: CGSize, replaces: CGDirectDisplayID? = nil) {
         guard isAuthenticated, let inj = injector else { return }
         inj.retarget(id)
         let b = inj.bounds
         sendControl(.displayState(DisplayState(mode: mode, px: Size(w: px.width, h: px.height),
-                                               pt: Size(w: b.width, h: b.height), displayId: Int(id))))
+                                               pt: Size(w: b.width, h: b.height), displayId: Int(id),
+                                               replaces: replaces.map { Int($0) })))
         pollCursor(force: true)
+    }
+
+    func sendThumbs(_ thumbs: [DisplayThumb]) {
+        guard isAuthenticated else { return }
+        sendControl(.displayThumbs(DisplayThumbs(thumbs: thumbs)))
     }
 
     /// Los monitores del Mac, para el selector del teléfono.

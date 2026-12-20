@@ -25,9 +25,20 @@
         "name": { "type": "string" },
         "pt": { "$ref": "#/$defs/Size" },
         "main": { "type": "boolean" },
-        "builtin": { "type": "boolean" }
+        "builtin": { "type": "boolean" },
+        "frame": { "$ref": "#/$defs/Rect", "description": "Lugar en la disposición de macOS (puntos, origen arriba a la izquierda de la principal). Mientras la virtual lo reemplaza, el de antes." }
       },
       "required": ["id", "name", "pt", "main", "builtin"]
+    },
+    "DisplayThumb": {
+      "type": "object",
+      "description": "Miniatura fija de lo que muestra un monitor (el reemplazado por la virtual: lo que muestra la virtual).",
+      "properties": {
+        "id": { "type": "integer", "description": "MacDisplay.id" },
+        "jpeg": { "type": "string", "description": "JPEG en base64" },
+        "w": { "type": "integer" }, "h": { "type": "integer" }
+      },
+      "required": ["id", "jpeg", "w", "h"]
     },
     "SessionDescription": {
       "type": "object",
@@ -198,7 +209,8 @@
         "px": { "$ref": "#/$defs/Size" },
         "uiScale": { "type": "number" },
         "fps": { "type": "integer" },
-        "target": { "type": "integer", "description": "mirror: el monitor a transmitir (MacDisplay.id). Sin él, o si ya no está, la principal." }
+        "target": { "type": "integer", "description": "mirror: el monitor a transmitir (MacDisplay.id). Sin él, o si ya no está, la principal." },
+        "replace": { "type": "integer", "description": "virtual: el monitor que la virtual reemplaza (solo él la espeja; los demás siguen extendidos). Sin él, o si ya no está, la principal." }
       },
       "required": ["mode", "px", "uiScale", "fps"]
     },
@@ -255,9 +267,22 @@
         "mode": { "enum": ["virtual", "mirror"] },
         "px": { "$ref": "#/$defs/Size" },
         "pt": { "$ref": "#/$defs/Size" },
-        "displayId": { "type": "integer" }
+        "displayId": { "type": "integer" },
+        "replaces": { "type": "integer", "description": "virtual: el monitor reemplazado (MacDisplay.id)" }
       },
       "required": ["mode", "px", "pt", "displayId"]
+    },
+    "display.thumbs.get": {
+      "x-channel": "control",
+      "description": "teléfono → host: al abrir el selector de pantallas. El host contesta con display.thumbs.",
+      "type": "object", "properties": {}, "required": []
+    },
+    "display.thumbs": {
+      "x-channel": "control",
+      "description": "host → teléfono: una miniatura por monitor (~320 px de ancho).",
+      "type": "object",
+      "properties": { "thumbs": { "type": "array", "items": { "$ref": "#/$defs/DisplayThumb" } } },
+      "required": ["thumbs"]
     },
     "stream.keyframe": {
       "x-channel": "control",

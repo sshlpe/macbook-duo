@@ -41,6 +41,8 @@ final class Probe: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         Task { @MainActor in
             print("disponible:", VirtualDisplay.available)
+            if let h = opt("--hold-fake").flatMap(Double.init) { await MultiProbe(shotDir: nil).hold(h); return }
+            if args.contains("--multi") { await MultiProbe(shotDir: shotDir).run(); return }
             for (i, s) in sizes.enumerated() {
                 if i > 0, args.contains("--gap") { vd.destroy(); try? await Task.sleep(for: .seconds(1)) }
                 let t0 = Date()

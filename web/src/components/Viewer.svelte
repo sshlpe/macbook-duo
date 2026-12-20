@@ -91,21 +91,45 @@
   /** Cerrado y en vertical, la interfaz se dibuja girada para usar el teléfono en horizontal. */
   let rotPref = $state<Rotation>((Number(localStorage.getItem("rot") ?? 90) as Rotation));
   $effect(() => { localStorage.setItem("display", displayPref); localStorage.setItem("uiScale2", String(uiScale)); localStorage.setItem("rot", String(rotPref)); });
-  let displayState = $state<{ mode: string; w: number; h: number; id: number } | null>(null);
-  // Multipantalla: "A la medida" junta todo en la virtual; cada monitor real se ve tal cual (espejo de ese monitor).
+  let displayState = $state<{ mode: string; w: number; h: number; id: number; replaces?: number } | null>(null);
+  // Multipantalla: el teléfono toma un monitor del Mac. "A la medida": la virtual lo reemplaza (solo él la
+  // espeja; los demás siguen extendidos con su escritorio). "Tal cual": se ve ese monitor sin cambiarle la forma.
+  // El monitor y el modo se eligen por separado: cambiar de monitor no saca de la virtual.
   let macDisplays = $state<MacDisplay[]>([]);
   let displayTarget = $state<number>(Number(localStorage.getItem("displayTarget")) || 0);
   $effect(() => localStorage.setItem("displayTarget", String(displayTarget)));
-  /** Monitor elegido en espejo: el guardado si sigue conectado, si no el principal. */
-  const mirrorTarget = $derived(macDisplays.find((d) => d.id === displayTarget) ?? macDisplays.find((d) => d.main));
+  /** Monitor elegido: el guardado si sigue conectado, si no el principal. */
+  const chosenMonitor = $derived(macDisplays.find((d) => d.id === displayTarget) ?? macDisplays.find((d) => d.main));
+  /** El monitor que el teléfono tiene ahora (según el Mac); mientras no hay estado, el elegido. */
+  const activeMonitor = $derived(displayState ? (displayState.mode === "virtual" ? displayState.replaces : displayState.id) ?? chosenMonitor?.id : chosenMonitor?.id);
   let screenPicker = $state(false);
+  /** Miniaturas fijas de cada monitor (data URL), pedidas al abrir el selector; quedan las de la vez anterior. */
+  let thumbs = $state<Record<number, string>>({});
+  /** Los monitores de izquierda a derecha, como están en el escritorio: deslizar el carrusel es moverse entre ellos. */
+  const orderedDisplays = $derived([...macDisplays].sort((a, b) => (a.frame?.x ?? 0) - (b.frame?.x ?? 0) || (a.frame?.y ?? 0) - (b.frame?.y ?? 0)));
+  /** Dónde está un monitor respecto del principal. */
+  function whereIs(d: MacDisplay): string {
+    const m = macDisplays.find((x) => x.main);
+    if (d.main || !m?.frame || !d.frame) return d.main ? "principal" : "";
+    const dx = d.frame.x + d.frame.w / 2 - (m.frame.x + m.frame.w / 2), dy = d.frame.y + d.frame.h / 2 - (m.frame.y + m.frame.h / 2);
+    return Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? "a la izquierda" : "a la derecha") : (dy < 0 ? "arriba" : "abajo");
+  }
+  /** Al abrir el selector, la tarjeta activa queda centrada. */
+  function scrollIntoViewIf(el: HTMLElement, on: boolean) {
+    if (on) requestAnimationFrame(() => el.scrollIntoView({ inline: "center", block: "nearest" }));
+  }
+  function openPicker() {
+    tick();
+    screenPicker = !screenPicker;
+    if (screenPicker) session.requestThumbs();
+  }
   // Prueba de latencia (lib/latency.ts).
   let lat = $state<{ done: number; total: number; result?: LatencyResult; error?: string } | null>(null);
   async function runLatency() {
     sheet = false;
     lat = { done: 0, total: 20 };
     try {
-      const mode = displayState?.mode === "virtual" ? "a la medida" : (macDisplays.find((d) => d.id === displayState?.id)?.name ?? "espejo");
+      const mode = displayState?.mode === "virtual" ? "a la medida" : (macDisplays.find((d) => d.id === displayState?.id)?.name ?? "tal cual");
       const result = await measureLatency(session, frameSource(), displayState?.w ?? 0, directOn ? `${mode} · directo` : mode, (done, total) => { if (lat) lat = { ...lat, done, total }; });
       lat = { done: 20, total: 20, result };
     } catch (e) {
@@ -119,12 +143,24 @@
     shortcut: (keys: string[]) => kb.shortcut(keys),
     zoom: (z: number) => (z <= 1 ? (zoom = { z: 1, px: 0, py: 0 }) : setZoom(z, 0, 0)),
     measure: (label: string) => measureLatency(session, frameSource(), displayState?.w ?? 0, label, () => {}),
+    // Multipantalla (bench/multi.mjs).
+    displays: () => ({ list: $state.snapshot(macDisplays), state: $state.snapshot(displayState), active: activeMonitor, thumbs: Object.keys(thumbs).map(Number) }),
+    choose: (id: number) => chooseMonitor(id),
+    mode: (p: DisplayPref) => chooseMode(p),
+    uiScale: (v: number) => (uiScale = v),
+    picker: () => openPicker(),
+    disconnect: () => disconnect(),
   };
-  function chooseDisplay(id: number | "virtual") {
+  /** Elige el monitor que toma el teléfono (sin cambiar de modo). Tocar el que ya está no hace nada. */
+  function chooseMonitor(id: number) {
     tick();
-    if (id === "virtual") displayPref = "virtual";
-    else { displayPref = "mirror"; displayTarget = id; }
     screenPicker = false;
+    if (id !== activeMonitor) displayTarget = id;
+  }
+  function chooseMode(p: DisplayPref) {
+    if (p === displayPref) return;
+    tick();
+    displayPref = p;
   }
 
   let vw = $state(innerWidth), vh = $state(innerHeight);
@@ -144,6 +180,13 @@
   /** En horizontal con teclado + trackpad no cabe todo apilado: el trackpad va al lado de la pantalla, en
    *  el ancho que el video (limitado por el alto) deja libre. */
   const padBeside = $derived(landscape && k2Visible && showPad);
+  /** Ancho del trackpad al costado. En "a la medida" sale solo del viewport: la pantalla virtual toma la
+   *  forma de lo que sobra. Antes la pantalla tomaba la proporción del Mac (displayState), que a su vez salía
+   *  de medir la pantalla: un ciclo, y el trackpad quedaba de otro ancho según el camino (girar con el
+   *  teclado puesto, ponerlo después, venir de pantalla completa). En espejo la proporción es la del monitor
+   *  real, que no depende del layout, y el trackpad toma lo que deja el video. */
+  const fitBeside = $derived(padBeside && displayPref === "mirror" && displayState != null);
+  const padW = $derived(fitBeside ? null : Math.round(Math.max(150, Math.min(300, lw * 0.26))));
   /** En horizontal el teclado Mac va a su alto propio (más bajo que en vertical) y la pantalla toma el resto. */
   const kbH = $derived(landscape ? Math.max(28, Math.min(40, Math.round((lh - 60) * 0.42 / 5.2))) : undefined);
 
@@ -329,8 +372,9 @@
     session.onHost = (h) => { hostInfo = h; hostKnown = true; hostUpd = null; };
     session.onHostUpdate = (s) => (hostUpd = s);
     session.onStats = (s) => (stats = s);
-    session.onDisplay = (d) => { pointer.display(d); displayState = { mode: d.mode, w: d.pt.w, h: d.pt.h, id: d.displayId }; };
+    session.onDisplay = (d) => { pointer.display(d); displayState = { mode: d.mode, w: d.pt.w, h: d.pt.h, id: d.displayId, replaces: d.replaces }; };
     session.onDisplays = (d) => (macDisplays = d);
+    session.onThumbs = (t) => (thumbs = { ...thumbs, ...Object.fromEntries(t.map((x) => [x.id, `data:image/jpeg;base64,${x.jpeg}`])) });
     session.onCursor = (c) => pointer.remote(c);
     session.onStream = (s) => {
       if (!video) return;
@@ -466,7 +510,8 @@
   $effect(() => { if (phase.kind !== "connected") lastDisplayKey = ""; });
   $effect(() => {
     void lw; void lh; void rotation; void screenBasis;
-    const target = displayPref === "mirror" ? mirrorTarget?.id : undefined;
+    // Con un solo monitor no se manda: el Mac usa la principal.
+    const target = macDisplays.length > 1 ? chosenMonitor?.id : undefined;
     const req = { mode: displayPref, uiScale, target, connected: phase.kind === "connected" };
     // Con el teclado escondido se mide igual, pero solo si aún no se pidió nada en esta conexión (p. ej. se
     // reconectó en pantalla completa): si no, el Mac se quedaba en la pantalla real a 2940×1912. Cambiar de
@@ -607,14 +652,8 @@
 </script>
 
 {#snippet displayOptions()}
-  <button class:on={displayPref === "virtual"} onclick={() => chooseDisplay("virtual")}>A la medida</button>
-  {#if macDisplays.length}
-    {#each macDisplays as d (d.id)}
-      <button class:on={displayPref === "mirror" && mirrorTarget?.id === d.id} onclick={() => chooseDisplay(d.id)}>{d.name}</button>
-    {/each}
-  {:else}
-    <button class:on={displayPref === "mirror"} onclick={() => (displayPref = "mirror")}>Espejo</button>
-  {/if}
+  <button class:on={displayPref === "virtual"} onclick={() => chooseMode("virtual")}>A la medida</button>
+  <button class:on={displayPref === "mirror"} onclick={() => chooseMode("mirror")}>Tal cual</button>
 {/snippet}
 
 <div class="stage split" bind:this={stageEl} class:kb-land={landscape && k2Visible}
@@ -625,8 +664,8 @@
   <div class="lvh-probe" bind:clientHeight={lvhH} aria-hidden="true"></div>
   <div class="safe-probe" bind:clientHeight={safeTop} aria-hidden="true"></div>
   <div class="main" class:beside={padBeside} style:flex-basis={screenBasis}>
-  <div class="screen" bind:this={screenEl} class:fit={padBeside && displayState}
-    style:aspect-ratio={padBeside && displayState ? `${displayState.w} / ${displayState.h}` : null}>
+  <div class="screen" bind:this={screenEl} class:fit={fitBeside}
+    style:aspect-ratio={fitBeside && displayState ? `${displayState.w} / ${displayState.h}` : null}>
     <div class="surface" style:left="{content.x}px" style:top="{content.y}px" style:width="{content.w}px" style:height="{content.h}px"
       style:transform="translate({-zoom.px}px, {-zoom.py}px) scale({zoom.z})">
       <!-- svelte-ignore a11y_media_has_caption -->
@@ -661,7 +700,7 @@
       </div>
     {/if}
   </div>
-  {#if connected && padBeside}<div class="pad pad-beside" bind:this={padEl}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>{/if}
+  {#if connected && padBeside}<div class="pad pad-beside" bind:this={padEl} style:flex={padW != null ? `0 0 ${padW}px` : null}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>{/if}
   </div>
 
   {#if connected && deck !== "full"}
@@ -676,9 +715,11 @@
         {#if padBeside}
           <button class="sk icon" class:new={clipNew} onclick={openClip} aria-label="Portapapeles"><Icon name="paste" size={15} /></button>
           <button class="sk icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={15} /></button>
+          <!-- Ajustes vive en la fila del trackpad, que en horizontal no se dibuja. -->
+          <button class="sk icon" onclick={() => { tick(); sheet = !sheet; }} aria-label="Ajustes"><Icon name="gear" size={15} /></button>
         {/if}
         {#if macDisplays.length > 1}
-          <button class="sk icon" onclick={() => { tick(); screenPicker = !screenPicker; }} aria-label="Cambiar de pantalla"><Icon name="monitor" size={15} /></button>
+          <button class="sk icon" onclick={openPicker} aria-label="Cambiar de pantalla"><Icon name="monitor" size={15} /></button>
         {/if}
         <!-- Pantalla completa arriba, lejos de donde se sostiene el teléfono (abajo se tocaba sin querer). -->
         <button class="sk icon" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={15} /></button>
@@ -740,7 +781,26 @@
   {#if screenPicker}
     <div class="clip picker" role="dialog" aria-label="Pantalla del Mac">
       <div class="clip-h">Pantalla del Mac <button class="x" onclick={() => (screenPicker = false)} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
-      <div class="seg wrap">{@render displayOptions()}</div>
+      <!-- Tarjetas en el orden del escritorio, de izquierda a derecha. La imagen es fija: lo que mostraba
+           cada monitor al abrir el selector. -->
+      <div class="cards">
+        {#each orderedDisplays as d (d.id)}
+          {@const on = d.id === activeMonitor}
+          <button class="card" class:on onclick={() => chooseMonitor(d.id)} aria-pressed={on}
+            use:scrollIntoViewIf={on}>
+            <div class="thumb" style:aspect-ratio={`${d.frame?.w ?? d.pt.w} / ${d.frame?.h ?? d.pt.h}`}>
+              {#if thumbs[d.id]}<img src={thumbs[d.id]} alt="" />{:else}<span class="thumb-wait"><Icon name="monitor" size={22} /></span>{/if}
+              {#if on}<span class="badge">En el teléfono</span>{/if}
+            </div>
+            <span class="card-name">{d.name}</span>
+            <span class="card-where">{whereIs(d)}</span>
+          </button>
+        {/each}
+      </div>
+      <div class="seg">{@render displayOptions()}</div>
+      <div class="clip-l">{displayPref === "virtual"
+        ? "A la medida: el teléfono reemplaza ese monitor con su forma; los demás siguen igual."
+        : "Tal cual: se ve el monitor completo, con bordes si no tiene la forma del teléfono."}</div>
     </div>
   {/if}
   {#if myWords}
@@ -795,20 +855,23 @@
       {:else if connected}
         <!-- Segmentado: muestra el modo actual sin ambigüedad, y tocar el activo no hace nada (el Mac no
              reacomoda ventanas por un toque sin querer). Con varios monitores, "Espejo" abre el selector. -->
-        <div class="tb-seg" role="group" aria-label="Pantalla del Mac">
-          <button class:on={displayPref === "virtual"} onclick={() => { if (displayPref !== "virtual") chooseDisplay("virtual"); }}>Medida</button>
-          <button class:on={displayPref === "mirror"} onclick={() => {
-            if (macDisplays.length > 1) { tick(); screenPicker = !screenPicker; }
-            else if (displayPref !== "mirror") chooseDisplay(mirrorTarget?.id ?? displayTarget);
-          }}>{displayPref === "mirror" && macDisplays.length > 1 ? (mirrorTarget?.name ?? "Espejo") : "Espejo"}</button>
+        <div class="tb-seg" role="group" aria-label="Forma de la pantalla del Mac">
+          <button class:on={displayPref === "virtual"} onclick={() => chooseMode("virtual")}>Medida</button>
+          <button class:on={displayPref === "mirror"} onclick={() => chooseMode("mirror")}>Tal cual</button>
         </div>
+        {#if macDisplays.length > 1}
+          <button class="tb-btn tb-mon" onclick={openPicker} aria-label="Elegir pantalla del Mac">
+            <Icon name="monitor" size={14} /><span>{macDisplays.find((d) => d.id === activeMonitor)?.name ?? "Pantalla"}</span>
+          </button>
+        {/if}
         <!-- Subir ya está junto al trackpad; aquí solo cuando los controles de abajo están escondidos. -->
         {#if deck === "full" || padBeside}
           <button class="tb-btn icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={14} /></button>
         {/if}
       {/if}
     </div>
-  {:else}
+  {:else if !padBeside}
+    <!-- Con el trackpad al costado la pastilla quedaba encima de él (robaba toques): ahí Ajustes va en la fila de atajos. -->
     <button class="pill" class:ok={connected} onclick={() => (sheet = !sheet)} aria-label="Ajustes y estado">
       <span class="dot"></span>{connected ? pairing.hostName : "Sin conexión"}
     </button>
@@ -852,6 +915,12 @@
       <div class="seg">
         {@render displayOptions()}
       </div>
+      {#if macDisplays.length > 1}
+        <div class="seg sheet-mon">
+          <button onclick={() => { sheet = false; openPicker(); }}>
+            En el teléfono: {macDisplays.find((d) => d.id === activeMonitor)?.name ?? "—"} · Cambiar…</button>
+        </div>
+      {/if}
       {#if displayPref === "virtual"}
         <div class="seg-label">Tamaño de la interfaz del Mac</div>
         <div class="seg">
@@ -893,7 +962,7 @@
         {#if hasPosture}<dt>Modo</dt><dd>{MODE_NAMES[mode]}</dd>{/if}
         {#if connected}
           <dt>Viewport</dt><dd>{vw}×{vh} · visible {Math.round(vvH)} · lvh {lvhH} · pliegue {foldAt != null ? Math.round(foldAt) : "—"}</dd>
-          <dt>Pantalla</dt><dd>{displayState ? `${displayState.mode === "virtual" ? "A la medida" : (macDisplays.find((d) => d.id === displayState?.id)?.name ?? "Espejo")} · ${Math.round(displayState.w)}×${Math.round(displayState.h)} pt` : "—"}</dd>
+          <dt>Pantalla</dt><dd>{displayState ? `${displayState.mode === "virtual" ? "A la medida" : "Tal cual"} · ${macDisplays.find((d) => d.id === activeMonitor)?.name ?? "—"} · ${Math.round(displayState.w)}×${Math.round(displayState.h)} pt` : "—"}</dd>
           <dt>Ruta</dt><dd>{stats.route ?? "—"}</dd>
           <dt>Relevo</dt><dd>{stats.relay ?? "—"}</dd>
           <dt>Ida y vuelta de red</dt><dd>{stats.rttMs != null ? `${Math.round(stats.rttMs)} ms` : "—"}</dd>
@@ -996,6 +1065,35 @@
     background: rgba(30, 30, 32, .94); backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px); box-shadow: 0 10px 40px rgba(0, 0, 0, .6);
   }
   .clip-h { display: flex; justify-content: space-between; align-items: center; font-size: 16px; font-weight: 600; }
+  /* Selector de pantallas: tarjetas que se desplazan de lado y se detienen en cada una. */
+  .picker { width: min(94%, 560px); }
+  .cards {
+    display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 4px 2px 6px;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  }
+  .cards::-webkit-scrollbar { display: none; }
+  .card {
+    flex: 0 0 auto; scroll-snap-align: center; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 0; background: none; color: var(--text-1);
+  }
+  .thumb {
+    position: relative; height: 112px; max-width: 220px; border-radius: 10px; overflow: hidden; background: #1c1c1e;
+    outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .15s;
+  }
+  .card.on .thumb { outline-color: #0a84ff; }
+  .card:active .thumb { opacity: .75; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb-wait { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); }
+  .badge {
+    position: absolute; left: 6px; bottom: 6px; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 600;
+    background: #0a84ff; color: #fff;
+  }
+  .card-name { font-size: 13px; font-weight: 600; margin-top: 4px; }
+  .card-where { font-size: 11px; color: var(--text-3); min-height: 13px; }
+  .sheet-mon { margin-top: 6px; }
+  .sheet-mon button { white-space: normal; text-align: left; }
+  .tb-mon { width: auto; display: flex; gap: 5px; padding: 0 8px; font-size: 12px; max-width: 130px; }
+  .tb-mon span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .clip-h .x { padding: 4px; background: none; color: var(--text-2); }
   .clip-l { font-size: 12px; color: var(--text-3); margin-top: 4px; }
   .clip-t {

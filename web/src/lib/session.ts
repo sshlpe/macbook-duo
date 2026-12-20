@@ -3,7 +3,7 @@
 import { BENCH, BENCH_PX } from "./bench";
 import {
   CHANNELS, PROTOCOL_REVISION, PROTOCOL_VERSION,
-  type ClientInfo, type HostInfo, type HostUpdateState, type ControlMessage, type Cursor, type DisplayState, type MacDisplay, type InputMessage, type MotionMessage,
+  type ClientInfo, type HostInfo, type HostUpdateState, type ControlMessage, type Cursor, type DisplayState, type DisplayThumb, type MacDisplay, type InputMessage, type MotionMessage,
   type PairDeniedReason, type SignalMessage,
 } from "./protocol.gen";
 import { fingerprint, signAuth, signalKey, signalSignature } from "./crypto";
@@ -40,6 +40,8 @@ export class Session {
   onDisplay: (d: DisplayState) => void = () => {};
   /** Monitores del Mac (al conectar y cuando se conecta o desconecta uno). */
   onDisplays: (d: MacDisplay[]) => void = () => {};
+  /** Miniaturas de los monitores, en respuesta a requestThumbs. */
+  onThumbs: (t: DisplayThumb[]) => void = () => {};
   /** Prueba de latencia (lib/latency.ts): el host recibió la prueba id. */
   onLatencyAck: (id: number) => void = () => {};
   /** Spike WebCodecs: cada mensaje del canal `video` (trozos de cuadros H.264, ver lib/directvideo.ts). */
@@ -323,6 +325,9 @@ export class Session {
       case "display.list":
         this.onDisplays(msg.displays);
         break;
+      case "display.thumbs":
+        this.onThumbs(msg.thumbs);
+        break;
       case "latency.ack":
         this.onLatencyAck(msg.id);
         break;
@@ -386,8 +391,14 @@ export class Session {
   requestDisplay(req: { mode: "virtual" | "mirror"; px: { w: number; h: number }; uiScale: number; target?: number }) {
     if (this.phase.kind !== "connected") return;
     if (BENCH) req = { ...req, px: BENCH_PX };
+    // target es el monitor elegido: en espejo se transmite tal cual; en virtual, es el que la virtual reemplaza.
     this.sendControl({ t: "display.request", mode: req.mode, px: req.px, uiScale: req.uiScale, fps: 60,
-      ...(req.mode === "mirror" && req.target ? { target: req.target } : {}) });
+      ...(req.target ? (req.mode === "mirror" ? { target: req.target } : { replace: req.target }) : {}) });
+  }
+
+  /** Pide una miniatura de cada monitor (al abrir el selector). Llegan por onThumbs. */
+  requestThumbs() {
+    if (this.phase.kind === "connected") this.sendControl({ t: "display.thumbs.get" });
   }
 
   /**

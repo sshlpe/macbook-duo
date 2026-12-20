@@ -34,7 +34,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "DuoDisplayProbe",
-            dependencies: ["DuoCore"],
+            dependencies: ["DuoCore", "CGVirtualDisplayBridge"],
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: rpath
         ),

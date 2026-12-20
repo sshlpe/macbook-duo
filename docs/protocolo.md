@@ -68,7 +68,13 @@ Reglas:
 { "t": "display.request", "mode": "virtual" | "mirror",
   "px": { "w": 1878, "h": 1232 }, "uiScale": 1.25, "fps": 60 }
 { "t": "display.state", "mode": "virtual", "px": { "w": 1878, "h": 1232 },
-  "pt": { "w": 751, "h": 493 }, "displayId": 42 }
+  "pt": { "w": 751, "h": 493 }, "displayId": 42, "replaces": 1 }
+// Multipantalla: el teléfono toma un monitor. virtual + "replace": la virtual reemplaza ese monitor (solo él
+// la espeja; los demás siguen extendidos). mirror + "target": ese monitor tal cual. Sin ellos, la principal.
+{ "t": "display.list", "displays": [ { "id": 1, "name": "MacBook", "pt": {…}, "main": true, "builtin": true,
+  "frame": { "x": 0, "y": 0, "w": 1470, "h": 956 } } ] }   // Host → Viewer, al conectar y al cambiar
+{ "t": "display.thumbs.get" }                               // Viewer → Host, al abrir el selector
+{ "t": "display.thumbs", "thumbs": [ { "id": 1, "jpeg": "b64", "w": 360, "h": 234 } ] }  // ~20 KB cada una
 
 // Calidad
 { "t": "stream.keyframe" }                                  // Viewer → Host

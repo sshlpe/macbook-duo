@@ -2,6 +2,7 @@ import AppKit
 import IOKit.pwr_mgt
 import ServiceManagement
 import CoreGraphics
+import ScreenCaptureKit
 import DuoCore
 import UserNotifications
 import WebRTC
@@ -49,6 +50,10 @@ final class HostController: NSObject, NSMenuDelegate {
     private let displays = Displays()
     private var lastRequest: DisplayRequest?
     private var sentDisplays: [MacDisplay]?
+    /// Ventanas de un monitor secundario llevadas a la virtual que lo reemplaza (ver WindowMover).
+    private let windowMover = WindowMover()
+    /// El monitor secundario cuyas ventanas están ahora en la virtual (nil si la virtual reemplaza a la principal).
+    private var carrying: CGDirectDisplayID?
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let updater = Updater()
 
@@ -160,6 +165,10 @@ final class HostController: NSObject, NSMenuDelegate {
             if action == .install { self.notify("Actualizando Tinybook a pedido de \(device)…") }
             self.updater.remote(action, from: device) { [weak s] st in s?.sendUpdateState(st) }
         }
+        s.onThumbsRequest = { [weak self, weak s] in
+            guard let self, let s, s === self.session else { return }
+            Task { @MainActor in s.sendThumbs(await self.thumbnails()) }
+        }
         s.onDisplayRequest = { [weak self, weak s] r in
             guard let self, let s, s === self.session else { return }
             self.lastRequest = r
@@ -229,7 +238,7 @@ final class HostController: NSObject, NSMenuDelegate {
         Task { @MainActor in
             await capture.stop()
             // Solo si en el intertanto no empezó otra sesión que ya la esté usando.
-            if session?.isAuthenticated != true { virtualDisplay.destroy() }
+            if session?.isAuthenticated != true { await returnWindows(); virtualDisplay.destroy() }
         }
     }
 
@@ -250,6 +259,12 @@ final class HostController: NSObject, NSMenuDelegate {
         sendDisplays()
         if virtualDisplay.displayID == nil, displayApplied, let id = capture.displayID, !Displays.isOnline(id) {
             duoLog("el monitor transmitido se desconectó: se pasa a la principal")
+            requestDisplay(lastRequest.map { .request($0) } ?? .real)
+        } else if virtualDisplay.displayID != nil, displayApplied, virtualDisplay.mirrored.contains(where: { !Displays.isOnline($0) }) {
+            // Sus ventanas ya están en la virtual: no hay a dónde devolverlas.
+            duoLog("el monitor reemplazado se desconectó: la virtual pasa a la principal")
+            carrying = nil
+            windowMover.forget()
             requestDisplay(lastRequest.map { .request($0) } ?? .real)
         }
     }
@@ -276,23 +291,28 @@ final class HostController: NSObject, NSMenuDelegate {
             let k = 2 * min(max(r.uiScale, 0.5), 2)
             wantVirtual = CGSize(width: r.px.w / k, height: r.px.h / k)
         }
+        // Virtual: el monitor que reemplaza (solo él la espeja), si sigue conectado; si no, la principal.
+        var replace = displays.main
+        if case .request(let r) = t, r.mode == .virtual, let id = r.replace.map({ CGDirectDisplayID($0) }), Displays.isOnline(id) {
+            replace = id
+        }
         // Espejo: el monitor pedido, si sigue conectado; si no, la principal.
         var wantMonitor: CGDirectDisplayID?
         if case .request(let r) = t, r.mode == .mirror, let id = r.target.map({ CGDirectDisplayID($0) }), Displays.isOnline(id) {
             wantMonitor = id
         }
         // Sin cambios (p. ej. el teléfono volvió a la misma postura): solo se reenvía el estado.
-        let same = wantVirtual.map { VirtualDisplay.fit($0) == virtualDisplay.points && virtualDisplay.displayID != nil }
+        let same = wantVirtual.map { VirtualDisplay.fit($0) == virtualDisplay.points && virtualDisplay.displayID != nil && virtualDisplay.mirrored == [replace] }
             ?? (virtualDisplay.displayID == nil && capture.displayID == (wantMonitor ?? displays.main))
         if same, displayApplied, let id = capture.displayID {
-            session?.setDisplay(id, mode: wantVirtual == nil ? .mirror : .virtual, px: capture.size)
+            session?.setDisplay(id, mode: wantVirtual == nil ? .mirror : .virtual, px: capture.size, replaces: wantVirtual == nil ? nil : replace)
             return
         }
 
         capturing = false
         await capture.stop()
         var target = CGMainDisplayID(), mode = DisplayStateMode.mirror
-        if let pt = wantVirtual, await virtualDisplay.apply(points: pt), let id = virtualDisplay.displayID {
+        if let pt = wantVirtual, await applyVirtual(pt, replacing: replace), let id = virtualDisplay.displayID {
             target = id; mode = .virtual
         } else {
             if wantVirtual != nil { duoLog("pantalla virtual no disponible: se transmite la pantalla real") }
@@ -319,8 +339,8 @@ final class HostController: NSObject, NSMenuDelegate {
             displayApplied = true
             if mode == .virtual, case .request(let r) = t { dockSize.scaleApplied(r.uiScale) }
             let b = CGDisplayBounds(target)
-            displaySummary = mode == .virtual ? "Pantalla virtual \(Int(b.width))×\(Int(b.height))" : displays.name(target)
-            session?.setDisplay(target, mode: mode, px: capture.size)
+            displaySummary = mode == .virtual ? "Pantalla virtual \(Int(b.width))×\(Int(b.height)) en lugar de \(displays.name(replace))" : displays.name(target)
+            session?.setDisplay(target, mode: mode, px: capture.size, replaces: mode == .virtual ? replace : nil)
         } catch {
             duoLog("no se pudo capturar: \(error.localizedDescription)")
             await releaseVirtualDisplay()
@@ -337,11 +357,89 @@ final class HostController: NSObject, NSMenuDelegate {
         catch { duoLog("no se pudo cambiar el detalle de captura: \(error.localizedDescription)") }
     }
 
+    /// Deja la virtual en `pt` puntos, espejada solo por `replace`. Si `replace` no es la principal, macOS no
+    /// le pasa su escritorio a la virtual: sus ventanas se sacan antes del espejo y se llevan a la virtual
+    /// después (WindowMover). Cambiar de monitor devuelve primero las ventanas del anterior.
+    @MainActor
+    private func applyVirtual(_ pt: CGSize, replacing replace: CGDirectDisplayID) async -> Bool {
+        if let c = carrying, c != replace { await returnWindows() }
+        let carry = replace != displays.main
+        var wins: [WindowMover.Win] = [], src = CGRect.zero
+        if carry {
+            // La primera vez vienen del monitor; al recrear la virtual (rotar el teléfono), de la virtual actual.
+            let again = carrying == replace && virtualDisplay.displayID != nil
+            src = again ? CGDisplayBounds(virtualDisplay.displayID!) : CGDisplayBounds(replace)
+            wins = windowMover.windows(in: src)
+            windowMover.evacuate(wins, from: src, to: CGMainDisplayID(), remember: !again)
+        }
+        guard await virtualDisplay.apply(points: pt, mirrorOnly: [replace]), let vid = virtualDisplay.displayID else {
+            if carry { carrying = replace; await returnWindows() }
+            return false
+        }
+        if carry {
+            try? await Task.sleep(for: .milliseconds(400)) // que macOS termine de acomodar los escritorios
+            windowMover.bring(wins, from: src, to: vid)
+            carrying = replace
+        }
+        return true
+    }
+
+    /// Devuelve las ventanas llevadas a la virtual a su monitor: deshace el espejo (la virtual queda como
+    /// pantalla extendida, con las ventanas) y las mueve. No elimina la virtual.
+    @MainActor
+    private func returnWindows() async {
+        guard let mon = carrying else { return }
+        carrying = nil
+        guard let vid = virtualDisplay.displayID, Displays.isOnline(mon) else { windowMover.forget(); return }
+        let vb = CGDisplayBounds(vid)
+        let wins = windowMover.windows(in: vb)
+        let size = displays.frame(mon).size
+        virtualDisplay.unmirror()
+        // Esperar a que el monitor vuelva a ser una pantalla propia, con su tamaño (antes, mover la ventana ahí
+        // no siempre llegaba y quedaba en la virtual, que después se elimina).
+        for _ in 0..<40 where Displays.isMirroring(mon) || CGDisplayBounds(mon).size != size || CGDisplayIsActive(mon) == 0 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+        windowMover.giveBack(wins, from: vb, to: mon)
+        try? await Task.sleep(for: .milliseconds(250)) // que el movimiento se asiente antes de quitar la virtual
+    }
+
+    /// Una miniatura fija de cada monitor para el selector del teléfono. El monitor reemplazado no se puede
+    /// capturar (espeja la virtual): su miniatura es la virtual, que es lo que muestra.
+    @MainActor
+    private func thumbnails() async -> [DisplayThumb] {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return [] }
+        var out: [DisplayThumb] = []
+        for d in displays.list() {
+            let id = CGDirectDisplayID(d.id)
+            let src = virtualDisplay.mirrored.contains(id) ? (virtualDisplay.displayID ?? id) : id
+            guard let scd = content.displays.first(where: { $0.displayID == src }) else { continue }
+            let cfg = SCStreamConfiguration()
+            cfg.width = 360
+            cfg.height = max(1, 360 * scd.height / max(scd.width, 1))
+            cfg.showsCursor = false
+            guard let img = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: scd, excludingWindows: []), configuration: cfg),
+                  let jpeg = Self.jpeg(img) else { continue }
+            out.append(DisplayThumb(id: d.id, jpeg: jpeg.base64EncodedString(), w: img.width, h: img.height))
+        }
+        duoLog("miniaturas: \(out.count) (\(out.reduce(0) { $0 + $1.jpeg.count } / 1024) KB)")
+        return out
+    }
+
+    private static func jpeg(_ img: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, img, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? data as Data : nil
+    }
+
     /// Elimina la virtual y espera a que la pantalla real vuelva a ser la principal (ScreenCaptureKit la
     /// lista recién entonces).
     @MainActor
     private func releaseVirtualDisplay() async {
         guard let vid = virtualDisplay.displayID else { return }
+        await returnWindows()
         virtualDisplay.destroy()
         for _ in 0..<30 where CGMainDisplayID() == vid || CGDisplayIsOnline(vid) != 0 {
             try? await Task.sleep(for: .milliseconds(50))

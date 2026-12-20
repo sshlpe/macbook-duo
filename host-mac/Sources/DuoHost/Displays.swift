@@ -3,11 +3,12 @@ import DuoCore
 
 /// Los monitores reales del Mac, para el selector de pantalla del teléfono (`display.list`).
 ///
-/// Mientras la pantalla virtual ("A la medida") está activa, los monitores reales la espejan: siguen online
-/// pero no aparecen en `NSScreen.screens` ni son la principal. Por eso los nombres y cuál era la principal se
-/// recuerdan de la última vez que se vieron sin espejo.
+/// Mientras la pantalla virtual ("A la medida") está activa, el monitor que reemplaza la espeja: sigue online
+/// pero no aparece en `NSScreen.screens`, no es la principal y sus bounds son los de la virtual. Por eso el
+/// nombre, el lugar y cuál era la principal se recuerdan de la última vez que se vieron sin espejo.
 final class Displays {
     private var names: [CGDirectDisplayID: String] = [:]
+    private var frames: [CGDirectDisplayID: CGRect] = [:]
     private var mainReal: CGDirectDisplayID = CGMainDisplayID()
     private var observer: NSObjectProtocol?
     private var debounce: DispatchWorkItem?
@@ -47,19 +48,31 @@ final class Displays {
 
     func name(_ id: CGDirectDisplayID) -> String {
         refresh()
-        return names[id] ?? (CGDisplayIsBuiltin(id) != 0 ? "Pantalla integrada" : "Monitor")
+        // La integrada se llama "Pantalla Retina integrada" o "Color LCD": en el selector basta con "MacBook".
+        if CGDisplayIsBuiltin(id) != 0 { return "MacBook" }
+        return names[id] ?? "Monitor"
     }
+
+    /// Lugar del monitor en la disposición, sin contar el tiempo en que espeja la virtual.
+    func frame(_ id: CGDirectDisplayID) -> CGRect {
+        refresh()
+        return frames[id] ?? CGDisplayBounds(id)
+    }
+
+    /// Si el monitor está espejando otra pantalla (la virtual).
+    static func isMirroring(_ id: CGDirectDisplayID) -> Bool { CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay }
 
     func list() -> [MacDisplay] {
         refresh()
         let main = self.main
         let all = Self.online().map { id -> MacDisplay in
-            let m = CGDisplayCopyDisplayMode(id)
-            return MacDisplay(id: Int(id), name: name(id), pt: Size(w: Double(m?.width ?? 0), h: Double(m?.height ?? 0)),
-                              main: id == main, builtin: CGDisplayIsBuiltin(id) != 0)
+            let f = frame(id)
+            return MacDisplay(id: Int(id), name: name(id), pt: Size(w: f.width, h: f.height),
+                              main: id == main, builtin: CGDisplayIsBuiltin(id) != 0,
+                              frame: Rect(x: f.minX, y: f.minY, w: f.width, h: f.height))
         }
         // La principal primero, después de izquierda a derecha como en la disposición de macOS.
-        return all.sorted { a, b in a.main != b.main ? a.main : CGDisplayBounds(CGDirectDisplayID(a.id)).minX < CGDisplayBounds(CGDirectDisplayID(b.id)).minX }
+        return all.sorted { a, b in a.main != b.main ? a.main : (a.frame?.x ?? 0) < (b.frame?.x ?? 0) }
     }
 
     private func refresh() {
@@ -68,6 +81,7 @@ final class Displays {
             let id = CGDirectDisplayID(n.uint32Value)
             if !Self.isVirtual(id) { names[id] = s.localizedName }
         }
+        for id in Self.online() where !Self.isMirroring(id) { frames[id] = CGDisplayBounds(id) }
         let m = CGMainDisplayID()
         if !Self.isVirtual(m) { mainReal = m }
     }

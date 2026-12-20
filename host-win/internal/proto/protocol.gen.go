@@ -51,6 +51,15 @@ type MacDisplay struct {
 	Pt Size `json:"pt"`
 	Main bool `json:"main"`
 	Builtin bool `json:"builtin"`
+	Frame *Rect `json:"frame,omitempty"`
+}
+
+// DisplayThumb: Miniatura fija de lo que muestra un monitor (el reemplazado por la virtual: lo que muestra la virtual).
+type DisplayThumb struct {
+	ID int `json:"id"`
+	Jpeg string `json:"jpeg"`
+	W int `json:"w"`
+	H int `json:"h"`
 }
 
 type SessionDescriptionType string
@@ -375,6 +384,7 @@ type DisplayRequest struct {
 	UiScale float64 `json:"uiScale"`
 	Fps int `json:"fps"`
 	Target *int `json:"target,omitempty"`
+	Replace *int `json:"replace,omitempty"`
 }
 
 func (DisplayRequest) Type() string { return "display.request" }
@@ -512,6 +522,7 @@ type DisplayState struct {
 	Px Size `json:"px"`
 	Pt Size `json:"pt"`
 	DisplayID int `json:"displayId"`
+	Replaces *int `json:"replaces,omitempty"`
 }
 
 func (DisplayState) Type() string { return "display.state" }
@@ -522,6 +533,35 @@ func (m DisplayState) MarshalJSON() ([]byte, error) {
 		T string `json:"t"`
 		plain
 	}{"display.state", plain(m)})
+}
+
+// DisplayThumbsGet: teléfono → host: al abrir el selector de pantallas. El host contesta con display.thumbs.
+type DisplayThumbsGet struct {
+}
+
+func (DisplayThumbsGet) Type() string { return "display.thumbs.get" }
+
+func (m DisplayThumbsGet) MarshalJSON() ([]byte, error) {
+	type plain DisplayThumbsGet
+	return json.Marshal(struct {
+		T string `json:"t"`
+		plain
+	}{"display.thumbs.get", plain(m)})
+}
+
+// DisplayThumbs: host → teléfono: una miniatura por monitor (~320 px de ancho).
+type DisplayThumbs struct {
+	Thumbs []DisplayThumb `json:"thumbs"`
+}
+
+func (DisplayThumbs) Type() string { return "display.thumbs" }
+
+func (m DisplayThumbs) MarshalJSON() ([]byte, error) {
+	type plain DisplayThumbs
+	return json.Marshal(struct {
+		T string `json:"t"`
+		plain
+	}{"display.thumbs", plain(m)})
 }
 
 type StreamKeyframe struct {
@@ -1048,6 +1088,14 @@ func DecodeControl(data []byte) (Message, error) {
 		return m, err
 	case "display.state":
 		var m DisplayState
+		err := json.Unmarshal(data, &m)
+		return m, err
+	case "display.thumbs.get":
+		var m DisplayThumbsGet
+		err := json.Unmarshal(data, &m)
+		return m, err
+	case "display.thumbs":
+		var m DisplayThumbs
 		err := json.Unmarshal(data, &m)
 		return m, err
 	case "stream.keyframe":

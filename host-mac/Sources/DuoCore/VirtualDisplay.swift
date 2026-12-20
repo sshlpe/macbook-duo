@@ -29,6 +29,8 @@ public final class VirtualDisplay {
     /// Tamaño lógico en uso (puntos), ya ajustado a los límites de macOS.
     public private(set) var points = CGSize.zero
     public var displayID: CGDirectDisplayID? { display.map { CGDirectDisplayID($0.displayID) } }
+    /// Las pantallas reales que la espejan ahora.
+    public var mirrored: Set<CGDirectDisplayID> { mirroredDisplays }
 
     /// Framebuffer máximo (px). Cuadrado para que quepan tanto horizontal como vertical (libro) a 2×.
     private static let maxPixels: UInt32 = 3840
@@ -51,11 +53,13 @@ public final class VirtualDisplay {
     /// reales la espejen. Si ya tiene ese tamaño no hace nada. Devuelve false si la API no está o la
     /// pantalla no quedó online; en ese caso no queda ninguna pantalla virtual y el llamador debe volver
     /// a capturar la pantalla real.
+    /// `mirrorOnly`: en vez de todas, solo esas pantallas la espejan, y la virtual toma la posición de la
+    /// primera en la disposición (el teléfono "reemplaza" a ese monitor; los demás siguen extendidos).
     @MainActor
-    public func apply(points requested: CGSize, mirror: Bool = true) async -> Bool {
+    public func apply(points requested: CGSize, mirror: Bool = true, mirrorOnly: [CGDirectDisplayID]? = nil) async -> Bool {
         guard Self.available else { duoLog("pantalla virtual: API no disponible en este macOS"); return false }
         let size = Self.fit(requested)
-        if display != nil, size == points { return true }
+        if display != nil, size == points, mirrorOnly.map({ Set($0) == mirroredDisplays }) ?? true { return true }
         let w = UInt32(size.width), h = UInt32(size.height)
         let t0 = Date()
 
@@ -95,7 +99,13 @@ public final class VirtualDisplay {
         var cfg: CGDisplayConfigRef?
         CGBeginDisplayConfiguration(&cfg)
         CGConfigureDisplayWithDisplayMode(cfg, id, mode, nil)
-        let reals = mirror ? Self.realDisplays(excluding: [id, displayID ?? 0]) : []
+        let reals = !mirror ? [] : mirrorOnly ?? Self.realDisplays(excluding: [id, displayID ?? 0])
+        // Lugar del monitor reemplazado, leído antes de que pase a espejar (después sus bounds son los de la virtual).
+        let replacedOrigin = mirrorOnly != nil ? reals.first.map { CGDisplayBounds($0).origin } : nil
+        if mirrorOnly != nil {
+            // Las que espejaban la anterior y ya no están en la lista vuelven a ser pantallas propias.
+            for r in mirroredDisplays where !reals.contains(r) { CGConfigureDisplayMirrorOfDisplay(cfg, r, kCGNullDirectDisplay) }
+        }
         for r in reals { CGConfigureDisplayMirrorOfDisplay(cfg, r, id) }
         let err = CGCompleteDisplayConfiguration(cfg, .forAppOnly)
         guard err == .success else {
@@ -103,6 +113,14 @@ public final class VirtualDisplay {
             duoLog("pantalla virtual: macOS no aplicó \(w)×\(h) a 2× (error \(err.rawValue))"); destroy(); return false
         }
         mirroredDisplays = Set(reals)
+        // macOS ignora la posición si va en la misma configuración que el espejo (medido): se pone después.
+        if let o = replacedOrigin, CGDisplayBounds(id).origin != o {
+            var c2: CGDisplayConfigRef?
+            CGBeginDisplayConfiguration(&c2)
+            CGConfigureDisplayOrigin(c2, id, Int32(o.x), Int32(o.y))
+            let e2 = CGCompleteDisplayConfiguration(c2, .forAppOnly)
+            duoLog("pantalla virtual: en el lugar del monitor reemplazado (\(Int(o.x)), \(Int(o.y))): \(e2 == .success ? "ok" : "error \(e2.rawValue)")")
+        }
 
         display = vd // suelta la anterior: ya nadie la espeja
         points = size
@@ -126,15 +144,20 @@ public final class VirtualDisplay {
         return ids.prefix(Int(n)).filter { !excluding.contains($0) }
     }
 
+    /// Deshace el espejo sin eliminar la virtual: queda como una pantalla extendida más (con sus ventanas),
+    /// y los monitores vuelven a su lugar. Sirve para devolver las ventanas antes de quitarla.
+    public func unmirror() {
+        guard !mirroredDisplays.isEmpty else { return }
+        var cfg: CGDisplayConfigRef?
+        CGBeginDisplayConfiguration(&cfg)
+        for r in mirroredDisplays { CGConfigureDisplayMirrorOfDisplay(cfg, r, kCGNullDirectDisplay) }
+        CGCompleteDisplayConfiguration(cfg, .forAppOnly)
+        mirroredDisplays.removeAll()
+    }
+
     /// Deshace el espejo y elimina la pantalla virtual.
     public func destroy() {
-        if !mirroredDisplays.isEmpty {
-            var cfg: CGDisplayConfigRef?
-            CGBeginDisplayConfiguration(&cfg)
-            for r in mirroredDisplays { CGConfigureDisplayMirrorOfDisplay(cfg, r, kCGNullDirectDisplay) }
-            CGCompleteDisplayConfiguration(cfg, .forAppOnly)
-            mirroredDisplays.removeAll()
-        }
+        unmirror()
         if display != nil { duoLog("pantalla virtual: eliminada") }
         display = nil
         points = .zero
