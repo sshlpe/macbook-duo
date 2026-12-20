@@ -25,6 +25,7 @@
   let phase = $state<Phase>({ kind: "idle" });
   let stats = $state<Stats>({});
   let video = $state<HTMLVideoElement>();
+  let audioEl = $state<HTMLAudioElement>();
   // Spike WebCodecs: video por el canal `video`, decodificado aquí y dibujado en un canvas (lib/directvideo.ts).
   let canvasEl = $state<HTMLCanvasElement>();
   let directOn = $state(directVideoSupported() && localStorage.getItem("videoDirect") !== "0"); // predeterminado desde 2026-12-20
@@ -325,9 +326,14 @@
     session.onStream = (s) => {
       if (!video) return;
       video.srcObject = s;
-      // Reconexión con el sonido ya activo: si iOS no deja seguir con sonido, se vuelve a mudo hasta otro toque.
-      if (s) video.play().catch(() => { if (video && !video.muted) { video.muted = true; soundLive = false; void video.play().catch(() => {}); } });
+      if (s) video.play().catch(() => {});
       if (!s) cursor = { ...cursor, visible: false };
+    };
+    session.onAudio = (s) => {
+      if (!audioEl) return;
+      audioEl.srcObject = s;
+      // Reconexión con el sonido ya activo: si iOS no deja seguir con sonido, queda apagado hasta otro toque.
+      if (s && soundLive) audioEl.play().catch(() => { soundLive = false; setMacPlayback(false); session.setAudio(false); });
     };
     session.start();
 
@@ -390,18 +396,18 @@
   let macSound = $state(localStorage.getItem("macAudio") === "1");
   let soundLive = false;
   function unmute() {
-    if (!macSound || soundLive || !video || !connected) return;
-    video.muted = false;
+    if (!macSound || soundLive || !audioEl?.srcObject || !connected) return;
+    soundLive = true; // ya: el touchend y el click del mismo toque no deben pedirlo dos veces
     setMacPlayback(true);
-    video.play().then(() => { soundLive = true; session.setAudio(true); })
-      .catch(() => { if (video) video.muted = true; setMacPlayback(false); });
+    session.setAudio(true);
+    audioEl.play().catch(() => { soundLive = false; setMacPlayback(false); session.setAudio(false); });
   }
   function setMacSound(on: boolean) {
     macSound = on;
     localStorage.setItem("macAudio", on ? "1" : "0");
     if (on) { unmute(); return; }
     soundLive = false;
-    if (video) video.muted = true;
+    audioEl?.pause();
     setMacPlayback(false);
     session.setAudio(false);
   }
@@ -615,6 +621,7 @@
     <div class="surface" style:left="{content.x}px" style:top="{content.y}px" style:width="{content.w}px" style:height="{content.h}px"
       style:transform="translate({-zoom.px}px, {-zoom.py}px) scale({zoom.z})">
       <!-- svelte-ignore a11y_media_has_caption -->
+      <audio bind:this={audioEl} playsinline></audio>
       <video bind:this={video} playsinline muted autoplay class:visible={connected && !directOn} onloadedmetadata={measure} onresize={measure}></video>
       <canvas bind:this={canvasEl} class="direct" class:visible={connected && directOn}></canvas>
     </div>

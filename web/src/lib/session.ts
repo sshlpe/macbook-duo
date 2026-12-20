@@ -34,6 +34,8 @@ export class Session {
   phase: Phase = { kind: "idle" };
   onPhase: (p: Phase) => void = () => {};
   onStream: (s: MediaStream | null) => void = () => {};
+  /** El sonido del Mac, aparte del video: se reproduce en su propio <audio> (ver Viewer, sonido del Mac). */
+  onAudio: (s: MediaStream | null) => void = () => {};
   onStats: (s: Stats) => void = () => {};
   onDisplay: (d: DisplayState) => void = () => {};
   /** Monitores del Mac (al conectar y cuando se conecta o desconecta uno). */
@@ -232,6 +234,10 @@ export class Session {
     this.control.onmessage = (e) => { this.lastControlAt = Date.now(); this.onControl(JSON.parse(e.data)); };
 
     pc.ontrack = (e) => {
+      // El audio va por su cuenta: con el video directo la pista de video de WebRTC no trae cuadros, y un <video>
+      // sin cuadros no arranca nunca (el audio que iba en él tampoco sonaba). Además conserva el búfer adaptativo
+      // del receptor: con 0, como el video, cualquier irregularidad de la red se oía como corte o aceleración.
+      if (e.track.kind === "audio") { this.onAudio(new MediaStream([e.track])); return; }
       if ("jitterBufferTarget" in e.receiver) {
         try { (e.receiver as RTCRtpReceiver & { jitterBufferTarget: number }).jitterBufferTarget = 0; } catch {}
       }
@@ -264,6 +270,7 @@ export class Session {
     this.pc?.close();
     this.pc = this.control = this.input = this.motion = this.video = null;
     this.onStream(null);
+    this.onAudio(null);
   }
 
   // ---------- autenticación ----------
