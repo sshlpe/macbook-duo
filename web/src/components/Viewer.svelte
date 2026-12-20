@@ -12,7 +12,7 @@
   import Cursor from "./Cursor.svelte";
   import MacKeyboard from "./MacKeyboard.svelte";
   import Icon from "./Icon.svelte";
-  import { endWord, forgetWord, PERSONAL_ACTIVE, personalWords, predictOn, resetCalibration, resetPersonal, setPredict } from "../lib/predict";
+  import { endWord, exportBackup, forgetWord, importBackup, PERSONAL_ACTIVE, personalWords, predictOn, resetCalibration, resetPersonal, setPredict } from "../lib/predict";
   import { haptic, hapticOn, setHaptic, setMacPlayback, soundOn, setSound, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
   import { Keyboard } from "../lib/keyboard";
@@ -144,6 +144,18 @@
   let predict = $state(predictOn());
   /** Lista de palabras aprendidas (Ajustes); null = cerrada. */
   let myWords = $state<[string, number][] | null>(null);
+  let backupMsg = $state("");   // resultado de copiar/pegar el respaldo del teclado
+  async function copyBackup() {
+    try { await navigator.clipboard.writeText(exportBackup()); backupMsg = "Respaldo copiado. Pégalo en Notas por si acaso."; }
+    catch { backupMsg = "No se pudo copiar al portapapeles."; }
+  }
+  async function pasteBackup() {
+    let text = "";
+    try { text = await navigator.clipboard.readText(); } catch { backupMsg = "No se pudo leer el portapapeles."; return; }
+    const n = importBackup(text);
+    backupMsg = n == null ? "Lo copiado no es un respaldo de Tinybook." : `Listo: ${n} palabras y la calibración restauradas.`;
+    myWords = personalWords();
+  }
   let wipeArmed = $state(false); // "Olvidar todo" pide un segundo toque (sin diálogos del navegador)
   $effect(() => setPredict(predict));
   let keyHaptic = $state(hapticOn);
@@ -740,6 +752,11 @@
         {/each}
       </div>
       <div class="words-foot">
+        <button onclick={copyBackup}>Copiar respaldo</button>
+        <button onclick={pasteBackup}>Pegar respaldo</button>
+      </div>
+      {#if backupMsg}<p class="words-help" role="status">{backupMsg}</p>{/if}
+      <div class="words-foot">
         <button class="danger" onclick={() => {
           if (!wipeArmed) { wipeArmed = true; setTimeout(() => (wipeArmed = false), 3000); return; }
           resetCalibration(); resetPersonal(); myWords = personalWords(); wipeArmed = false; tick();
@@ -815,7 +832,7 @@
       <div class="seg">
         <button class:on={predict} onclick={() => (predict = true)}>Sí</button>
         <button class:on={!predict} onclick={() => (predict = false)}>No</button>
-        <button onclick={() => (myWords = personalWords())}>Mis palabras</button>
+        <button onclick={() => { backupMsg = ""; myWords = personalWords(); }}>Mis palabras</button>
       </div>
       <div class="seg-label">Vibración al tocar una tecla</div>
       <div class="seg">

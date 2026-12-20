@@ -209,6 +209,37 @@ function offsetFor(cell: string) {
 
 export function resetCalibration() { offsets = {}; localStorage.removeItem(STORE); }
 
+// ---------- respaldo ----------
+// En iOS, borrar la web app de la pantalla de inicio borra su almacenamiento, y reinstalarla es la
+// única forma de que tome un icono o nombre nuevos. El respaldo es texto (va por el portapapeles):
+// palabras aprendidas y calibración del toque. Nada secreto: el emparejamiento no va aquí.
+
+const BACKUP_TAG = "tinybook-teclado";
+
+export function exportBackup(): string {
+  return JSON.stringify({ app: BACKUP_TAG, v: 1, words: personal, offsets });
+}
+
+/** Combina un respaldo con lo actual (no borra nada). Devuelve cuántas palabras trajo, o null si no es un respaldo. */
+export function importBackup(text: string): number | null {
+  let b: { app?: string; words?: Record<string, number>; offsets?: Record<string, Offset> };
+  try { b = JSON.parse(text.trim()); } catch { return null; }
+  if (b?.app !== BACKUP_TAG || typeof b.words !== "object") return null;
+  let n = 0;
+  for (const [w, c] of Object.entries(b.words ?? {})) {
+    if (typeof c !== "number" || w.length < 2) continue;
+    personal[w] = Math.min(Math.max(personal[w] ?? 0, c), 50); n++;
+  }
+  for (const [cell, o] of Object.entries(b.offsets ?? {})) {
+    if (typeof o?.n !== "number") continue;
+    if (!offsets[cell] || offsets[cell].n < o.n) offsets[cell] = { dx: +o.dx || 0, dy: +o.dy || 0, n: o.n };
+  }
+  cache.clear();
+  localStorage.setItem(PSTORE, JSON.stringify(personal));
+  localStorage.setItem(STORE, JSON.stringify(offsets));
+  return n;
+}
+
 // ---------- decisión ----------
 
 export interface KeyBox<K> { key: K; letter: string | null; row: number; x: number; y: number; w: number; h: number }
