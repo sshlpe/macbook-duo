@@ -179,10 +179,109 @@ function genSwift() {
   return out.join("\n");
 }
 
+// ---------- Go (host de Windows) ----------
+// Opcionales como punteros (o slices) con omitempty: así "no vino" se distingue de cero. Cada mensaje sabe
+// escribir su propio "t" (MarshalJSON) y Decode<Canal> elige el tipo por "t"; un "t" desconocido da nil.
+
+const goName = (s) => { const p = pascal(s); return p.replace(/Id$/, "ID").replace(/^Id/, "ID"); };
+
+function goType(prop, owner, key) {
+  if (prop.$ref) return pascal(refName(prop.$ref));
+  if (prop.enum) return `${pascal(owner)}${pascal(key)}`;
+  if (prop.type === "array") {
+    if (prop.items.enum) return `[]${pascal(owner)}${pascal(key)}`;
+    return `[]${goType(prop.items, owner, key)}`;
+  }
+  return { string: "string", number: "float64", integer: "int", boolean: "bool" }[prop.type];
+}
+
+function goEnums(name, d) {
+  const out = [];
+  for (const [k, p] of Object.entries(d.properties)) {
+    const e = p.enum ?? p.items?.enum;
+    if (!e) continue;
+    const T = `${pascal(name)}${pascal(k)}`;
+    out.push(`type ${T} string`, "", "const (");
+    for (const v of e) out.push(`\t${T}${pascal(v)} ${T} = ${JSON.stringify(v)}`);
+    out.push(")", "");
+  }
+  return out;
+}
+
+function goStruct(name, d, isMessage) {
+  const req = new Set(d.required ?? []);
+  const T = pascal(name);
+  const out = [];
+  if (d.description) out.push(`// ${T}: ${d.description}`);
+  out.push(`type ${T} struct {`);
+  for (const [k, p] of Object.entries(d.properties)) {
+    let t = goType(p, name, k);
+    const opt = !req.has(k);
+    if (opt && !t.startsWith("[]")) t = "*" + t;
+    out.push(`\t${goName(k)} ${t} \`json:"${k}${opt ? ",omitempty" : ""}"\``);
+  }
+  out.push("}", "");
+  if (isMessage) {
+    out.push(`func (${T}) Type() string { return ${JSON.stringify(name)} }`, "");
+    out.push(`func (m ${T}) MarshalJSON() ([]byte, error) {`);
+    out.push(`\ttype plain ${T}`);
+    out.push(`\treturn json.Marshal(struct {`, `\t\tT string \`json:"t"\``, `\t\tplain`, `\t}{${JSON.stringify(name)}, plain(m)})`);
+    out.push("}", "");
+  }
+  return out;
+}
+
+function genGo() {
+  const out = [
+    "// GENERADO por shared/protocol/gen.mjs a partir de schema.json. No editar a mano.",
+    "",
+    "package proto",
+    "",
+    'import "encoding/json"',
+    "",
+    "const (",
+    ...Object.entries(CONSTANTS).map(([k, v]) => `\t${pascal(k.toLowerCase())} = ${JSON.stringify(v)}`),
+    ")",
+    "",
+    "type ChannelSpec struct {",
+    "\tName           string",
+    "\tID             uint16",
+    "\tOrdered        bool",
+    "\tMaxRetransmits *uint16",
+    "}",
+    "",
+    "func u16(v uint16) *uint16 { return &v }",
+    "",
+    "var (",
+    ...CHANNELS.map((c) => `\tChannel${pascal(c.name)} = ChannelSpec{Name: ${JSON.stringify(c.name)}, ID: ${c.id}, Ordered: ${c.ordered}, MaxRetransmits: ${c.maxRetransmits === undefined ? "nil" : `u16(${c.maxRetransmits})`}}`),
+    ")",
+    "",
+    "// Message: cualquier mensaje del protocolo (sabe su propio t).",
+    "type Message interface{ Type() string }",
+    "",
+  ];
+  for (const [name, d] of structs) out.push(...goEnums(name, d), ...goStruct(name, d, false));
+  for (const [name, d] of messages) out.push(...goEnums(name, d), ...goStruct(name, d, true));
+  for (const ch of CHANNEL_ORDER) {
+    const members = messages.filter(([, d]) => d["x-channel"] === ch);
+    out.push(`// Decode${pascal(ch)} lee un mensaje del canal ${ch}. Un t desconocido devuelve (nil, nil): se ignora (protocolo.md §5).`);
+    out.push(`func Decode${pascal(ch)}(data []byte) (Message, error) {`);
+    out.push("\tvar head struct {", '\t\tT string `json:"t"`', "\t}");
+    out.push("\tif err := json.Unmarshal(data, &head); err != nil {", "\t\treturn nil, err", "\t}");
+    out.push("\tswitch head.T {");
+    for (const [n] of members) {
+      out.push(`\tcase ${JSON.stringify(n)}:`, `\t\tvar m ${pascal(n)}`, "\t\terr := json.Unmarshal(data, &m)", "\t\treturn m, err");
+    }
+    out.push("\t}", "\treturn nil, nil", "}", "");
+  }
+  return out.join("\n");
+}
+
 const targets = [
   [join(root, "web/src/lib/protocol.gen.ts"), genTS()],
   [join(root, "cloud/src/protocol.gen.ts"), genTS()],
   [join(root, "host-mac/Sources/DuoCore/Protocol.gen.swift"), genSwift()],
+  [join(root, "host-win/internal/proto/protocol.gen.go"), genGo()],
 ];
 
 const check = process.argv.includes("--check");

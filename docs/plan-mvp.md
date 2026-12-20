@@ -150,12 +150,12 @@ La lista viva de lo que falta. Las secciones de abajo quedan como historia.
 - [ ] **Varios dispositivos:** poder vincular más de uno y gestionarlos desde una lista. Hoy el Mac ya guarda varios y el menú *Dispositivos* los muestra con *Revocar*; falta definir qué se quiere: emparejar uno más desde el menú sin perder los otros, la lista en la PWA, o varios Macs por teléfono.
 - [ ] **Multipantalla:** probar con dos monitores (el selector "A la medida" + cada monitor real ya existe).
 - [ ] **Mac lento en acomodarse** al rotar, plegar o cerrar la sesión (~1,6 s medido en el host). Hipótesis sin confirmar: el monitor Samsung externo espeja la pantalla virtual y se resincroniza en cada cambio. Prueba propuesta con DuoDisplayProbe; arreglos baratos: seguir transmitiendo la pantalla vieja hasta que la nueva esté lista, debounce 250 → 100 ms.
-- [ ] Host para Windows (y la PWA en Android) para mi hermano: mismo protocolo, pairing y Cloudflare.
+- [ ] **Host para Windows** (reactivado el 2026-12-20, en Go: `host-win/`, ver su README): primera versión hecha y probada en el Mac (encoder real, sesión completa contra un viewer en Go, señalización contra el Worker real). Falta probarla en el PC de mi hermano: captura DXGI, SendInput, portapapeles y bandeja (`Tinybook.exe -selftest` primero). Después: la PWA en Android, encoder por hardware si openh264 queda corto, archivos y sonido.
 - [ ] Pendientes chicos de antes: gestos de 3 y 4 dedos con los atajos reales del Mac, silenciar los parlantes del Mac mientras suena en el teléfono, bloquear el Mac al desconectar, sesión completa por TURN.
 
 ## Después del MVP (anotado el 2026-12-19, revisado el mismo día)
 
-**Decisión (2026-12-19): queda como herramienta personal, no como producto.** Hay muchas apps de escritorio remoto y la ventaja de esta es que cubre exactamente lo que uso para trabajar sin pagar otra. Sigue siendo open source (MIT) para quien quiera montar su propio Worker, pero no hay servicio hospedado, pagos ni distribución firmada. Se descartan: Apple Developer + notarización + DMG + Sparkle, servicio hospedado/pagos, Android y Windows. El costo sigue en $0/mes.
+**Decisión (2026-12-19): queda como herramienta personal, no como producto.** Hay muchas apps de escritorio remoto y la ventaja de esta es que cubre exactamente lo que uso para trabajar sin pagar otra. Sigue siendo open source (MIT) para quien quiera montar su propio Worker, pero no hay servicio hospedado, pagos ni distribución firmada. Se descartan: Apple Developer + notarización + DMG + Sparkle y servicio hospedado/pagos. Android y Windows se descartaron ese día y se reactivaron el 2026-12-20, solo para mi hermano (ver pendientes). El costo sigue en $0/mes.
 
 Lo que queda, por utilidad:
 

@@ -1,0 +1,339 @@
+package host
+
+import (
+	"fmt"
+	"net/url"
+	"reflect"
+	"time"
+
+	"github.com/pion/webrtc/v4"
+
+	"github.com/sshlpe/macbook-duo/host-win/internal/logx"
+	"github.com/sshlpe/macbook-duo/host-win/internal/platform"
+	"github.com/sshlpe/macbook-duo/host-win/internal/proto"
+	"github.com/sshlpe/macbook-duo/host-win/internal/signal"
+	"github.com/sshlpe/macbook-duo/host-win/internal/store"
+)
+
+// Status: lo que muestra el ícono de la bandeja.
+type Status struct {
+	Online bool   // conectado al Worker
+	Device string // teléfono conectado y autenticado ("" si no hay)
+}
+
+// signaler: la conexión con el Worker (en las pruebas, una falsa que conecta directo con el viewer).
+type signaler interface {
+	Send(proto.Message)
+	Stop()
+}
+
+// Controller orquesta señalización, sesión, pipeline y pairing. Todo su estado vive en el loop.
+type Controller struct {
+	Loop     *Loop
+	Server   *url.URL
+	Store    *store.Store
+	HostName string
+	OnStatus func(Status) // en el loop
+
+	clipboard platform.Clipboard
+	sig       signaler
+	session   *Session
+	pipeline  *Pipeline
+	displays  []platform.Display
+	current   platform.Display
+	ice       []webrtc.ICEServer
+	code      *store.PairingCode
+	page      *pairingPage
+	status    Status
+	lastLog   time.Time
+}
+
+// NewController prepara el controlador; Start lo conecta.
+func NewController(server *url.URL, st *store.Store) *Controller {
+	return &Controller{Loop: NewLoop(), Server: server, Store: st, HostName: platform.HostName(), clipboard: platform.NewClipboard()}
+}
+
+// Start conecta la señalización. El loop tiene que estar corriendo (go c.Loop.Run()).
+func (c *Controller) Start() {
+	sc := &signal.Client{
+		Server:   c.Server,
+		Identity: c.Store.Identity(),
+		OnMessage: func(m proto.Message) {
+			c.Loop.Post(func() { c.onSignal(m) })
+		},
+		OnConnected: func(on bool) {
+			c.Loop.Post(func() { c.status.Online = on; c.publish() })
+		},
+	}
+	c.sig = sc
+	sc.Start()
+	logx.Printf("host listo: %s, sala %.8s…, servidor %s", c.HostName, c.Store.Identity().MacID, c.Server)
+}
+
+// Stop desconecta todo (al salir).
+func (c *Controller) Stop() {
+	done := make(chan struct{})
+	c.Loop.Post(func() {
+		if c.session != nil {
+			c.session.Close("el host se cerró")
+		}
+		c.stopPipeline()
+		if c.sig != nil {
+			c.sig.Stop()
+		}
+		close(done)
+	})
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+	}
+}
+
+// Disconnect corta la sesión actual.
+func (c *Controller) Disconnect() {
+	c.Loop.Post(func() {
+		if c.session != nil {
+			c.sig.Send(proto.Bye{Reason: "desconectado desde el PC"})
+			c.session.Close("desconectado desde el PC")
+		}
+	})
+}
+
+// ForgetDevices revoca todos los teléfonos emparejados (y corta la sesión).
+func (c *Controller) ForgetDevices() {
+	c.Loop.Post(func() {
+		for _, d := range c.Store.Devices() {
+			_ = c.Store.Revoke(d.DeviceID)
+		}
+		if c.session != nil {
+			c.session.Close("dispositivos olvidados")
+		}
+		logx.Printf("dispositivos olvidados")
+	})
+}
+
+// StartPairing genera un código nuevo y abre la página con el QR en el navegador del PC.
+func (c *Controller) StartPairing() {
+	c.Loop.Post(func() {
+		c.code = store.NewPairingCode()
+		link, err := PairLink(c.Server, c.Store.Identity(), c.code.Code, c.HostName)
+		if err != nil {
+			logx.Printf("pairing: %v", err)
+			return
+		}
+		if c.page == nil {
+			c.page = &pairingPage{}
+		}
+		u, err := c.page.Show(link, c.code)
+		if err != nil {
+			logx.Printf("pairing: %v", err)
+			return
+		}
+		if err := platform.OpenURL(u); err != nil {
+			logx.Printf("pairing: no se pudo abrir el navegador: %v (abre a mano %s)", err, u)
+		}
+		logx.Printf("pairing: código nuevo, vence en %d s", proto.PairCodeTtlS)
+	})
+}
+
+func (c *Controller) publish() {
+	if c.OnStatus != nil {
+		c.OnStatus(c.status)
+	}
+}
+
+func (c *Controller) onSignal(m proto.Message) {
+	switch m := m.(type) {
+	case proto.Turn:
+		c.ice = nil
+		for _, s := range m.IceServers {
+			srv := webrtc.ICEServer{URLs: s.Urls}
+			if s.Username != nil {
+				srv.Username = *s.Username
+			}
+			if s.Credential != nil {
+				srv.Credential = *s.Credential
+			}
+			c.ice = append(c.ice, srv)
+		}
+		if !m.Relay {
+			reason := ""
+			if m.Reason != nil {
+				reason = *m.Reason
+			}
+			logx.Printf("sin relevo TURN para esta conexión (%s)", reason)
+		}
+	case proto.Join:
+		if c.session != nil {
+			c.session.Close("reemplazada por una conexión nueva")
+		}
+		logx.Printf("el teléfono pide conectarse")
+		c.newSession()
+	case proto.Sdp, proto.Ice:
+		if c.session != nil {
+			c.session.HandleSignal(m)
+		}
+	case proto.Bye:
+		if c.session != nil && c.session.State != StateClosed {
+			c.session.Close("el teléfono se desconectó: " + m.Reason)
+		}
+	}
+}
+
+func (c *Controller) newSession() {
+	var s *Session
+	s = NewSession(SessionDeps{
+		Loop:       c.Loop,
+		Store:      c.Store,
+		HostName:   c.HostName,
+		ICEServers: c.ice,
+		Clipboard:  c.clipboard,
+		PairingCode: func() *store.PairingCode {
+			if c.code != nil && c.code.Valid() {
+				return c.code
+			}
+			return nil
+		},
+		SendSignal: func(m proto.Message) { c.sig.Send(m) },
+		OnState: func(ss *Session) {
+			if ss != c.session {
+				return
+			}
+			switch ss.State {
+			case StateClosed:
+				c.stopPipeline()
+				platform.KeepAwake(false)
+				c.status.Device = ""
+			case StateAuthenticated:
+				c.status.Device = ss.DeviceName
+				if c.page != nil {
+					c.page.Done(ss.DeviceName)
+				}
+			}
+			c.publish()
+		},
+		OnAuthenticated:  c.onAuthenticated,
+		OnDisplayRequest: c.onDisplayRequest,
+		OnTransport: func(direct bool, mbps float64) {
+			if c.pipeline == nil || c.session == nil {
+				return
+			}
+			ss := c.session
+			if direct {
+				c.pipeline.SetSink(NewDirectSink(ss.Video, mbps, ss.RelayCap))
+			} else {
+				logx.Printf("video por la pista de WebRTC")
+				c.pipeline.SetSink(NewTrackSink(ss.Track, ss.RelayCap))
+			}
+		},
+		OnKeyframe: func() {
+			if c.pipeline != nil {
+				c.pipeline.RequestKeyframe()
+			}
+		},
+	})
+	c.session = s
+}
+
+func (c *Controller) onAuthenticated(s *Session, hello proto.Hello) {
+	platform.KeepAwake(true)
+	platform.Notify("Tinybook", s.DeviceName+" se conectó")
+	c.displays = platform.Displays()
+	if len(c.displays) == 0 {
+		logx.Printf("no se encontró ningún monitor")
+		return
+	}
+	c.current = c.displays[0]
+	c.sendDisplays()
+	cfg := PipelineConfig{Display: c.current, MaxW: s.ViewportW, MaxH: s.ViewportH, FPS: 60}
+	c.pipeline = NewPipeline(cfg,
+		func(cfg PipelineConfig, w, h int) { c.Loop.Post(func() { c.onSize(s, cfg, w, h) }) },
+		func(st PipelineStats) { c.Loop.Post(func() { c.onStats(s, st) }) })
+	c.pipeline.SetSink(NewTrackSink(s.Track, s.RelayCap)) // hasta que el teléfono pida el video directo
+	// Monitores que se conectan o desconectan durante la sesión.
+	var watch func()
+	watch = func() {
+		if s.State == StateClosed {
+			return
+		}
+		if d := platform.Displays(); !reflect.DeepEqual(d, c.displays) {
+			c.displays = d
+			c.sendDisplays()
+		}
+		c.Loop.After(3*time.Second, watch)
+	}
+	c.Loop.After(3*time.Second, watch)
+}
+
+func (c *Controller) sendDisplays() {
+	if c.session == nil {
+		return
+	}
+	list := make([]proto.MacDisplay, 0, len(c.displays))
+	for _, d := range c.displays {
+		list = append(list, proto.MacDisplay{ID: d.ID, Name: d.Name, Main: d.Primary, Builtin: false,
+			Pt: proto.Size{W: float64(d.Bounds.W) / d.Scale, H: float64(d.Bounds.H) / d.Scale}})
+	}
+	c.session.SendControl(proto.DisplayList{Displays: list})
+}
+
+// onDisplayRequest: en Windows no hay pantalla virtual (haría falta un driver); "A la medida" transmite el
+// monitor principal escalado a los píxeles del teléfono, y el selector elige otro monitor.
+func (c *Controller) onDisplayRequest(m proto.DisplayRequest) {
+	if c.pipeline == nil {
+		return
+	}
+	d := c.current
+	if len(c.displays) > 0 {
+		d = c.displays[0]
+	}
+	if m.Target != nil {
+		for _, x := range c.displays {
+			if x.ID == *m.Target {
+				d = x
+			}
+		}
+	}
+	c.current = d
+	fps := m.Fps
+	if fps <= 0 {
+		fps = 60
+	}
+	logx.Printf("pantalla pedida: %s %.0f×%.0f px → %s", m.Mode, m.Px.W, m.Px.H, d.Name)
+	c.pipeline.Configure(PipelineConfig{Display: d, MaxW: int(m.Px.W), MaxH: int(m.Px.H), FPS: fps})
+}
+
+func (c *Controller) onSize(s *Session, cfg PipelineConfig, w, h int) {
+	if s != c.session || !s.Authenticated() {
+		return
+	}
+	d := cfg.Display
+	s.Retarget(d)
+	s.SendControl(proto.DisplayState{Mode: proto.DisplayStateModeMirror, Px: proto.Size{W: float64(w), H: float64(h)},
+		Pt: proto.Size{W: float64(d.Bounds.W) / d.Scale, H: float64(d.Bounds.H) / d.Scale}, DisplayID: d.ID})
+}
+
+func (c *Controller) onStats(s *Session, st PipelineStats) {
+	if s != c.session || !s.Authenticated() {
+		return
+	}
+	limited := "none"
+	if st.Waited > 0 {
+		limited = "bandwidth"
+	}
+	s.SendControl(proto.Stats{Fps: &st.EncodedFPS, Kbps: &st.Kbps, Encoder: &st.Encoder, EncodeMs: &st.EncodeMs, LimitedBy: &limited})
+	// Al log: cada 5 s si hay movimiento, para ver de una mirada dónde se va el tiempo.
+	if st.CapturedFPS >= 5 && time.Since(c.lastLog) >= 5*time.Second {
+		c.lastLog = time.Now()
+		logx.Printf("%s", fmt.Sprintf("cap %.0f fps · tx %.0f fps · encode %.1f ms · %.1f Mbps · %d esperas por red · %s",
+			st.CapturedFPS, st.EncodedFPS, st.EncodeMs, st.Kbps/1000, st.Waited, st.Encoder))
+	}
+}
+
+func (c *Controller) stopPipeline() {
+	if c.pipeline != nil {
+		p := c.pipeline
+		c.pipeline = nil
+		go p.Stop() // espera a la goroutine de captura: fuera del loop
+	}
+}

@@ -1,0 +1,28 @@
+# Tinybook en Windows (versión de prueba)
+
+1. **Descarga `Tinybook.exe`** y déjalo en una carpeta fija (por ejemplo `Documentos\Tinybook`). No necesita instalación.
+2. **Ábrelo.** Windows va a mostrar "Windows protegió tu PC" porque la app no está firmada: **Más información → Ejecutar de todas formas**. Si el antivirus lo bloquea, agrégalo como excepción: la app captura la pantalla y mueve el mouse, que es justo lo que miran los antivirus.
+3. La primera vez descarga el códec de video (openh264, ~1 MB, del sitio de Cisco) y **abre una página con un código QR** en el navegador.
+4. **En el teléfono:** abre la app web, instálala en la pantalla de inicio y, **desde la app instalada**, escanea el QR (o copia el enlace que está debajo del QR). El código vence en 2 minutos; si vence, pide uno nuevo desde el ícono.
+5. Listo: el ícono de Tinybook (dos paneles) queda en la bandeja, junto al reloj. **Gris** significa que está listo, **verde** que hay un teléfono conectado y **rojo** que no hay conexión con el servidor.
+
+Desde el ícono se puede: emparejar otro teléfono, desconectar, elegir si arranca con Windows (viene activado), abrir el registro y olvidar los teléfonos emparejados.
+
+## Si algo falla
+
+- **Mándame el registro:** ícono → *Abrir el registro (log)*. Está en `%AppData%\Tinybook\host.log`.
+- **Autoprueba de video:** abre una terminal en la carpeta del .exe y corre `Tinybook.exe -selftest`. Prueba los monitores, la captura y el encoder, y muestra el resultado (también queda en el registro).
+
+## Qué funciona y qué no (todavía)
+
+| Funciona | No todavía |
+|---|---|
+| Ver la pantalla (cualquier monitor; "A la medida" muestra el principal escalado al teléfono) | Pantalla virtual del tamaño del teléfono (en Windows necesita un driver) |
+| Trackpad, clics, arrastre y scroll | Gestos con inercia "real" (el scroll va como rueda fina) |
+| Teclado, texto con tildes y emoji, atajos (⌘ funciona como Ctrl) | Sonido del PC en el teléfono |
+| Portapapeles en los dos sentidos | Enviar archivos del teléfono al PC |
+| Cursor dibujado en el teléfono | La prueba de latencia (solo mide la red) |
+
+Atajos del Mac traducidos: ⌘⇥ → Alt+Tab · ⌘Q → Alt+F4 · ⌘Espacio → buscar · ⌘⇧4 / ⌘⇧5 → Recortes · ⌃↑ → Vista de tareas · ⌃← / ⌃→ → cambiar de escritorio · ⌃⌘Q → bloquear · ⌘[ / ⌘] → atrás y adelante.
+
+Límite de Windows: si la ventana en primer plano es de administrador, o aparece el aviso de UAC, el teléfono puede verla pero no controlarla.

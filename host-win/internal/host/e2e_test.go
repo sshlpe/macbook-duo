@@ -1,0 +1,218 @@
+//go:build darwin
+
+package host
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/binary"
+	"encoding/json"
+	"net/url"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/pion/webrtc/v4"
+
+	"github.com/sshlpe/macbook-duo/host-win/internal/dcrypto"
+	"github.com/sshlpe/macbook-duo/host-win/internal/h264"
+	"github.com/sshlpe/macbook-duo/host-win/internal/proto"
+	"github.com/sshlpe/macbook-duo/host-win/internal/store"
+)
+
+// fakeSignal: el "Durable Object" de la prueba. Lo que manda el host le llega al viewer y viceversa.
+type fakeSignal struct{ toViewer chan proto.Message }
+
+func (f *fakeSignal) Send(m proto.Message) { f.toViewer <- m }
+func (f *fakeSignal) Stop()                {}
+
+// viewer hace lo mismo que web/src/lib/session.ts: canales negociados, hello, pair.register, firma.
+type viewer struct {
+	t        *testing.T
+	pc       *webrtc.PeerConnection
+	control  *webrtc.DataChannel
+	input    *webrtc.DataChannel
+	key      *ecdsa.PrivateKey
+	deviceID string
+	code     string
+	events   chan any
+}
+
+func newViewer(t *testing.T, code string) *viewer {
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	v := &viewer{t: t, pc: pc, key: key, deviceID: "11111111-2222-3333-4444-555555555555", code: code, events: make(chan any, 256)}
+	mk := func(spec proto.ChannelSpec) *webrtc.DataChannel {
+		neg, id, ord := true, spec.ID, spec.Ordered
+		dc, err := pc.CreateDataChannel(spec.Name, &webrtc.DataChannelInit{Negotiated: &neg, ID: &id, Ordered: &ord, MaxRetransmits: spec.MaxRetransmits})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dc
+	}
+	v.control = mk(proto.ChannelControl)
+	v.input = mk(proto.ChannelInput)
+	mk(proto.ChannelMotion)
+	video := mk(proto.ChannelVideo)
+	v.control.OnOpen(func() {
+		v.send(proto.Hello{V: proto.ProtocolVersion, DeviceID: v.deviceID, Client: proto.ClientInfo{
+			Viewport: proto.Size{W: 400, H: 300}, Dpr: 2, Posture: proto.ClientInfoPostureUnknown}})
+		spki, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+		v.send(proto.PairRegister{DeviceID: v.deviceID, Name: "Teléfono de prueba", PublicKey: dcrypto.B64URL(spki), Code: v.code})
+	})
+	v.control.OnMessage(func(msg webrtc.DataChannelMessage) {
+		m, err := proto.DecodeControl(msg.Data)
+		if err != nil || m == nil {
+			return
+		}
+		if ch, ok := m.(proto.PairChallenge); ok {
+			v.respond(ch.Nonce)
+		}
+		v.events <- m
+	})
+	video.OnMessage(func(msg webrtc.DataChannelMessage) { v.events <- append([]byte(nil), msg.Data...) })
+	return v
+}
+
+func (v *viewer) send(m proto.Message) {
+	b, _ := json.Marshal(m)
+	if err := v.control.SendText(string(b)); err != nil {
+		v.t.Error(err)
+	}
+}
+
+func (v *viewer) respond(nonce string) {
+	viewerFP := dcrypto.Fingerprint(v.pc.LocalDescription().SDP)
+	hostFP := dcrypto.Fingerprint(v.pc.RemoteDescription().SDP)
+	h := sha256.Sum256(dcrypto.AuthMessage(nonce, viewerFP, hostFP))
+	r, s, _ := ecdsa.Sign(rand.Reader, v.key, h[:])
+	sig := make([]byte, 64)
+	r.FillBytes(sig[:32])
+	s.FillBytes(sig[32:])
+	v.send(proto.PairResponse{DeviceID: v.deviceID, Sig: dcrypto.B64URL(sig)})
+}
+
+func TestEndToEndPairingAndDirectVideo(t *testing.T) {
+	if _, err := os.Stat("/opt/homebrew/lib/libopenh264.dylib"); err != nil {
+		t.Skip("sin openh264")
+	}
+	if err := h264.Load("/opt/homebrew/lib/libopenh264.dylib"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DUO_STORE_DIR", t.TempDir())
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, _ := url.Parse("https://ejemplo.workers.dev")
+	c := NewController(server, st)
+	sig := &fakeSignal{toViewer: make(chan proto.Message, 256)}
+	c.sig = sig
+	go c.Loop.Run()
+
+	c.code = store.NewPairingCode()
+	v := newViewer(t, c.code.Code)
+	v.pc.OnICECandidate(func(cand *webrtc.ICECandidate) {
+		if cand == nil {
+			return
+		}
+		j := cand.ToJSON()
+		ic := proto.IceCandidate{Candidate: j.Candidate, SdpMid: j.SDPMid}
+		if j.SDPMLineIndex != nil {
+			i := int(*j.SDPMLineIndex)
+			ic.SdpMLineIndex = &i
+		}
+		c.Loop.Post(func() { c.onSignal(proto.Ice{Candidate: ic}) })
+	})
+	// El "Durable Object": reenvía lo del host al viewer.
+	go func() {
+		for m := range sig.toViewer {
+			switch m := m.(type) {
+			case proto.Sdp:
+				if err := v.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: m.Sdp.Sdp}); err != nil {
+					t.Error(err)
+					return
+				}
+				ans, _ := v.pc.CreateAnswer(nil)
+				_ = v.pc.SetLocalDescription(ans)
+				c.Loop.Post(func() {
+					c.onSignal(proto.Sdp{Sdp: proto.SessionDescription{Type: proto.SessionDescriptionTypeAnswer, Sdp: ans.SDP}})
+				})
+			case proto.Ice:
+				ci := webrtc.ICECandidateInit{Candidate: m.Candidate.Candidate, SDPMid: m.Candidate.SdpMid}
+				_ = v.pc.AddICECandidate(ci)
+			}
+		}
+	}()
+	c.Loop.Post(func() { c.onSignal(proto.Join{ViewerID: "v1"}) })
+
+	deadline := time.After(20 * time.Second)
+	var gotOK, gotState, gotDisplays bool
+	chunks := map[uint16][]byte{}
+	var keySeq uint32
+	for {
+		select {
+		case <-deadline:
+			t.Fatalf("tiempo agotado: pair.ok=%v display.state=%v display.list=%v", gotOK, gotState, gotDisplays)
+		case e := <-v.events:
+			switch m := e.(type) {
+			case proto.PairDenied:
+				t.Fatalf("pair.denied: %s", m.Reason)
+			case proto.PairOk:
+				gotOK = true
+				mbps := 10.0
+				v.send(proto.VideoTransport{Mode: proto.VideoTransportModeDirect, Mbps: &mbps})
+				// Un atajo: llega al backend de desarrollo (solo log), pero recorre input → inyector.
+				b, _ := json.Marshal(proto.Shortcut{Keys: []string{"meta", "KeyC"}})
+				_ = v.input.SendText(string(b))
+			case proto.DisplayState:
+				gotState = true
+				if m.Px.W != 800 || m.Px.H != 450 {
+					t.Errorf("display.state px = %vx%v, se esperaba 800x450 (1920x1080 dentro de 800x600)", m.Px.W, m.Px.H)
+				}
+			case proto.DisplayList:
+				gotDisplays = len(m.Displays) == 1
+			case []byte:
+				if len(m) < directHeader {
+					t.Fatal("trozo corto")
+				}
+				seq := binary.LittleEndian.Uint32(m[0:])
+				idx := binary.LittleEndian.Uint16(m[4:])
+				total := binary.LittleEndian.Uint16(m[6:])
+				if m[8]&1 == 1 && keySeq == 0 {
+					keySeq = seq
+				}
+				if seq != keySeq {
+					continue
+				}
+				chunks[idx] = m[directHeader:]
+				if len(chunks) == int(total) {
+					var au []byte
+					for i := range total {
+						au = append(au, chunks[i]...)
+					}
+					if !bytes.HasPrefix(au, []byte{0, 0, 0, 1}) || au[4]&0x1f != 7 {
+						t.Fatalf("el keyframe no empieza con SPS en Annex B: % x", au[:8])
+					}
+					if !gotOK || !gotState || !gotDisplays {
+						t.Fatalf("video antes de tiempo: ok=%v state=%v list=%v", gotOK, gotState, gotDisplays)
+					}
+					t.Logf("keyframe de %d bytes en %d trozos", len(au), total)
+					c.Disconnect()
+					time.Sleep(200 * time.Millisecond)
+					if d, ok := st.Device(v.deviceID); !ok || d.Name != "Teléfono de prueba" {
+						t.Fatal("el dispositivo no quedó guardado")
+					}
+					return
+				}
+			}
+		}
+	}
+}
