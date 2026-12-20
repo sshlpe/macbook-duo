@@ -310,6 +310,10 @@ export class Session {
           await savePairing(this.pairing).catch((e) => console.error("no se pudo guardar el emparejamiento", e));
         }
         this.host = msg.host ?? null;
+        if (this.host && this.pairing.platform !== this.host.platform) {
+          this.pairing.platform = this.host.platform;
+          await savePairing(this.pairing).catch(() => {});
+        }
         this.onHost(this.host);
         this.setPhase({ kind: "connected", hostName: msg.hostName ?? this.pairing.hostName });
         this.startStats();

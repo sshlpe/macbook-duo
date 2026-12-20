@@ -1,7 +1,9 @@
 <script lang="ts">
   import { BENCH } from "./lib/bench";
   import { onMount } from "svelte";
-  import { clearPairing, createPairing, loadPairing, parsePairingLink, requestPersistence, type Pairing } from "./lib/pairing";
+  import {
+    createPairing, listPairings, loadPairing, parsePairingLink, removePairing, requestPersistence, selectPairing, type Pairing,
+  } from "./lib/pairing";
   import Setup from "./components/Setup.svelte";
   import Download from "./components/Download.svelte";
   import Viewer from "./components/Viewer.svelte";
@@ -18,20 +20,39 @@
 
   // raw: el objeto se guarda en IndexedDB y lleva CryptoKey; un proxy reactivo no se puede clonar.
   let pairing = $state.raw<Pairing | null>(null);
+  /** Todos los computadores emparejados (para elegir en Ajustes). */
+  let computers = $state.raw<Pairing[]>([]);
+  /** Emparejando otro computador sin soltar el actual (Setup con "Volver"). */
+  let adding = $state(false);
   let loading = $state(true);
   let error = $state("");
+
+  async function refresh() { computers = await listPairings(); }
 
   async function adopt(text: string): Promise<boolean> {
     const link = parsePairingLink(text);
     if (!link) { error = "Ese enlace no es un código de emparejamiento válido."; return false; }
     error = "";
     pairing = await createPairing(link);
+    adding = false;
+    await refresh();
     return true;
   }
 
+  async function choose(macId: string) {
+    const p = computers.find((c) => c.macId === macId);
+    if (!p || p.macId === pairing?.macId) return;
+    await selectPairing(p);
+    pairing = p;
+    await refresh();
+  }
+
+  /** Olvida el computador actual y pasa al siguiente (o a emparejar, si no queda ninguno). */
   async function forget() {
-    await clearPairing();
-    pairing = null;
+    if (pairing) await removePairing(pairing.macId);
+    await refresh();
+    pairing = computers[0] ?? null;
+    if (pairing) await selectPairing(pairing);
   }
 
   onMount(async () => {
@@ -43,6 +64,7 @@
       await adopt(hash);
     }
     pairing ??= (await loadPairing()) ?? null;
+    await refresh();
     if (pairing) requestPersistence();
     loading = false;
   });
@@ -56,10 +78,13 @@
 {:else if pairing && locked}
   <Lock offer={lockPref() === "unset"} hostName={pairing.hostName} onUnlocked={() => (locked = false)}
     onRepair={async () => { disableLock(); localStorage.removeItem("lock"); locked = false; await forget(); }} />
-{:else if pairing}
-  <Viewer {pairing} onForget={forget} />
+{:else if pairing && !adding}
+  <!-- Al cambiar de computador se monta un Viewer nuevo: la sesión anterior se cierra en su onDestroy. -->
+  {#key pairing.macId}
+    <Viewer {pairing} {computers} onForget={forget} onChoose={choose} onAdd={() => { error = ""; adding = true; }} />
+  {/key}
 {:else}
-  <Setup onLink={adopt} {error} />
+  <Setup onLink={adopt} {error} onCancel={pairing ? () => (adding = false) : undefined} />
 {/if}
 
 <style>

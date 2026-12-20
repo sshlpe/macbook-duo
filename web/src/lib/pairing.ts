@@ -22,6 +22,10 @@ export interface Pairing {
   publicKey: string;
   /** Código de un solo uso mientras el Mac no confirme el registro; null después de pair.ok. */
   pendingCode: string | null;
+  /** Qué es el computador (de pair.ok.host). Sin él, un host anterior a la 0.2.0 (Mac). */
+  platform?: "mac" | "windows";
+  /** Última vez que se eligió (para ordenar la lista y abrir el último al arrancar). */
+  usedAt?: number;
 }
 
 export function parsePairingLink(text: string): PairingLink | null {
@@ -36,7 +40,16 @@ export function parsePairingLink(text: string): PairingLink | null {
   }
 }
 
-export async function createPairing(link: PairingLink, deviceName = "iPhone Duo"): Promise<Pairing> {
+/** Cómo aparece este teléfono en la lista de dispositivos del computador. */
+function defaultDeviceName(): string {
+  const ua = navigator.userAgent;
+  if (/Android/.test(ua)) return "Teléfono Android";
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "iPad";
+  if (/iPhone/.test(ua)) return "iPhone";
+  return "Navegador";
+}
+
+export async function createPairing(link: PairingLink, deviceName = defaultDeviceName()): Promise<Pairing> {
   const keys = await generateDeviceKey();
   const pairing: Pairing = {
     macId: link.macId,
@@ -48,15 +61,19 @@ export async function createPairing(link: PairingLink, deviceName = "iPhone Duo"
     publicKey: await exportPublicKey(keys),
     pendingCode: link.code,
   };
-  await savePairing(pairing);
+  await selectPairing(pairing);
   return pairing;
 }
 
 // ---- IndexedDB (las CryptoKey no extraíbles se guardan por structured clone) ----
+// Varios computadores: cada uno en "pairing:<macId>", con su propia clave de dispositivo. "current" es el que se
+// abre al arrancar. Hasta la versión con un solo computador estaba todo en "pairing": se migra al leer.
 
 const DB = "macbook-duo";
 const STORE = "state";
-const KEY = "pairing";
+const LEGACY_KEY = "pairing";
+const PREFIX = "pairing:";
+const CURRENT = "current";
 
 function db(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -76,11 +93,43 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
   });
 }
 
-export const loadPairing = () => tx<Pairing | undefined>("readonly", (s) => s.get(KEY));
+async function migrate() {
+  const old = await tx<Pairing | undefined>("readonly", (s) => s.get(LEGACY_KEY));
+  if (!old) return;
+  await tx("readwrite", (s) => s.put({ ...old, usedAt: old.usedAt ?? Date.now() }, PREFIX + old.macId));
+  await tx("readwrite", (s) => s.put(old.macId, CURRENT));
+  await tx("readwrite", (s) => s.delete(LEGACY_KEY));
+}
+
+/** Todos los computadores emparejados, el usado más recientemente primero. */
+export async function listPairings(): Promise<Pairing[]> {
+  await migrate();
+  const all = await tx<Pairing[]>("readonly", (s) =>
+    s.getAll(IDBKeyRange.bound(PREFIX, PREFIX + "\uffff")) as IDBRequest<Pairing[]>);
+  return all.sort((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0));
+}
+
+/** El computador que se abre al arrancar: el elegido la última vez (o el más reciente). */
+export async function loadPairing(): Promise<Pairing | undefined> {
+  const all = await listPairings();
+  const cur = await tx<string | undefined>("readonly", (s) => s.get(CURRENT));
+  return all.find((p) => p.macId === cur) ?? all[0];
+}
+
+/** Guarda (o reemplaza: volver a emparejar el mismo computador) un emparejamiento. */
 export async function savePairing(p: Pairing) {
-  await tx("readwrite", (s) => s.put(p, KEY));
+  await tx("readwrite", (s) => s.put(p, PREFIX + p.macId));
   await requestPersistence();
 }
+
+/** Lo marca como el que se abre al arrancar. */
+export async function selectPairing(p: Pairing) {
+  p.usedAt = Date.now();
+  await savePairing(p);
+  await tx("readwrite", (s) => s.put(p.macId, CURRENT));
+}
+
+export const removePairing = (macId: string) => tx("readwrite", (s) => s.delete(PREFIX + macId));
 
 /** Pide a iOS que no borre IndexedDB por falta de espacio (si lo borra, hay que volver a emparejar).
  *  Se pide al guardar el emparejamiento y en cada arranque: es idempotente y barato. */
@@ -92,4 +141,4 @@ export async function requestPersistence(): Promise<boolean> {
     return false;
   }
 }
-export const clearPairing = () => tx("readwrite", (s) => s.delete(KEY));
+

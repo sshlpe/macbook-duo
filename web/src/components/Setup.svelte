@@ -2,7 +2,12 @@
   import { onDestroy, tick } from "svelte";
   import { startScanner, type Scanner } from "../lib/qrscan";
 
-  let { onLink, error }: { onLink: (text: string) => Promise<boolean>; error: string } = $props();
+  let { onLink, error, onCancel }: {
+    onLink: (text: string) => Promise<boolean>;
+    error: string;
+    /** Agregando otro computador: vuelve al que ya estaba. */
+    onCancel?: () => void;
+  } = $props();
 
   const standalone = matchMedia("(display-mode: standalone)").matches;
   let scanning = $state(false);
@@ -49,7 +54,7 @@
     <p class="sub">Usa tu computador desde el teléfono.</p>
   </header>
 
-  {#if !standalone}
+  {#if !standalone && !onCancel}
     <section class="card warn">
       <h2>Primero, instala la app</h2>
       <ol>
@@ -62,7 +67,7 @@
   {/if}
 
   <section class="card">
-    <h2>Emparejar con tu computador</h2>
+    <h2>{onCancel ? "Agregar otro computador" : "Emparejar con tu computador"}</h2>
     <p>En el computador, abre el menú de <b>Tinybook</b> (en la barra de menú del Mac, o en el ícono junto al reloj en Windows) y elige <b>Emparejar…</b></p>
     <button class="primary" onclick={scan}>Escanear el código QR</button>
 
@@ -73,6 +78,8 @@
     </div>
     {#if error || scanError}<p class="error">{error || scanError}</p>{/if}
   </section>
+
+  {#if onCancel}<button class="back" onclick={onCancel}>Volver</button>{/if}
 
   <p class="install">¿Todavía no tienes Tinybook en el computador? Abre <b>{location.host}/descargar</b> en el computador.</p>
 </main>
@@ -106,6 +113,7 @@
   .or { text-align: center; color: var(--text-3); margin: 14px 0; font-size: 13px; }
   .paste { display: flex; gap: 8px; }
   .paste input { flex: 1; min-width: 0; }
+  .back { width: 100%; margin-bottom: 14px; }
   .install { text-align: center; color: var(--text-3); font-size: 13px; line-height: 1.45; }
   .error { color: var(--red) !important; font-size: 14px !important; margin: 12px 0 0; }
 

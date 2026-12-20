@@ -22,7 +22,16 @@
   import { detectMode, foldPosition, hasPosture, onModeChange, type Mode } from "../lib/layout";
   import { local, rectOf, setRotation, stageTransform, type Rotation } from "../lib/coords";
 
-  let { pairing, onForget }: { pairing: Pairing; onForget: () => void } = $props();
+  let { pairing, computers = [], onForget, onChoose, onAdd }: {
+    pairing: Pairing;
+    /** Todos los emparejados, para cambiar de computador desde Ajustes. */
+    computers?: Pairing[];
+    onForget: () => void;
+    onChoose?: (macId: string) => void;
+    onAdd?: () => void;
+  } = $props();
+  /** "PC" o "Mac", para los textos: de pair.ok mientras está conectado, o lo que se guardó la última vez. */
+  const kind = $derived((hostInfo?.platform ?? pairing.platform) === "windows" ? "PC" : "Mac");
 
   let phase = $state<Phase>({ kind: "idle" });
   let stats = $state<Stats>({});
@@ -881,6 +890,15 @@
     <div class="sheet" class:under={topbar} role="dialog">
       <h2>{pairing.hostName}</h2>
 
+      <div class="seg-label">Computadores</div>
+      <div class="seg computers">
+        {#each computers as c (c.macId)}
+          <button class:on={c.macId === pairing.macId} onclick={() => { sheet = false; onChoose?.(c.macId); }}>
+            {c.hostName}<small>{c.macId === pairing.macId ? kind : c.platform === "windows" ? "PC" : "Mac"}</small></button>
+        {/each}
+        <button onclick={() => { sheet = false; onAdd?.(); }}>+ Agregar</button>
+      </div>
+
       <div class="seg-label">Sonido del Mac en el teléfono</div>
       <div class="seg">
         <button class:on={macSound} onclick={() => setMacSound(true)}>Sí</button>
@@ -975,7 +993,7 @@
       </details>
       <div class="actions">
         {#if connected}<button onclick={disconnect}>Desconectar</button>{:else}<button onclick={retry}>Reconectar</button>{/if}
-        <button class="danger" onclick={forget}>Olvidar este Mac</button>
+        <button class="danger" onclick={forget}>Olvidar este {kind}</button>
         <button onclick={() => (sheet = false)}>Cerrar</button>
       </div>
     </div>
@@ -1090,6 +1108,8 @@
   }
   .card-name { font-size: 13px; font-weight: 600; margin-top: 4px; }
   .card-where { font-size: 11px; color: var(--text-3); min-height: 13px; }
+  .computers { flex-wrap: wrap; }
+  .computers small { display: block; font-size: 11px; opacity: .6; font-weight: 400; }
   .sheet-mon { margin-top: 6px; }
   .sheet-mon button { white-space: normal; text-align: left; }
   .tb-mon { width: auto; display: flex; gap: 5px; padding: 0 8px; font-size: 12px; max-width: 130px; }
