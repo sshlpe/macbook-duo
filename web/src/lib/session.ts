@@ -21,6 +21,7 @@ export type Phase =
 
 export interface Stats {
   rttMs?: number; fps?: number; width?: number; height?: number; kbps?: number; route?: string; codec?: string;
+  audioBufferMs?: number; audioConcealPct?: number; audioStretchPct?: number; audioLost?: number;
   /** Relevo TURN para esta conexión: disponible, o por qué no (tope del mes, sin configurar…). */
   relay?: string;
   /** Receptor, por intervalo: espera en el jitter buffer y decode por cuadro (ms), cuadros descartados. */
@@ -66,6 +67,7 @@ export class Session {
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private prevBytes: number | null = null;
   private prevIn: { jb: number; jbn: number; dec: number; decn: number; drop: number } | null = null;
+  private prevAudio: { jb: number; jbn: number; n: number; hid: number; acc: number; lost: number } | null = null;
   private lastTx: Stats["tx"];
   /** Archivos en camino al Mac: id → promesa que resuelve el file.saved (o rechaza el file.error). */
   private uploads = new Map<string, { ok: (name: string) => void; fail: (e: Error) => void }>();
@@ -414,6 +416,7 @@ export class Session {
     if (this.statsTimer) clearInterval(this.statsTimer);
     this.prevBytes = null;
     this.prevIn = null;
+    this.prevAudio = null;
     this.statsTimer = setInterval(async () => {
       const pc = this.pc;
       if (!pc) return;
@@ -434,6 +437,20 @@ export class Session {
           this.prevIn = cur;
           const codec = report.get(r.codecId);
           if (codec) s.codec = codec.mimeType.replace("video/", "");
+        }
+        if (r.type === "inbound-rtp" && r.kind === "audio") {
+          const cur = { jb: r.jitterBufferDelay ?? 0, jbn: r.jitterBufferEmittedCount ?? 0, n: r.totalSamplesReceived ?? 0,
+            hid: r.concealedSamples ?? 0, acc: (r.removedSamplesForAcceleration ?? 0) + (r.insertedSamplesForDeceleration ?? 0),
+            lost: r.packetsLost ?? 0 };
+          const p = this.prevAudio;
+          if (p && cur.n > p.n) {
+            const n = cur.n - p.n;
+            if (cur.jbn > p.jbn) s.audioBufferMs = ((cur.jb - p.jb) / (cur.jbn - p.jbn)) * 1000;
+            s.audioConcealPct = ((cur.hid - p.hid) / n) * 100;
+            s.audioStretchPct = ((cur.acc - p.acc) / n) * 100;
+            s.audioLost = cur.lost - p.lost;
+          }
+          this.prevAudio = cur;
         }
         if (r.type === "data-channel" && r.label === "video" && this.directStats) {
           if (this.prevDcBytes != null) s.kbps = ((r.bytesReceived - this.prevDcBytes) * 8) / 1000;
@@ -458,7 +475,8 @@ export class Session {
       this.onStats(s);
       // El Mac lo registra junto a sus números de encode: así se ve en un solo log dónde se va el tiempo.
       if (this.control?.readyState === "open") {
-        this.control.send(JSON.stringify({ t: "stats", rttMs: s.rttMs, fps: s.fps, kbps: s.kbps, jitterMs: s.jitterMs, decodeMs: s.decodeMs, dropped: s.dropped }));
+        this.control.send(JSON.stringify({ t: "stats", rttMs: s.rttMs, fps: s.fps, kbps: s.kbps, jitterMs: s.jitterMs, decodeMs: s.decodeMs, dropped: s.dropped,
+          audioBufferMs: s.audioBufferMs, audioConcealPct: s.audioConcealPct, audioStretchPct: s.audioStretchPct, audioLost: s.audioLost }));
       }
     }, 1000);
   }

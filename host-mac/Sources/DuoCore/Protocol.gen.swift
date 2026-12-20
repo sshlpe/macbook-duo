@@ -415,7 +415,11 @@ public struct Stats: Codable, Equatable, Sendable {
     public var jitterMs: Double?
     public var decodeMs: Double?
     public var dropped: Double?
-    public init(rttMs: Double? = nil, fps: Double? = nil, kbps: Double? = nil, encoder: String? = nil, encodeMs: Double? = nil, limitedBy: String? = nil, jitterMs: Double? = nil, decodeMs: Double? = nil, dropped: Double? = nil) {
+    public var audioBufferMs: Double?
+    public var audioConcealPct: Double?
+    public var audioStretchPct: Double?
+    public var audioLost: Double?
+    public init(rttMs: Double? = nil, fps: Double? = nil, kbps: Double? = nil, encoder: String? = nil, encodeMs: Double? = nil, limitedBy: String? = nil, jitterMs: Double? = nil, decodeMs: Double? = nil, dropped: Double? = nil, audioBufferMs: Double? = nil, audioConcealPct: Double? = nil, audioStretchPct: Double? = nil, audioLost: Double? = nil) {
         self.rttMs = rttMs
         self.fps = fps
         self.kbps = kbps
@@ -425,6 +429,10 @@ public struct Stats: Codable, Equatable, Sendable {
         self.jitterMs = jitterMs
         self.decodeMs = decodeMs
         self.dropped = dropped
+        self.audioBufferMs = audioBufferMs
+        self.audioConcealPct = audioConcealPct
+        self.audioStretchPct = audioStretchPct
+        self.audioLost = audioLost
     }
 }
 

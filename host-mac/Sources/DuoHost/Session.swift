@@ -59,6 +59,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private(set) var viewportPx: CGSize?
     /// Lo último que reportó el teléfono (jitter buffer, decode, descartados) y los contadores del envío.
     private var rxStats: Stats?
+    private var lastRxLog = Date.distantPast
     private var prevTx: (frames: Double, encode: Double, huge: Double, bytes: Double, key: Double, qp: Double, sent: Double, cap: Int, t: Date)?
     /// Cuadros que entregó la captura (HostController): si son muchos más que los encodados, el cuello está
     /// en el encoder o en el control de tasa, no en la captura.
@@ -290,6 +291,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
 
         case .stats(let m):
             rxStats = m
+            logRx(m)
 
         case .audioSet(let m):
             guard isAuthenticated else { return }
@@ -375,6 +377,20 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
                     + " | rx \(f(rx?.fps)) fps · buffer \(f(rx?.jitterMs)) ms · decode \(f(rx?.decodeMs, 1)) ms · descartados \(f(rx?.dropped)) · rtt \(f(rx?.rttMs)) ms")
             }
         }
+    }
+
+    /// Lo que ve el teléfono, cada 2 s: la ida y vuelta de red (en video directo no hay otra línea que la anote) y
+    /// cómo llega el audio. Así un pico de latencia o un corte de sonido se cruza con las líneas "directo:" del log.
+    private func logRx(_ m: Stats) {
+        let hasAudio = m.audioConcealPct != nil
+        guard direct != nil || hasAudio, Date().timeIntervalSince(lastRxLog) >= 2 else { return }
+        lastRxLog = Date()
+        func f(_ v: Double?, _ d: Int = 0) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "–" }
+        var line = "rx: rtt \(f(m.rttMs)) ms"
+        if hasAudio {
+            line += " · audio: buffer \(f(m.audioBufferMs)) ms · ocultado \(f(m.audioConcealPct, 1)) % · estirado \(f(m.audioStretchPct, 1)) % · perdidos \(f(m.audioLost))"
+        }
+        duoLog(line)
     }
 
     // MARK: input (E2)

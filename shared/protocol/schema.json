@@ -239,7 +239,11 @@
       "properties": {
         "rttMs": { "type": "number" }, "fps": { "type": "number" }, "kbps": { "type": "number" },
         "encoder": { "type": "string" }, "encodeMs": { "type": "number" }, "limitedBy": { "type": "string" },
-        "jitterMs": { "type": "number" }, "decodeMs": { "type": "number" }, "dropped": { "type": "number" }
+        "jitterMs": { "type": "number" }, "decodeMs": { "type": "number" }, "dropped": { "type": "number" },
+        "audioBufferMs": { "type": "number", "description": "audio: espera media en el jitter buffer (NetEq) del último segundo" },
+        "audioConcealPct": { "type": "number", "description": "audio: % de muestras inventadas por faltar paquetes (cortes, ruido)" },
+        "audioStretchPct": { "type": "number", "description": "audio: % de muestras quitadas o agregadas para acelerar o frenar (suena más rápido o lento)" },
+        "audioLost": { "type": "number", "description": "audio: paquetes perdidos en el último segundo" }
       },
       "required": []
     },

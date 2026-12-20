@@ -241,6 +241,10 @@ export interface Stats {
   jitterMs?: number;
   decodeMs?: number;
   dropped?: number;
+  audioBufferMs?: number;
+  audioConcealPct?: number;
+  audioStretchPct?: number;
+  audioLost?: number;
 }
 
 export interface Capabilities {
