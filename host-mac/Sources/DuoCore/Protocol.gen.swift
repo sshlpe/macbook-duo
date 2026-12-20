@@ -306,6 +306,16 @@ public struct VideoTransport: Codable, Equatable, Sendable {
     }
 }
 
+/// teléfono → host (solo video directo): full = capturar a la resolución real del Mac (Retina) mientras hay zoom; false = a los píxeles del teléfono. No cambia la pantalla del Mac, solo cuántos píxeles tiene el video.
+public struct CaptureDetail: Codable, Equatable, Sendable {
+    public static let type = "capture.detail"
+    public var t: String = "capture.detail"
+    public var full: Bool
+    public init(full: Bool) {
+        self.full = full
+    }
+}
+
 public enum LatencyProbePhase: String, Codable, Equatable, Sendable {
     case start = "start"
     case flip = "flip"
@@ -745,6 +755,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
     case pairDenied(PairDenied)
     case displayRequest(DisplayRequest)
     case videoTransport(VideoTransport)
+    case captureDetail(CaptureDetail)
     case latencyProbe(LatencyProbe)
     case latencyAck(LatencyAck)
     case latencyReport(LatencyReport)
@@ -775,6 +786,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case "pair.denied": self = .pairDenied(try PairDenied(from: decoder))
         case "display.request": self = .displayRequest(try DisplayRequest(from: decoder))
         case "video.transport": self = .videoTransport(try VideoTransport(from: decoder))
+        case "capture.detail": self = .captureDetail(try CaptureDetail(from: decoder))
         case "latency.probe": self = .latencyProbe(try LatencyProbe(from: decoder))
         case "latency.ack": self = .latencyAck(try LatencyAck(from: decoder))
         case "latency.report": self = .latencyReport(try LatencyReport(from: decoder))
@@ -805,6 +817,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case .pairDenied(let m): try m.encode(to: encoder)
         case .displayRequest(let m): try m.encode(to: encoder)
         case .videoTransport(let m): try m.encode(to: encoder)
+        case .captureDetail(let m): try m.encode(to: encoder)
         case .latencyProbe(let m): try m.encode(to: encoder)
         case .latencyAck(let m): try m.encode(to: encoder)
         case .latencyReport(let m): try m.encode(to: encoder)

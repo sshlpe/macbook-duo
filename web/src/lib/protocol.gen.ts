@@ -179,6 +179,12 @@ export interface VideoTransport {
   mbps?: number;
 }
 
+/** teléfono → host (solo video directo): full = capturar a la resolución real del Mac (Retina) mientras hay zoom; false = a los píxeles del teléfono. No cambia la pantalla del Mac, solo cuántos píxeles tiene el video. */
+export interface CaptureDetail {
+  t: "capture.detail";
+  full: boolean;
+}
+
 export type LatencyProbePhase = "start" | "flip" | "stop";
 /** teléfono → host: prueba de latencia de punta a punta. start muestra un cuadro negro en la esquina de arriba a la izquierda de la pantalla transmitida, flip lo pone blanco (id impar) o negro (id par), stop lo quita. El host contesta cada uno con latency.ack. */
 export interface LatencyProbe {
@@ -374,8 +380,8 @@ export interface ReleaseAll {
 
 export type SignalMessage = Presence | Turn | Join | Sdp | Ice | Bye;
 export const SIGNAL_TYPES = ["presence","turn","join","sdp","ice","bye"] as const;
-export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | VideoTransport | LatencyProbe | LatencyAck | LatencyReport | DisplayList | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
-export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","video.transport","latency.probe","latency.ack","latency.report","display.list","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
+export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | VideoTransport | CaptureDetail | LatencyProbe | LatencyAck | LatencyReport | DisplayList | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
+export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","video.transport","capture.detail","latency.probe","latency.ack","latency.report","display.list","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
 export type InputMessage = PointerSync | Button | Key | TextInsert | Shortcut | SysKey | Gesture | Action | ReleaseAll;
 export const INPUT_TYPES = ["pointer.sync","button","key","text.insert","shortcut","sysKey","gesture","action","release.all"] as const;
 export type MotionMessage = Move | MoveTo | Scroll;

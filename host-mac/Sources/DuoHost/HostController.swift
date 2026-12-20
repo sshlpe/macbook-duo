@@ -26,6 +26,9 @@ final class HostController: NSObject, NSMenuDelegate {
     private var pairingWindow: PairingWindow?
     private var pairingCode: PairingCode?
     private var capturing = false
+    /// Zoom nítido: escala de captura normal (a los píxeles del teléfono) y si el teléfono pidió la completa.
+    private var normalScale = 1.0
+    private var detailFull = false
     /// Spike WebCodecs: con esto puesto, los cuadros van al canal `video` y no a la pista de WebRTC.
     /// Se lee en la cola de captura; el candado evita leerlo a medio cambiar.
     private let directLock = NSLock()
@@ -132,6 +135,10 @@ final class HostController: NSObject, NSMenuDelegate {
         s.onAudio = { [weak self] on in self?.audioDevice.enabled = on; duoLog("audio del Mac: \(on ? "activado" : "desactivado")") }
         s.sendSignal = { [weak self] m in self?.signaling.send(m) }
         s.capturedFrames = { [weak self] in self?.capture.framesDelivered ?? 0 }
+        s.onCaptureDetail = { [weak self, weak s] full in
+            guard let self, let s, s === self.session else { return }
+            Task { @MainActor in await self.setDetail(full) }
+        }
         s.onDirectVideo = { [weak self, weak s] d in
             guard let self, let s, s === self.session else { return }
             self.direct = d
@@ -158,6 +165,7 @@ final class HostController: NSObject, NSMenuDelegate {
             notify("\(name) se conectó a este Mac")
         case .closed:
             direct = nil
+            detailFull = false
             stopCapture()
         default:
             break
@@ -285,7 +293,8 @@ final class HostController: NSObject, NSMenuDelegate {
             if let px, let m = CGDisplayCopyDisplayMode(target) {
                 scale = max(1, max(Double(m.pixelWidth) / px.width, Double(m.pixelHeight) / px.height) * 0.98)
             }
-            try await capture.start(displayID: target, fps: 60, scale: scale, showsCursor: false) // el cursor lo dibuja el teléfono
+            normalScale = scale
+            try await capture.start(displayID: target, fps: 60, scale: detailFull ? 1 : scale, showsCursor: false) // el cursor lo dibuja el teléfono
             guard session?.isAuthenticated == true else { // la sesión se cerró mientras arrancaba
                 await capture.stop(); await releaseVirtualDisplay(); return
             }
@@ -300,6 +309,14 @@ final class HostController: NSObject, NSMenuDelegate {
             notify("Falta el permiso de Grabación de pantalla para MacBook Duo")
             session?.close("sin permiso de captura")
         }
+    }
+
+    @MainActor
+    private func setDetail(_ full: Bool) async {
+        detailFull = full
+        guard capturing, !displayBusy else { return } // si está cambiando de pantalla, applyDisplay lo toma
+        do { try await capture.setScale(full ? 1 : normalScale) }
+        catch { duoLog("no se pudo cambiar el detalle de captura: \(error.localizedDescription)") }
     }
 
     /// Elimina la virtual y espera a que la pantalla real vuelva a ser la principal (ScreenCaptureKit la

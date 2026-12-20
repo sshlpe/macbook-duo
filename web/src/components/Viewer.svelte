@@ -109,6 +109,7 @@
     state: () => ({ phase: phase.kind, direct: directOn, frameW: srcW(), displayW: displayState?.w ?? 0, stats: $state.snapshot(stats), player: player?.peek() ?? null }),
     setDirect: (on: boolean) => setDirect(on),
     shortcut: (keys: string[]) => kb.shortcut(keys),
+    zoom: (z: number) => (z <= 1 ? (zoom = { z: 1, px: 0, py: 0 }) : setZoom(z, 0, 0)),
     measure: (label: string) => measureLatency(session, frameSource(), displayState?.w ?? 0, label, () => {}),
   };
   function chooseDisplay(id: number | "virtual") {
@@ -495,6 +496,18 @@
       session.setVideoTransport("webrtc", DIRECT_MBPS);
       measure();
     };
+  });
+
+  // Zoom nítido (solo video directo): con zoom ≥ 1,3× y el dedo quieto 300 ms, el Mac captura a su resolución
+  // completa (Retina, ~23 % más detalle); al volver a 1×, a los píxeles del teléfono. La pantalla del Mac no
+  // cambia, solo los píxeles del video. Cuesta ~5 ms y ~25 % más de datos mientras dura (banco, 2026-12-20).
+  let detailSent = false;
+  $effect(() => { if (!connected) detailSent = false; });
+  $effect(() => {
+    const want = connected && directOn && zoom.z >= 1.3;
+    if (want === detailSent) return;
+    const t = setTimeout(() => { detailSent = want; session.setCaptureDetail(want); }, 300);
+    return () => clearTimeout(t);
   });
 
   // Medir el video cuando cambia el layout o llega el primer cuadro.

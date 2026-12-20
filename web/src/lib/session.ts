@@ -348,6 +348,8 @@ export class Session {
     this.videoTransport = { mode, mbps };
     if (this.phase.kind === "connected") this.sendControl({ t: "video.transport", mode, mbps });
   }
+  /** Zoom nítido: captura a resolución completa del Mac mientras hay zoom (solo video directo). */
+  setCaptureDetail(full: boolean) { if (this.phase.kind === "connected") this.sendControl({ t: "capture.detail", full }); }
   /** El decoder directo perdió el hilo (error o empezó sin keyframe): pide uno al Mac. */
   requestKeyframe() { if (this.phase.kind === "connected") this.sendControl({ t: "stream.keyframe" }); }
 

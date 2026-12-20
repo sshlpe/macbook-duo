@@ -14,6 +14,10 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     public private(set) var framesDelivered = 0
 
     private var stream: SCStream?
+    private var config: SCStreamConfiguration?
+    private var nativeSize = CGSize.zero // píxeles reales de la pantalla capturada
+    /// Divisor de la resolución nativa en uso (1 = Retina completa).
+    public private(set) var scale = 1.0
     private let queue = DispatchQueue(label: "duo.capture", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "duo.capture.audio", qos: .userInteractive)
 
@@ -36,6 +40,8 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         let w = Int(Double(display.width) * backing / scale) & ~1
         let h = Int(Double(display.height) * backing / scale) & ~1
         size = CGSize(width: w, height: h)
+        nativeSize = CGSize(width: Double(display.width) * backing, height: Double(display.height) * backing)
+        self.scale = scale
 
         let cfg = SCStreamConfiguration()
         cfg.width = w
@@ -64,6 +70,7 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         if onAudio != nil { try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue) }
         try await stream.startCapture()
         self.stream = stream
+        self.config = cfg
         self.displayID = display.displayID
         duoLog("captura: \(w)×\(h) @ \(fps) fps (pantalla \(display.width)×\(display.height) pt, escala \(backing)×)")
     }
@@ -90,6 +97,18 @@ public final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 }
 
 extension ScreenCapture {
+    /// Cambia la resolución del video sin reiniciar la captura (la pantalla del Mac no cambia).
+    public func setScale(_ newScale: Double) async throws {
+        guard let stream, let cfg = config, newScale != scale else { return }
+        let w = Int(nativeSize.width / newScale) & ~1, h = Int(nativeSize.height / newScale) & ~1
+        cfg.width = w
+        cfg.height = h
+        try await stream.updateConfiguration(cfg)
+        scale = newScale
+        size = CGSize(width: w, height: h)
+        duoLog("captura: \(w)×\(h) (detalle \(newScale == 1 ? "completo" : "normal"))")
+    }
+
     /// Detiene la captura (el indicador de grabación de macOS desaparece).
     public func stop() async {
         guard let stream else { return }

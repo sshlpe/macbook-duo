@@ -17,6 +17,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     /// Spike WebCodecs: el teléfono pidió el video por el canal `video` (o volver a la pista de WebRTC con nil).
     /// HostController manda ahí los cuadros capturados en vez de a la pista.
     var onDirectVideo: ((DirectVideo?) -> Void)?
+    /// Zoom nítido (solo video directo): el teléfono pide capturar a resolución completa mientras hay zoom.
+    var onCaptureDetail: ((Bool) -> Void)?
     private var direct: DirectVideo?
 
     private(set) var state = State.negotiating { didSet { if state != oldValue { onState?(state) } } }
@@ -128,6 +130,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     }
 
     private func setDirect(_ d: DirectVideo?) {
+        if direct != nil && d == nil { onCaptureDetail?(false) } // el zoom nítido es solo del video directo
         direct?.stop()
         direct = d
         onDirectVideo?(d)
@@ -272,6 +275,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
                 setDirect(nil)
                 duoLog("video por la pista de WebRTC")
             }
+
+        case .captureDetail(let m):
+            guard isAuthenticated, direct != nil else { return }
+            onCaptureDetail?(m.full)
 
         case .streamKeyframe:
             guard isAuthenticated else { return }

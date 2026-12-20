@@ -179,6 +179,13 @@
       "properties": { "mode": { "enum": ["webrtc", "direct"] }, "mbps": { "type": "number" } },
       "required": ["mode"]
     },
+    "capture.detail": {
+      "x-channel": "control",
+      "description": "teléfono → host (solo video directo): full = capturar a la resolución real del Mac (Retina) mientras hay zoom; false = a los píxeles del teléfono. No cambia la pantalla del Mac, solo cuántos píxeles tiene el video.",
+      "type": "object",
+      "properties": { "full": { "type": "boolean" } },
+      "required": ["full"]
+    },
     "latency.probe": {
       "x-channel": "control",
       "description": "teléfono → host: prueba de latencia de punta a punta. start muestra un cuadro negro en la esquina de arriba a la izquierda de la pantalla transmitida, flip lo pone blanco (id impar) o negro (id par), stop lo quita. El host contesta cada uno con latency.ack.",

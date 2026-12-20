@@ -20,6 +20,7 @@ const opt = (name, def) => { const i = args.indexOf(`--${name}`); return i >= 0 
 const TRANSPORTS = opt("transports", "webrtc,direct").split(",");
 const REPS = Number(opt("reps", "2"));
 const BUILD = !args.includes("--no-build");
+const ZOOM = !args.includes("--no-zoom");
 const PORT = 8787, WD = 4444;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const APP = join(ROOT, "host-mac/build.noindex/MacBook Duo.app/Contents/MacOS/DuoHost");
@@ -143,6 +144,26 @@ async function main() {
       const after = await measure(`banco ${t} tras ráfaga`);
       results.push({ transport: t, scenario: "tras ráfaga", ...after });
       await sleep(2000);
+    }
+    if (t === "direct" && ZOOM) {
+      // Zoom nítido: con zoom 2× el Mac debe pasar a resolución completa, y volver al soltarlo.
+      const w0 = (await js(`return window.__duo.state()`)).frameW;
+      await js(`window.__duo.zoom(2)`);
+      const w1 = await waitFor("captura a resolución completa", async () => {
+        const w = (await js(`return window.__duo.state()`)).frameW; return w > w0 && w;
+      }, 8000, 200).catch(() => w0);
+      log(`zoom 2×: video ${w0} → ${w1} px de ancho`);
+      await sleep(1500);
+      const z = await measure(`banco ${t} con zoom`);
+      results.push({ transport: t, scenario: "con zoom", ...z });
+      await js(`window.__duo.zoom(1)`);
+      const w2 = await waitFor("vuelta a la resolución normal", async () => {
+        const w = (await js(`return window.__duo.state()`)).frameW; return w === w0 && w;
+      }, 8000, 200).catch(() => null);
+      log(`zoom 1×: video ${w2 ?? "no volvió"} px`);
+      await sleep(1500);
+      const back = await measure(`banco ${t} tras zoom`);
+      results.push({ transport: t, scenario: "tras zoom", ...back });
     }
   }
 
