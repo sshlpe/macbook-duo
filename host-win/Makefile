@@ -1,4 +1,4 @@
-.PHONY: windows release publish test clean
+.PHONY: windows release publish check-pushed test clean
 VERSION ?= 0.1.2
 # Sin SERVER, el .exe pregunta la URL del Worker la primera vez (así salen los releases públicos).
 # Para una copia de prueba propia: make windows SERVER=https://…workers.dev
@@ -20,9 +20,9 @@ release: windows
 # --latest=false: el "latest" del repo es siempre el del Mac, que es lo que lee su actualizador.
 # NOTES: las novedades de esta versión (lo que muestra el diálogo de actualización). Después de --- va la guía.
 NOTES ?= Primera versión de prueba para Windows.
-publish: release
+publish: check-pushed release
 	{ printf '%s\n\n---\n\n' "$(NOTES)"; cat ../docs/instalar-windows.md; } > dist/notes.md
-	gh release create win-v$(VERSION) dist/Tinybook.exe dist/Tinybook.exe.sig --latest=false \
+	gh release create win-v$(VERSION) dist/Tinybook.exe dist/Tinybook.exe.sig --target $$(git rev-parse HEAD) --latest=false \
 		--title "Tinybook para Windows $(VERSION)" --notes-file dist/notes.md
 
 # Pruebas en el Mac (necesitan brew install openh264 y ffmpeg): encoder real, sesión completa contra un viewer en Go.
@@ -31,3 +31,8 @@ test:
 
 clean:
 	rm -rf dist
+
+# El release se crea con --target el commit compilado, que tiene que estar en GitHub; si no, gh etiqueta otro.
+check-pushed:
+	@[ -z "$$(git status --porcelain --untracked-files=no)" ] || { echo 'error: hay cambios sin commitear; el release tiene que salir de un commit' >&2; exit 1; }
+	@git fetch -q origin && [ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ] || { echo 'error: HEAD no está igual en GitHub (git push primero)' >&2; exit 1; }

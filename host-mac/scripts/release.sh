@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-VERSION="${DUO_VERSION:-0.2.1}"
+VERSION="${DUO_VERSION:-0.2.2}"
 APP="build.noindex/Tinybook.app"
 DMG="dist/Tinybook-$VERSION.dmg"
 STAGE="build.noindex/dmg"

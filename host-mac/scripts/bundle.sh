@@ -16,7 +16,7 @@ cp "$BIN/DuoHost" "$APP/Contents/MacOS/DuoHost"
 ditto "$BIN/WebRTC.framework" "$APP/Contents/Frameworks/WebRTC.framework"
 cp Resources/AppIcon.icns Resources/MenuIcon.png "$APP/Contents/Resources/"   # salen de design/icon/generar.sh
 
-VERSION="${DUO_VERSION:-0.2.1}"
+VERSION="${DUO_VERSION:-0.2.2}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-NEXT="${DUO_VERSION:-0.2.1}.1"
+NEXT="${DUO_VERSION:-0.2.2}.1"
 APP="$HOME/Applications/Tinybook.app"
 [ -d "$APP" ] || APP="/Applications/Tinybook.app"
 [ -d "$APP" ] || { echo "error: no encuentro Tinybook.app en ~/Applications ni en /Applications (make install)" >&2; exit 1; }
