@@ -43,6 +43,7 @@ type SessionDeps struct {
 	OnState          func(*Session)
 	OnAuthenticated  func(*Session, proto.Hello)
 	OnDisplayRequest func(proto.DisplayRequest)
+	OnHostUpdate     func(proto.HostUpdateAction, string) // acción, nombre del dispositivo
 	OnTransport      func(direct bool, mbps float64)
 	OnKeyframe       func()
 }
@@ -467,6 +468,10 @@ func (s *Session) handleControl(msg proto.Message) {
 		s.setState(StateAuthenticated)
 		s.startAuthenticated()
 
+	case proto.HostUpdate:
+		if s.Authenticated() && s.d.OnHostUpdate != nil {
+			s.d.OnHostUpdate(m.Action, s.DeviceName)
+		}
 	case proto.DisplayRequest:
 		if s.Authenticated() && s.d.OnDisplayRequest != nil {
 			s.d.OnDisplayRequest(m)

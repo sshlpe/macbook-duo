@@ -25,10 +25,11 @@ func run(c *host.Controller, pair bool, logPath string) {
 	c.Stop()
 }
 
-func consoleLog() bool       { return true }
-func platformName() string   { return runtime.GOOS + " (desarrollo: patrón de prueba, sin input real)" }
-func singleInstance(bool) bool { return true }
-func showResult(bool, string) {}
+func consoleLog() bool              { return true }
+func platformName() string          { return runtime.GOOS + " (desarrollo: patrón de prueba, sin input real)" }
+func singleInstance(bool) bool      { return true }
+func showResult(bool, string)       {}
+func makeUpdater() host.HostUpdater { return nil }
 
 func fatal(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)

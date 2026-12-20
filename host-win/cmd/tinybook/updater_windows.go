@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -12,8 +14,10 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"github.com/sshlpe/macbook-duo/host-win/internal/host"
 	"github.com/sshlpe/macbook-duo/host-win/internal/logx"
 	"github.com/sshlpe/macbook-duo/host-win/internal/platform"
+	"github.com/sshlpe/macbook-duo/host-win/internal/proto"
 	"github.com/sshlpe/macbook-duo/host-win/internal/update"
 )
 
@@ -29,13 +33,20 @@ type updater struct {
 
 const checkEvery = 24 * time.Hour
 
-func newUpdater(item *systray.MenuItem, session func() string) *updater {
-	u := &updater{item: item, session: session}
+// makeUpdater: en main, antes de la primera sesión (pair.ok dice si se puede actualizar a distancia).
+// La copia de desarrollo (version "dev") no tiene actualizador.
+func makeUpdater() host.HostUpdater {
 	if version == "dev" {
-		item.SetTitle("Actualizaciones: copia de desarrollo")
-		item.Disable()
-		return u
+		return nil
 	}
+	return &updater{}
+}
+
+// attach: el ítem del menú y quién está conectado, cuando la bandeja está lista. Arranca la revisión diaria.
+func (u *updater) attach(item *systray.MenuItem, session func() string) {
+	u.mu.Lock()
+	u.item, u.session = item, session
+	u.mu.Unlock()
 	go func() {
 		time.Sleep(20 * time.Second)
 		for {
@@ -55,7 +66,12 @@ func newUpdater(item *systray.MenuItem, session func() string) *updater {
 			}
 		}
 	}()
-	return u
+}
+
+func (u *updater) setTitle(t string) {
+	if u.item != nil {
+		u.item.SetTitle(t)
+	}
 }
 
 func (u *updater) setBusy(b bool, title string) bool {
@@ -66,7 +82,7 @@ func (u *updater) setBusy(b bool, title string) bool {
 	}
 	u.busy = b
 	if title != "" {
-		u.item.SetTitle(title)
+		u.setTitle(title)
 	}
 	return true
 }
@@ -100,13 +116,13 @@ func (u *updater) check(userInitiated bool) {
 	u.mu.Lock()
 	u.available = r
 	u.mu.Unlock()
-	u.item.SetTitle("Actualizar a Tinybook " + r.Version + "…")
+	u.setTitle("Actualizar a Tinybook " + r.Version + "…")
 	logx.Printf("actualización: hay %s (tienes %s)", r.Version, version)
 	if userInitiated {
 		u.prompt(r, true)
 		return
 	}
-	if regString("UpdateSkip") == r.Version || regString("UpdateAsked") == r.Version || u.session() != "" {
+	if regString("UpdateSkip") == r.Version || regString("UpdateAsked") == r.Version || u.connected() != "" {
 		return
 	}
 	setRegString("UpdateAsked", r.Version)
@@ -115,7 +131,7 @@ func (u *updater) check(userInitiated bool) {
 
 func (u *updater) prompt(r *update.Release, userInitiated bool) {
 	text := "Tinybook " + r.Version + " está disponible (tienes la " + version + ")."
-	if who := u.session(); who != "" {
+	if who := u.connected(); who != "" {
 		text += "\nLa sesión con " + who + " se va a cortar unos segundos."
 	}
 	if notes := strings.TrimSpace(r.Notes); notes != "" {
@@ -134,11 +150,19 @@ func (u *updater) prompt(r *update.Release, userInitiated bool) {
 	}
 }
 
+func (u *updater) connected() string {
+	if u.session == nil {
+		return ""
+	}
+	return u.session()
+}
+
+// install: desde el diálogo del PC. Si falla, ofrece la página de descargas.
 func (u *updater) install(r *update.Release) {
 	if !u.setBusy(true, "Descargando Tinybook "+r.Version+"…") {
 		return
 	}
-	fail := func(err error) {
+	if err := u.perform(r, func(proto.HostUpdateState) {}); err != nil {
 		u.setBusy(false, "Actualizar a Tinybook "+r.Version+"…")
 		logx.Printf("actualización: falló: %v", err)
 		if messageBox("No se pudo actualizar automáticamente:\n"+err.Error()+"\n\n¿Abrir la página de descargas para hacerlo a mano?",
@@ -150,30 +174,118 @@ func (u *updater) install(r *update.Release) {
 			_ = platform.OpenURL(page)
 		}
 	}
+}
+
+// perform baja, verifica e instala r, y reinicia Tinybook con la versión nueva. Solo vuelve si falla (con todo
+// como estaba). Quien llama ya marcó busy.
+func (u *updater) perform(r *update.Release, report func(proto.HostUpdateState)) error {
 	exePath, err := os.Executable()
 	if err != nil {
-		fail(err)
-		return
+		return err
 	}
+	v := r.Version
+	report(proto.HostUpdateState{State: proto.HostUpdateStateStateDownloading, Version: &v})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	exe, err := update.Download(ctx, r, version)
 	cancel()
 	if err != nil {
-		fail(err)
-		return
+		return err
 	}
 	if err := update.Swap(exePath, exe); err != nil {
-		fail(err)
-		return
+		return err
 	}
 	logx.Printf("actualización: %s verificada e instalada; reiniciando", r.Version)
-	cmd := exec.Command(exePath, "-updated", r.Version)
-	if err := cmd.Start(); err != nil {
+	report(proto.HostUpdateState{State: proto.HostUpdateStateStateInstalling, Version: &v})
+	time.Sleep(400 * time.Millisecond) // que "installing" alcance a salir antes de cortar la sesión
+	if err := exec.Command(exePath, "-updated", r.Version).Start(); err != nil {
 		// El exe nuevo ya está en su lugar: se abrirá la próxima vez. Se avisa en vez de deshacer.
 		logx.Printf("actualización: no se pudo abrir la versión nueva: %v", err)
 		messageBox("Tinybook "+r.Version+" quedó instalado. Ábrelo de nuevo para usarlo.", windows.MB_OK|windows.MB_ICONINFORMATION)
 	}
 	systray.Quit()
+	return nil
+}
+
+// CanUpdate: hay clave de actualización y la carpeta del exe deja escribir (no está en Archivos de programa).
+func (u *updater) CanUpdate() bool { return replaceable() == nil }
+
+func replaceable() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(exe), ".tinybook-write-*")
+	if err != nil {
+		return fmt.Errorf("no hay permiso para escribir en %s: mueve Tinybook.exe a una carpeta tuya (por ejemplo Documentos\\Tinybook)", filepath.Dir(exe))
+	}
+	f.Close()
+	os.Remove(f.Name())
+	return nil
+}
+
+// Remote: host.update desde el teléfono emparejado y autenticado. install no pregunta en el PC: el permiso lo da
+// ese dispositivo (protocolo.md §5).
+func (u *updater) Remote(action proto.HostUpdateAction, device string, report func(proto.HostUpdateState)) {
+	failed := func(err error) {
+		msg := err.Error()
+		report(proto.HostUpdateState{State: proto.HostUpdateStateStateFailed, Message: &msg})
+	}
+	if !u.setBusy(true, "") {
+		failed(fmt.Errorf("ya hay una actualización en curso en el PC"))
+		return
+	}
+	done := true
+	defer func() {
+		if done {
+			u.setBusy(false, "")
+		}
+	}()
+
+	u.mu.Lock()
+	r := u.available
+	u.mu.Unlock()
+	if action != proto.HostUpdateActionInstall || r == nil {
+		report(proto.HostUpdateState{State: proto.HostUpdateStateStateChecking})
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		latest, err := update.Latest(ctx, version)
+		cancel()
+		if err != nil {
+			failed(err)
+			return
+		}
+		r = nil
+		if latest != nil && update.Newer(latest.Version, version) {
+			r = latest
+			u.mu.Lock()
+			u.available = r
+			u.mu.Unlock()
+			u.setTitle("Actualizar a Tinybook " + r.Version + "…")
+		}
+	}
+	if r == nil {
+		v := version
+		report(proto.HostUpdateState{State: proto.HostUpdateStateStateCurrent, Version: &v})
+		return
+	}
+	v := r.Version
+	if err := replaceable(); err != nil {
+		msg := err.Error()
+		report(proto.HostUpdateState{State: proto.HostUpdateStateStateUnsupported, Version: &v, Message: &msg})
+		return
+	}
+	if action != proto.HostUpdateActionInstall {
+		report(proto.HostUpdateState{State: proto.HostUpdateStateStateAvailable, Version: &v})
+		return
+	}
+	logx.Printf("actualización: %s pidió instalar %s desde el teléfono", device, r.Version)
+	u.setTitle("Descargando Tinybook " + r.Version + "…")
+	if err := u.perform(r, report); err != nil {
+		logx.Printf("actualización: falló: %v", err)
+		u.setTitle("Actualizar a Tinybook " + r.Version + "…")
+		failed(err)
+		return
+	}
+	done = false // se está cerrando
 }
 
 // --- preferencias en HKCU\Software\Tinybook ---

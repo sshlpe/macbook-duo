@@ -113,6 +113,9 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 	}
 	server, _ := url.Parse("https://ejemplo.workers.dev")
 	c := NewController(server, st)
+	c.Version = "0.1.0"
+	fu := &fakeUpdater{}
+	c.Updater = fu
 	sig := &fakeSignal{toViewer: make(chan proto.Message, 256)}
 	c.sig = sig
 	go c.Loop.Run()
@@ -154,19 +157,31 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 	c.Loop.Post(func() { c.onSignal(proto.Join{ViewerID: "v1"}) })
 
 	deadline := time.After(20 * time.Second)
-	var gotOK, gotState, gotDisplays bool
+	var gotOK, gotState, gotDisplays, gotUpdate, gotKey bool
+	finish := func() {
+		c.Disconnect()
+		time.Sleep(200 * time.Millisecond)
+		if d, ok := st.Device(v.deviceID); !ok || d.Name != "Teléfono de prueba" {
+			t.Fatal("el dispositivo no quedó guardado")
+		}
+	}
 	chunks := map[uint16][]byte{}
 	var keySeq uint32
 	for {
 		select {
 		case <-deadline:
-			t.Fatalf("tiempo agotado: pair.ok=%v display.state=%v display.list=%v", gotOK, gotState, gotDisplays)
+			t.Fatalf("tiempo agotado: pair.ok=%v display.state=%v display.list=%v host.update.state=%v", gotOK, gotState, gotDisplays, gotUpdate)
 		case e := <-v.events:
 			switch m := e.(type) {
 			case proto.PairDenied:
 				t.Fatalf("pair.denied: %s", m.Reason)
 			case proto.PairOk:
 				gotOK = true
+				if m.Host == nil || m.Host.Platform != proto.HostInfoPlatformWindows || m.Host.Version != "0.1.0" ||
+					m.Host.Rev != proto.ProtocolRevision || m.Host.CanUpdate == nil || !*m.Host.CanUpdate {
+					t.Fatalf("pair.ok.host = %+v", m.Host)
+				}
+				v.send(proto.HostUpdate{Action: proto.HostUpdateActionCheck})
 				mbps := 10.0
 				v.send(proto.VideoTransport{Mode: proto.VideoTransportModeDirect, Mbps: &mbps})
 				// Un atajo: llega al backend de desarrollo (solo log), pero recorre input → inyector.
@@ -176,6 +191,17 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 				gotState = true
 				if m.Px.W != 800 || m.Px.H != 450 {
 					t.Errorf("display.state px = %vx%v, se esperaba 800x450 (1920x1080 dentro de 800x600)", m.Px.W, m.Px.H)
+				}
+			case proto.HostUpdateState:
+				if m.State == proto.HostUpdateStateStateAvailable {
+					if m.Version == nil || *m.Version != "0.2.0" || fu.device != "Teléfono de prueba" {
+						t.Fatalf("host.update.state = %+v (dispositivo %q)", m, fu.device)
+					}
+					gotUpdate = true
+					if gotKey {
+						finish()
+						return
+					}
 				}
 			case proto.DisplayList:
 				gotDisplays = len(m.Displays) == 1
@@ -205,14 +231,23 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 						t.Fatalf("video antes de tiempo: ok=%v state=%v list=%v", gotOK, gotState, gotDisplays)
 					}
 					t.Logf("keyframe de %d bytes en %d trozos", len(au), total)
-					c.Disconnect()
-					time.Sleep(200 * time.Millisecond)
-					if d, ok := st.Device(v.deviceID); !ok || d.Name != "Teléfono de prueba" {
-						t.Fatal("el dispositivo no quedó guardado")
+					gotKey, keySeq = true, ^uint32(0)
+					if gotUpdate {
+						finish()
+						return
 					}
-					return
 				}
 			}
 		}
 	}
+}
+
+type fakeUpdater struct{ device string }
+
+func (*fakeUpdater) CanUpdate() bool { return true }
+func (f *fakeUpdater) Remote(a proto.HostUpdateAction, device string, report func(proto.HostUpdateState)) {
+	f.device = device
+	report(proto.HostUpdateState{State: proto.HostUpdateStateStateChecking})
+	v := "0.2.0"
+	report(proto.HostUpdateState{State: proto.HostUpdateStateStateAvailable, Version: &v})
 }

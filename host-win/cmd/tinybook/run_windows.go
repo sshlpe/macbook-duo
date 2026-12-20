@@ -53,7 +53,12 @@ func onReady(c *host.Controller, pair bool, logPath string) {
 		devMu  sync.Mutex
 		device string
 	)
-	newUpdater(mUpdate, func() string { devMu.Lock(); defer devMu.Unlock(); return device })
+	if u, ok := c.Updater.(*updater); ok {
+		u.attach(mUpdate, func() string { devMu.Lock(); defer devMu.Unlock(); return device })
+	} else {
+		mUpdate.SetTitle("Actualizaciones: copia de desarrollo")
+		mUpdate.Disable()
+	}
 
 	c.OnStatus = func(s host.Status) {
 		devMu.Lock()

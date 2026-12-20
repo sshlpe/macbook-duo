@@ -34,7 +34,9 @@ type Controller struct {
 	Store    *store.Store
 	HostName string
 	// Version de la app (main.version): va en pair.ok para que el teléfono compare con su revisión del protocolo.
-	Version  string
+	Version string
+	// Updater: el actualizador, para host.update desde el teléfono. nil: no se puede actualizar a distancia.
+	Updater  HostUpdater
 	OnStatus func(Status) // en el loop
 
 	clipboard platform.Clipboard
@@ -185,11 +187,10 @@ func (c *Controller) onSignal(m proto.Message) {
 func (c *Controller) newSession() {
 	var s *Session
 	s = NewSession(SessionDeps{
-		Loop:     c.Loop,
-		Store:    c.Store,
-		HostName: c.HostName,
-		// Sin CanUpdate: el teléfono todavía no puede pedirle al host de Windows que se actualice (host.update).
-		Host:       &proto.HostInfo{Platform: proto.HostInfoPlatformWindows, Version: c.Version, Rev: proto.ProtocolRevision},
+		Loop:       c.Loop,
+		Store:      c.Store,
+		HostName:   c.HostName,
+		Host:       c.hostInfo(),
 		ICEServers: c.ice,
 		Clipboard:  c.clipboard,
 		PairingCode: func() *store.PairingCode {
@@ -218,6 +219,24 @@ func (c *Controller) newSession() {
 		},
 		OnAuthenticated:  c.onAuthenticated,
 		OnDisplayRequest: c.onDisplayRequest,
+		OnHostUpdate: func(action proto.HostUpdateAction, device string) {
+			if s != c.session {
+				return
+			}
+			report := func(st proto.HostUpdateState) {
+				c.Loop.Post(func() {
+					if c.session == s && s.Authenticated() {
+						s.SendControl(st)
+					}
+				})
+			}
+			if c.Updater == nil {
+				msg := "esta copia no se puede actualizar a distancia"
+				report(proto.HostUpdateState{State: proto.HostUpdateStateStateUnsupported, Message: &msg})
+				return
+			}
+			go c.Updater.Remote(action, device, report)
+		},
 		OnTransport: func(direct bool, mbps float64) {
 			if c.pipeline == nil || c.session == nil {
 				return
@@ -340,4 +359,17 @@ func (c *Controller) stopPipeline() {
 		c.pipeline = nil
 		go p.Stop() // espera a la goroutine de captura: fuera del loop
 	}
+}
+
+// HostUpdater: lo que el controlador necesita del actualizador (cmd/tinybook) para host.update.
+type HostUpdater interface {
+	// CanUpdate: si esta copia se puede reemplazar sola (va en pair.ok como canUpdate).
+	CanUpdate() bool
+	// Remote atiende host.update. Corre fuera del loop; report se puede llamar desde cualquier goroutine.
+	Remote(action proto.HostUpdateAction, device string, report func(proto.HostUpdateState))
+}
+
+func (c *Controller) hostInfo() *proto.HostInfo {
+	can := c.Updater != nil && c.Updater.CanUpdate()
+	return &proto.HostInfo{Platform: proto.HostInfoPlatformWindows, Version: c.Version, Rev: proto.ProtocolRevision, CanUpdate: &can}
 }
