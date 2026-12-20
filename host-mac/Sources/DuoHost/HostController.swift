@@ -29,6 +29,7 @@ final class HostController: NSObject, NSMenuDelegate {
     /// Zoom nítido: escala de captura normal (a los píxeles del teléfono) y si el teléfono pidió la completa.
     private var normalScale = 1.0
     private var detailFull = false
+    private let dockSize = DockSize()
     /// Spike WebCodecs: con esto puesto, los cuadros van al canal `video` y no a la pista de WebRTC.
     /// Se lee en la cola de captura; el candado evita leerlo a medio cambiar.
     private let directLock = NSLock()
@@ -166,6 +167,7 @@ final class HostController: NSObject, NSMenuDelegate {
         case .closed:
             direct = nil
             detailFull = false
+            dockSize.reset()
             stopCapture()
         default:
             break
@@ -300,6 +302,7 @@ final class HostController: NSObject, NSMenuDelegate {
             }
             capturing = true
             displayApplied = true
+            if mode == .virtual, case .request(let r) = t { dockSize.scaleApplied(r.uiScale) }
             let b = CGDisplayBounds(target)
             displaySummary = mode == .virtual ? "Pantalla virtual \(Int(b.width))×\(Int(b.height))" : displays.name(target)
             session?.setDisplay(target, mode: mode, px: capture.size)
