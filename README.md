@@ -2,7 +2,7 @@
 
 Control remoto del Mac desde el **iPhone Duo**, diseñado para que se sienta como **usar un Mac**: con sus gestos, sus atajos y un teclado que no hay que volver a aprender. Es la alternativa a Chrome Remote Desktop: gratis, compartible y open source.
 
-> **Estado: primera versión usable (2026-12-19).** Video del Mac a la medida del teléfono, teclado Mac con atajos, trackpad, pantalla táctil, portapapeles, subir archivos, sonido del Mac y bloqueo con Face ID. Lo pendiente está en [docs/plan-mvp.md](docs/plan-mvp.md#estado-al-cerrar-la-primera-versión-2026-12-19).
+> **Estado (2026-12-20): app del Mac instalable.** [**Descargar Tinybook para Mac**](https://github.com/sshlpe/macbook-duo/releases/latest) (DMG, Apple Silicon, macOS 14+). Video del Mac a la medida del teléfono, teclado Mac con atajos, trackpad, pantalla táctil, portapapeles, subir archivos, sonido del Mac y bloqueo con Face ID. Lo pendiente está en [docs/plan-mvp.md](docs/plan-mvp.md#pendientes-al-2026-12-20).
 
 Licencia [MIT](LICENSE).
 
@@ -10,7 +10,7 @@ Licencia [MIT](LICENSE).
 
 Cada quien usa **su propio servidor**: un Worker gratis en su cuenta de Cloudflare. Ahí se sirve la app del teléfono y se hace la señalización; el video va directo entre el Mac y el teléfono, no pasa por Cloudflare.
 
-**Necesitas:** un Mac con macOS 14 o superior y las herramientas de línea de comandos de Xcode (Swift 6: `xcode-select --install`), Node 20 o superior, una cuenta gratis de Cloudflare y un iPhone con iOS reciente (probado en iOS 26; pensado para el iPhone Duo, pero funciona en cualquier iPhone).
+**Necesitas:** un Mac con macOS 14 o superior (para el DMG, con chip Apple: M1 o posterior), Node 20 o superior para desplegar el Worker, una cuenta gratis de Cloudflare y un iPhone con iOS reciente (probado en iOS 26; pensado para el iPhone Duo, pero funciona en cualquier iPhone).
 
 **1. Despliega tu Worker** (una vez):
 
@@ -26,10 +26,21 @@ Si es tu primer Worker, Wrangler te pide elegir un subdominio de `workers.dev`. 
 
 **2. Instala la app del Mac:**
 
+**Opción A: descargar el DMG** (recomendada; Mac con chip Apple).
+
+1. Baja `Tinybook-<versión>.dmg` del [último release](https://github.com/sshlpe/macbook-duo/releases/latest), ábrelo y arrastra **Tinybook** a **Aplicaciones**. Ábrela desde Aplicaciones, no desde el DMG ni desde Descargas.
+2. La app no está notarizada por Apple, así que macOS la bloquea la primera vez: cierra el aviso, ve a **Ajustes del Sistema → Privacidad y seguridad** y pulsa **Abrir de todas formas**. Se repite una vez por versión. Detalle en [docs/instalar-mac.md](docs/instalar-mac.md).
+
+**Opción B: compilar** (Mac Intel, o para desarrollar). Requiere las herramientas de línea de comandos de Xcode (Swift 6: `xcode-select --install`).
+
 1. Crea el certificado de firma (una vez, gratis): [host-mac/README.md → Certificado de firma](host-mac/README.md#certificado-de-firma-una-vez). Sin él funciona igual, pero macOS vuelve a pedir los permisos en cada build.
-2. `cd host-mac && make install`. La app aparece en la barra de menú y, la primera vez, **pide la URL de tu Worker** (la del paso 1). Se cambia después en el menú → *Cambiar servidor…*
-3. Da los permisos que pide macOS: **Grabación de pantalla** (video y sonido) y **Accesibilidad** (teclado y puntero). El menú *Permisos* muestra el estado. Al instalar una versión nueva, el Llavero pregunta si la app puede leer sus datos: elige *Permitir siempre*.
-4. Opcional: menú → *Abrir al iniciar sesión*.
+2. `cd host-mac && make install`.
+
+**En los dos casos:**
+
+1. La app aparece en la barra de menú y, la primera vez, **pide la URL de tu Worker** (la del paso 1). Se cambia después en el menú → *Cambiar servidor…*
+2. Da los permisos que pide macOS: **Grabación de pantalla** (video y sonido) y **Accesibilidad** (teclado y puntero). El menú *Permisos* muestra el estado. Al instalar una versión nueva, el Llavero pregunta si la app puede leer sus datos: elige *Permitir siempre*. Los permisos se conservan entre versiones.
+3. Opcional: menú → *Abrir al iniciar sesión*.
 
 **3. Instala la app del teléfono y empareja:**
 
@@ -55,7 +66,7 @@ npx wrangler secret put CF_ANALYTICS_TOKEN
 
 En la app, *Ajustes → Detalles de conexión → Relevo* muestra si está disponible.
 
-**Desarrollo:** `cd cloud && npx wrangler dev` levanta el Worker local y `DUO_SERVER=http://127.0.0.1:8787 make -C host-mac run` corre la app del Mac contra él sin tocar su configuración. Más en [host-mac/README.md](host-mac/README.md).
+**Desarrollo:** `cd cloud && npx wrangler dev` levanta el Worker local y `DUO_SERVER=http://127.0.0.1:8787 make -C host-mac run` corre la app del Mac contra él sin tocar su configuración. Para publicar una versión: `make -C host-mac publish DUO_VERSION=x.y.z` arma el DMG firmado y crea el release en GitHub. Más en [host-mac/README.md](host-mac/README.md).
 
 ## Prioridades de producto
 
@@ -90,15 +101,17 @@ No hay cuentas: un Mac y un teléfono se emparejan escaneando un QR.
 
 ## Fases
 
-> **MVP (Fases 2–4) = solo para uso personal.** Se aceptan atajos, como el dominio `workers.dev` o configuraciones a mano, siempre que no comprometan la arquitectura final: el protocolo, el pairing y P2P se construyen como en la versión final desde el inicio.
+Es una herramienta personal y open source, no un producto: no hay servicio hospedado ni pagos, y cada quien monta su Worker ([decisión](docs/plan-mvp.md#después-del-mvp-anotado-el-2026-12-19-revisado-el-mismo-día)).
 
-| Fase | Entregable | Criterio de salida |
+| Fase | Entregable | Estado |
 |---|---|---|
-| **1. Definiciones** ✅ | Docs + mockups navegables de los 4 modos | Decisiones cerradas y mockups revisados |
-| **2. Spikes + MVP** (siguiente) | Spikes: APIs de plegado en la PWA, ⌘⇧5 sintético, latencia WebRTC en Safari. MVP: video + trackpad en LAN. | Latencia < 80 ms en LAN, lista de atajos verificada |
-| **3. Teclado y comandos** | Teclado Mac, fila de modificadores, paleta de comandos, portapapeles y capturas al teléfono | Escribir y usar ⌘⇧5 sin fricción |
-| **4. Duo y gestos** | Pantalla virtual, modos por postura, gestos N2 y experimento N3 | Cambio de postura en < 1 s |
-| **5. Remoto y compartir** | TURN, QR pairing pulido, releases firmadas y Sparkle | Una persona externa lo instala siguiendo solo el README |
+| **1. Definiciones** | Docs + mockups de los 4 modos | ✅ |
+| **2. Spikes + MVP** | APIs de plegado, ⌘⇧5 sintético, latencia WebRTC; video + trackpad | ✅ (~100 ms p50 a 2940×1912; detalle en [spikes/README.md](spikes/README.md)) |
+| **3. Teclado y comandos** | Teclado Mac, fila de atajos, paleta de comandos, portapapeles, capturas al teléfono | ✅ |
+| **4. Duo y gestos** | Pantalla virtual, modos por postura, gestos N2 | ✅ (N3 queda como experimento) |
+| **5. Remoto y compartir** | TURN, pairing por QR, app del Mac descargable | ✅ DMG en [Releases](https://github.com/sshlpe/macbook-duo/releases) sin notarizar; falta probar una sesión completa por TURN |
+
+Lo que sigue (varios dispositivos, multipantalla, host para Windows) está en la [lista de pendientes](docs/plan-mvp.md#pendientes-al-2026-12-20).
 
 ## Decisiones tomadas
 
@@ -110,13 +123,5 @@ No hay cuentas: un Mac y un teléfono se emparejan escaneando un QR.
 - **Teclado:** teclado Mac propio (español ISO) con fila de atajos, menú de caracteres al mantener una tecla y paleta de comandos. El teclado de iOS se quitó tras probarlo en el Duo (iOS 26 rompe el alto de la PWA con él abierto) ([diseno § Teclado](docs/diseno.md#teclado)).
 - **Puntero:** pantalla táctil (P2) con el esquema de gestos definido, que es el modo por defecto con el teclado abierto; trackpad (P1) donde haya espacio ([diseno § Pantalla táctil](docs/diseno.md#pantalla-táctil-p2)).
 - **Gestos continuos (N3):** se incluyen como opción **experimental** y desactivable, con caída automática a N2 ([gestos](docs/gestos-y-comandos.md)).
+- **Distribución del Mac:** DMG en GitHub Releases, firmado con un certificado propio y sin notarizar (se abre una vez con *Abrir de todas formas*). Sin Developer ID ni Sparkle, para mantener el costo en $0 ([plan](docs/plan-mvp.md#pendientes-al-2026-12-20)).
 - **Feature flags de Safari:** Device Posture y Viewport Segments se activan en el teléfono. El fallback manual del modo laptop se mantiene igual.
-
-## Primer paso de la Fase 2: spikes
-
-Antes de construir el MVP, cuatro pruebas cortas validan los supuestos de los que depende el diseño:
-
-1. **APIs de plegado en la PWA standalone:** ✅ funcionan; la regla de detección de modo está en `docs/diseno.md`.
-2. **Atajos sintéticos:** ✅ ⌘⇧5 y la batería funcionan por el tap HID (`spikes/atajos/`).
-3. **Latencia WebRTC Mac → Safari:** ✅ con el emisor nativo (`host-mac/`), ~100 ms p50 y ~135 ms p95, estables, a 2940×1912. El emisor en Chrome no sirvió de referencia porque comprime por software. Detalle en `spikes/README.md`.
-4. **Teclado físico en la PWA:** ⏸ pendiente; requiere un teclado Bluetooth y no bloquea el MVP.
