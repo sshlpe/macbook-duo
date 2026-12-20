@@ -1,14 +1,16 @@
 import AppKit
 import DuoCore
 
-// MacBook Duo · Host. App de barra de menú (LSUIElement en el .app).
-// Servidor (tu Worker de Cloudflare): DUO_SERVER, o `defaults write dev.macbookduo.host server <url>`; si no hay
+// Tinybook · Host. App de barra de menú (LSUIElement en el .app).
+// Servidor (tu Worker de Cloudflare): DUO_SERVER, o `defaults write io.github.sshlpe.tinybook server <url>`; si no hay
 // ninguno, se pide al primer arranque y se guarda. No hay servidor por defecto: cada quien despliega el suyo.
 
 setvbuf(stdout, nil, _IOLBF, 0)
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+
+LegacyMigration.migrateDefaults()
 
 // DUO_SERVER no se guarda: es para correr contra el Worker local sin tocar la configuración.
 let configured = ProcessInfo.processInfo.environment["DUO_SERVER"].flatMap(ServerSetting.parse)

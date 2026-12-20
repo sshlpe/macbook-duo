@@ -1,16 +1,16 @@
 #!/bin/sh
-# Arma build.noindex/MacBook Duo.app a partir del build de SwiftPM y lo firma.
-# Firma con el certificado "MacBook Duo Dev" si existe (los permisos de macOS persisten entre builds);
+# Arma build.noindex/Tinybook.app a partir del build de SwiftPM y lo firma.
+# Firma con el certificado "Tinybook" si existe (los permisos de macOS persisten entre builds);
 # si no, firma ad-hoc y macOS volverá a pedir los permisos en cada build. Ver host-mac/README.md.
 set -eu
 cd "$(dirname "$0")/.."
 
-IDENTITY="${DUO_SIGN_IDENTITY:-MacBook Duo Dev}"
-APP="build.noindex/MacBook Duo.app"
+IDENTITY="${DUO_SIGN_IDENTITY:-Tinybook}"
+APP="build.noindex/Tinybook.app"
 BIN=".build/release"
 
 swift build -c release --product DuoHost
-rm -rf "$APP"
+rm -rf "$APP" "build.noindex/MacBook Duo.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 cp "$BIN/DuoHost" "$APP/Contents/MacOS/DuoHost"
 ditto "$BIN/WebRTC.framework" "$APP/Contents/Frameworks/WebRTC.framework"
@@ -22,7 +22,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>dev.macbookduo.host</string>
+  <key>CFBundleIdentifier</key><string>io.github.sshlpe.tinybook</string>
   <key>CFBundleName</key><string>Tinybook</string>
   <key>CFBundleDisplayName</key><string>Tinybook</string>
   <key>CFBundleExecutable</key><string>DuoHost</string>
@@ -50,6 +50,6 @@ else
   echo "aviso: no existe el certificado \"$IDENTITY\"; firmo ad-hoc (macOS pedirá los permisos de nuevo en cada build)."
 fi
 codesign --force --sign "$SIGN" --timestamp=none "$APP/Contents/Frameworks/WebRTC.framework"
-codesign --force --sign "$SIGN" --timestamp=none --identifier dev.macbookduo.host "$APP"
+codesign --force --sign "$SIGN" --timestamp=none --identifier io.github.sshlpe.tinybook "$APP"
 codesign --verify --deep --strict "$APP"
 echo "listo: $APP (firma: ${HASH:+$IDENTITY }$SIGN)"

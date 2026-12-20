@@ -23,7 +23,7 @@ struct PairedDevice: Codable, Equatable {
 }
 
 final class Store {
-    private let service = "dev.macbookduo.host"
+    private let service = AppID.bundle
 
     private(set) var identity: HostIdentity
     private(set) var devices: [PairedDevice]
@@ -31,9 +31,10 @@ final class Store {
     init() {
         let t0 = Date()
         defer { duoLog(String(format: "llavero: identidad y dispositivos leídos en %.0f ms", Date().timeIntervalSince(t0) * 1000)) }
+        Store.migrateLegacy(to: service)
         identity = Store.load(service: service, account: "identity") ?? {
             let id = HostIdentity.generate()
-            Store.save(id, service: "dev.macbookduo.host", account: "identity")
+            Store.save(id, service: AppID.bundle, account: "identity")
             duoLog("identidad nueva del Mac: \(id.macId.prefix(8))…")
             return id
         }()
@@ -68,6 +69,41 @@ final class Store {
     }
 
     // MARK: Keychain (contraseña genérica con el JSON del valor)
+
+    /// Lo guardado por "MacBook Duo" (servicio dev.macbookduo.host) pasa al servicio nuevo, para no tener que
+    /// re-emparejar. Leer el ítem viejo hace que el Llavero pregunte una vez. Si se deniega, no se genera
+    /// nada aquí: Store genera una identidad nueva (habrá que re-emparejar) y el ítem viejo queda intacto.
+    private static func migrateLegacy(to service: String) {
+        guard devDir == nil else { return }
+        for account in ["identity", "devices"] {
+            let old: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                      kSecAttrService as String: AppID.legacyBundle, kSecAttrAccount as String: account]
+            var probe = old
+            probe[kSecReturnAttributes as String] = true // solo atributos: no pregunta
+            guard SecItemCopyMatching(probe as CFDictionary, nil) == errSecSuccess else { continue }
+            var current = old
+            current[kSecAttrService as String] = service
+            if SecItemCopyMatching(current as CFDictionary, nil) == errSecSuccess { continue } // ya migrado
+            var read = old
+            read[kSecReturnData as String] = true
+            var out: CFTypeRef?
+            let st = SecItemCopyMatching(read as CFDictionary, &out)
+            guard st == errSecSuccess, let data = out as? Data else {
+                duoLog("migración: no se pudo leer \(account) de \(AppID.legacyBundle) en el Llavero (\(st))")
+                continue
+            }
+            var add = current
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let s = SecItemAdd(add as CFDictionary, nil)
+            guard s == errSecSuccess else { duoLog("migración: no se pudo guardar \(account) (\(s))"); continue }
+            // El ítem viejo suele no poder borrarse (-25244: su dueño en el ACL es la app vieja); queda inerte y se
+            // puede borrar a mano en Acceso a Llaveros.
+            let d = SecItemDelete(old as CFDictionary)
+            duoLog("migración: \(account) pasó del Llavero de \(AppID.legacyBundle)"
+                   + (d == errSecSuccess ? "" : "; el viejo queda (\(d)), se puede borrar en Acceso a Llaveros"))
+        }
+    }
 
     /// Solo desarrollo: DUO_STORE_DIR guarda en archivos en vez del Keychain, para pruebas automáticas
     /// con binarios sin firma estable (que harían aparecer diálogos del Llavero).

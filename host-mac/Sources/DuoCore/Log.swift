@@ -1,7 +1,7 @@
 import Foundation
 
 /// Log con marca de tiempo. Nunca registra contenido de texto ni portapapeles (seguridad.md).
-/// En la app instalada (con bundle id) también va a ~/Library/Logs/MacBook Duo/host.log, para poder
+/// En la app instalada (con bundle id) también va a ~/Library/Logs/Tinybook/host.log, para poder
 /// diagnosticar sin una terminal abierta.
 public func duoLog(_ msg: String) {
     let line = "[\(LogFile.stamp())] \(msg)"
@@ -38,7 +38,10 @@ final class LogFile {
     static func stamp() -> String { fmt.string(from: Date()) }
 
     private init() {
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/MacBook Duo")
+        let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
+        let dir = logs.appendingPathComponent("Tinybook")
+        let legacy = logs.appendingPathComponent("MacBook Duo") // nombre anterior de la app
+        if !FileManager.default.fileExists(atPath: dir.path) { try? FileManager.default.moveItem(at: legacy, to: dir) }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         url = dir.appendingPathComponent("host.log")
     }

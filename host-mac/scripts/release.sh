@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 VERSION="${DUO_VERSION:-0.1.0}"
-APP="build.noindex/MacBook Duo.app"
+APP="build.noindex/Tinybook.app"
 DMG="dist/Tinybook-$VERSION.dmg"
 STAGE="build.noindex/dmg"
 

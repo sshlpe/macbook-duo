@@ -56,7 +56,7 @@ final class HostController: NSObject, NSMenuDelegate {
         RTCInitializeSSL()
         // Cada paquete de video lleva la extensión playout-delay con un máximo: le pide al receptor (Safari) que
         // no retenga cuadros en su jitter buffer más que eso. Sin esto, tras un cambio de escritorio el buffer
-        // sube a 150–230 ms y tarda segundos en bajar. Ajustable: defaults write dev.macbookduo.host playoutMaxMs -int N.
+        // sube a 150–230 ms y tarda segundos en bajar. Ajustable: defaults write io.github.sshlpe.tinybook playoutMaxMs -int N.
         let maxMs = UserDefaults.standard.object(forKey: "playoutMaxMs") as? Int ?? 40
         RTCInitFieldTrialDictionary(["WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:\(maxMs)",
                                      "WebRTC-Audio-Red-For-Opus": "Enabled"])

@@ -5,7 +5,7 @@
 //
 //   node bench/run.mjs [--transports webrtc,direct] [--reps 2] [--no-build]
 //
-// Requisitos (una vez): `sudo safaridriver --enable`. El certificado "MacBook Duo Dev" (host-mac/README.md).
+// Requisitos (una vez): `sudo safaridriver --enable`. El certificado "Tinybook" (host-mac/README.md).
 // Mientras corre (~1–2 min por transporte) no uses el Mac: es como estar conectado desde el teléfono.
 // Cierra la app instalada y la vuelve a abrir al terminar. Resultados en bench/results/.
 import { spawn, execSync } from "node:child_process";
@@ -23,7 +23,7 @@ const BUILD = !args.includes("--no-build");
 const ZOOM = !args.includes("--no-zoom");
 const PORT = 8787, WD = 4444;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-const APP = join(ROOT, "host-mac/build.noindex/MacBook Duo.app/Contents/MacOS/DuoHost");
+const APP = join(ROOT, "host-mac/build.noindex/Tinybook.app/Contents/MacOS/DuoHost");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...a);
@@ -87,7 +87,7 @@ async function main() {
   await waitFor("Worker local", async () => (await fetch(ORIGIN)).ok, 60000, 500);
 
   log("cerrando la app instalada…");
-  try { execSync(`osascript -e 'tell application id "dev.macbookduo.host" to quit'`, { stdio: "ignore" }); } catch {}
+  try { execSync(`osascript -e 'tell application id "io.github.sshlpe.tinybook" to quit'`, { stdio: "ignore" }); } catch {}
   await sleep(1500);
 
   log("host de desarrollo…");
@@ -181,7 +181,7 @@ async function cleanup() {
   if (session) { try { await wd("DELETE", `/session/${session}`); } catch {} }
   for (const p of procs.reverse()) { p.stopping = true; try { process.kill(-p.pid, "SIGTERM"); } catch {} }
   await sleep(800);
-  try { execSync(`open "${process.env.HOME}/Applications/MacBook Duo.app"`, { stdio: "ignore" }); log("app instalada abierta de nuevo"); } catch {}
+  try { execSync(`open "${process.env.HOME}/Applications/Tinybook.app"`, { stdio: "ignore" }); log("app instalada abierta de nuevo"); } catch {}
 }
 
 main().then(cleanup, async (e) => { console.error("error:", e.message); await cleanup(); process.exit(1); });

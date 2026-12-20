@@ -14,7 +14,7 @@ import WebRTC
 ///
 /// Apagado por defecto (2026-12-19): en las pruebas con Mission Control produjo cuadros más grandes que el de
 /// WebRTC y una vez desplomó el ancho de banda (~26 s pegado), y su encode no fue más rápido (~11 vs 12–13 ms).
-/// Para probarlo: `defaults write dev.macbookduo.host encoder lowlatency`. Se lee al crear cada sesión.
+/// Para probarlo: `defaults write io.github.sshlpe.tinybook encoder lowlatency`. Se lee al crear cada sesión.
 final class LowLatencyEncoderFactory: NSObject, RTCVideoEncoderFactory {
     private let fallback = RTCDefaultVideoEncoderFactory()
 
