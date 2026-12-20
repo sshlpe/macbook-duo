@@ -1,4 +1,4 @@
-# MacBook Duo
+# Tinybook
 
 Control remoto del Mac desde el **iPhone Duo**, diseñado para que se sienta como **usar un Mac**: con sus gestos, sus atajos y un teclado que no hay que volver a aprender. Es la alternativa a Chrome Remote Desktop: gratis, compartible y open source.
 
@@ -34,7 +34,7 @@ Si es tu primer Worker, Wrangler te pide elegir un subdominio de `workers.dev`. 
 **3. Instala la app del teléfono y empareja:**
 
 1. En el iPhone, abre la URL de tu Worker en **Safari** → Compartir → **Agregar a pantalla de inicio**, y ábrela desde ahí.
-2. En el Mac: menú de MacBook Duo → **Emparejar dispositivo…** Muestra un código QR.
+2. En el Mac: menú de Tinybook → **Emparejar dispositivo…** Muestra un código QR.
 3. En la app del teléfono, toca **Emparejar** y escanea el código desde la app (no con la Cámara: la app instalada no comparte datos con Safari). Después activa Face ID, que es obligatorio.
 
 En el iPhone Duo, los modos por postura (laptop, libro, tablet) usan dos APIs que Safari trae detrás de flags: Ajustes → Apps → Safari → Avanzado → Feature Flags → activa las de **Device Posture** y **Viewport Segments**. Sin ellas funciona en modo tablet.

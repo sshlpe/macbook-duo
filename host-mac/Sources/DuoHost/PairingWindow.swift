@@ -36,7 +36,7 @@ final class PairingWindow: NSObject, NSWindowDelegate {
         qr.imageScaling = .scaleNone
 
         let steps = NSTextField(wrappingLabelWithString:
-            "1. En el Duo, abre la app MacBook Duo instalada en la pantalla de inicio.\n"
+            "1. En el Duo, abre la app Tinybook instalada en la pantalla de inicio.\n"
             + "2. Toca «Emparejar» y escanea este código desde la app (no con la Cámara: la app instalada no comparte datos con Safari).\n"
             + "3. Si no puedes escanear, toca «Copiar enlace» y pégalo en la app.")
         steps.font = .systemFont(ofSize: 12.5)

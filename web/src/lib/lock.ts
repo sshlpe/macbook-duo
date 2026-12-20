@@ -26,8 +26,8 @@ export function lockPref(): "on" | "unset" {
 export async function enableLock(): Promise<void> {
   const cred = (await navigator.credentials.create({
     publicKey: {
-      rp: { name: "MacBook Duo" },
-      user: { id: random(16), name: "MacBook Duo", displayName: "MacBook Duo" },
+      rp: { name: "Tinybook" },
+      user: { id: random(16), name: "Tinybook", displayName: "Tinybook" },
       challenge: random(32),
       pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
       authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "preferred" },

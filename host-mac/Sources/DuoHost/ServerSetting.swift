@@ -17,7 +17,7 @@ enum ServerSetting {
     static func ask(current: URL? = nil, message: String? = nil) -> URL? {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "¿Cuál es tu servidor de MacBook Duo?"
+        alert.messageText = "¿Cuál es tu servidor de Tinybook?"
         alert.informativeText = message ?? """
             Es la URL de tu Worker de Cloudflare, la que muestra `npm run deploy` en la carpeta cloud/ \
             (por ejemplo https://macbook-duo.tu-usuario.workers.dev). Ver README → Instalar.

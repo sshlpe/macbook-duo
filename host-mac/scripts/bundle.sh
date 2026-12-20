@@ -23,8 +23,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>dev.macbookduo.host</string>
-  <key>CFBundleName</key><string>MacBook Duo</string>
-  <key>CFBundleDisplayName</key><string>MacBook Duo</string>
+  <key>CFBundleName</key><string>Tinybook</string>
+  <key>CFBundleDisplayName</key><string>Tinybook</string>
   <key>CFBundleExecutable</key><string>DuoHost</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>

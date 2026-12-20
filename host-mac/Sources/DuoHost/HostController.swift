@@ -105,7 +105,7 @@ final class HostController: NSObject, NSMenuDelegate {
         configureLoginItemOnce()
         // Sin dispositivos emparejados, lo único útil es emparejar: se abre la ventana al arrancar.
         if ProcessInfo.processInfo.environment["DUO_DEV_PAIR"] == "1" || store.devices.isEmpty { pair() }
-        duoLog("MacBook Duo listo · servidor \(server.absoluteString) · Mac \(store.identity.macId.prefix(8))…")
+        duoLog("Tinybook listo · servidor \(server.absoluteString) · Mac \(store.identity.macId.prefix(8))…")
     }
 
     // MARK: señalización y sesión
@@ -195,7 +195,7 @@ final class HostController: NSObject, NSMenuDelegate {
         if on, sleepAssertion == 0 {
             let r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
                                                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                                "MacBook Duo: sesión activa desde el teléfono" as CFString, &sleepAssertion)
+                                                "Tinybook: sesión activa desde el teléfono" as CFString, &sleepAssertion)
             duoLog(r == kIOReturnSuccess ? "reposo: bloqueado mientras dure la sesión" : "reposo: no se pudo bloquear (\(r))")
         } else if !on, sleepAssertion != 0 {
             IOPMAssertionRelease(sleepAssertion)
@@ -309,7 +309,7 @@ final class HostController: NSObject, NSMenuDelegate {
         } catch {
             duoLog("no se pudo capturar: \(error.localizedDescription)")
             await releaseVirtualDisplay()
-            notify("Falta el permiso de Grabación de pantalla para MacBook Duo")
+            notify("Falta el permiso de Grabación de pantalla para Tinybook")
             session?.close("sin permiso de captura")
         }
     }
@@ -336,7 +336,7 @@ final class HostController: NSObject, NSMenuDelegate {
     private func notify(_ text: String) {
         guard Bundle.main.bundleIdentifier != nil else { return }
         let c = UNMutableNotificationContent()
-        c.title = "MacBook Duo"
+        c.title = "Tinybook"
         c.body = text
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
@@ -346,7 +346,7 @@ final class HostController: NSObject, NSMenuDelegate {
     private func updateIcon() {
         let connected = session?.isAuthenticated == true
         let name = connected ? "iphone.gen3.radiowaves.left.and.right" : "iphone.gen3"
-        let img = NSImage(systemSymbolName: name, accessibilityDescription: "MacBook Duo")
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: "Tinybook")
         img?.isTemplate = !connected
         statusItem.button?.image = connected ? img?.withSymbolConfiguration(.init(paletteColors: [.systemGreen])) : img
         statusItem.button?.appearsDisabled = !(signaling?.connected ?? false) && !connected
@@ -401,7 +401,7 @@ final class HostController: NSObject, NSMenuDelegate {
         menu.addItem(item("Abrir la app web", #selector(openWeb)))
         menu.addItem(item("Cambiar servidor…", #selector(changeServer)))
         menu.addItem(.separator())
-        menu.addItem(item("Salir de MacBook Duo", #selector(quit)))
+        menu.addItem(item("Salir de Tinybook", #selector(quit)))
     }
 
     private func item(_ title: String, _ action: Selector) -> NSMenuItem {

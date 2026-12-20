@@ -570,7 +570,7 @@
   const labels: Record<string, string> = {
     idle: "Desconectado",
     signaling: "Conectando con el servidor…",
-    "waiting-host": "Esperando al Mac. ¿Está abierta la app MacBook Duo?",
+    "waiting-host": "Esperando al Mac. ¿Está abierta la app Tinybook?",
     negotiating: "Conectando con el Mac…",
     authenticating: "Verificando este dispositivo…",
   };

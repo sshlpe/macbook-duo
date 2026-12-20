@@ -62,7 +62,7 @@ public final class VirtualDisplay {
         // Número de serie alternado: la anterior sigue viva (y espejada) hasta que la nueva está lista.
         serial = serial % 2 + 1
         let d = CGVirtualDisplayDescriptor()
-        d.name = "MacBook Duo"
+        d.name = "Tinybook"
         d.maxPixelsWide = Self.maxPixels
         d.maxPixelsHigh = Self.maxPixels
         // ~220 px por pulgada (un Retina): con esto macOS considera la pantalla HiDPI.

@@ -27,7 +27,7 @@ final class Displays {
         }
     }
 
-    /// La pantalla virtual de MacBook Duo (vendor "DU", ver VirtualDisplay).
+    /// La pantalla virtual de Tinybook (vendor "DU", ver VirtualDisplay).
     static func isVirtual(_ id: CGDirectDisplayID) -> Bool { CGDisplayVendorNumber(id) == 0x4455 }
 
     static func online() -> [CGDirectDisplayID] {

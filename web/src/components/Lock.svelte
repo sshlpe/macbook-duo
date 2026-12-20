@@ -42,17 +42,17 @@
   </svg>
   {#if offer}
     <h1>Protege el acceso a tu Mac</h1>
-    <p>MacBook Duo pide Face ID (o el código del teléfono) al abrir, y al volver tras más de 5 minutos fuera.</p>
+    <p>Tinybook pide Face ID (o el código del teléfono) al abrir, y al volver tras más de 5 minutos fuera.</p>
     <button class="primary" disabled={busy} onclick={activate}>Activar Face ID</button>
   {:else}
-    <h1>MacBook Duo</h1>
+    <h1>Tinybook</h1>
     <p>{hostName}</p>
     <button class="primary" disabled={busy} onclick={tryUnlock}>Desbloquear con Face ID</button>
     {#if failed && !confirmRepair}
       <button class="link" onclick={() => (confirmRepair = true)}>¿No funciona Face ID?</button>
     {:else if confirmRepair}
-      <p class="small">Si iOS no encuentra la llave de MacBook Duo (por ejemplo, se borró de Contraseñas), hay que
-        emparejar de nuevo: en el Mac, menú de MacBook Duo → Emparejar dispositivo… y escanear el código.</p>
+      <p class="small">Si iOS no encuentra la llave de Tinybook (por ejemplo, se borró de Contraseñas), hay que
+        emparejar de nuevo: en el Mac, menú de Tinybook → Emparejar dispositivo… y escanear el código.</p>
       <button class="link danger" onclick={onRepair}>Emparejar de nuevo</button>
     {/if}
   {/if}

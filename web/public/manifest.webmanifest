@@ -1,6 +1,6 @@
 {
-  "name": "MacBook Duo",
-  "short_name": "MacBook Duo",
+  "name": "Tinybook",
+  "short_name": "Tinybook",
   "description": "Usa tu Mac desde el iPhone Duo.",
   "start_url": "/",
   "scope": "/",

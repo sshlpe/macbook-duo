@@ -45,7 +45,7 @@
 <main>
   <header>
     <img src="/icon-180.png" alt="" width="64" height="64" />
-    <h1>MacBook Duo</h1>
+    <h1>Tinybook</h1>
     <p class="sub">Usa tu Mac desde el Duo.</p>
   </header>
 
@@ -55,7 +55,7 @@
       <ol>
         <li>Toca <b>Compartir</b> en la barra de Safari.</li>
         <li>Elige <b>Agregar a pantalla de inicio</b>.</li>
-        <li>Abre <b>MacBook Duo</b> desde el ícono y empareja desde ahí.</li>
+        <li>Abre <b>Tinybook</b> desde el ícono y empareja desde ahí.</li>
       </ol>
       <p class="hint">La app instalada no comparte datos con Safari: si emparejas aquí, tendrás que volver a hacerlo en la app.</p>
     </section>
@@ -63,7 +63,7 @@
 
   <section class="card">
     <h2>Emparejar con tu Mac</h2>
-    <p>En el Mac, abre <b>MacBook Duo</b> en la barra de menú y elige <b>Emparejar dispositivo…</b></p>
+    <p>En el Mac, abre <b>Tinybook</b> en la barra de menú y elige <b>Emparejar dispositivo…</b></p>
     <button class="primary" onclick={scan}>Escanear el código QR</button>
 
     <div class="or">o</div>
