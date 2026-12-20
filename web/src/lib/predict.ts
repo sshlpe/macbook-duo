@@ -213,6 +213,8 @@ export function resetCalibration() { offsets = {}; localStorage.removeItem(STORE
 // En iOS, borrar la web app de la pantalla de inicio borra su almacenamiento, y reinstalarla es la
 // única forma de que tome un icono o nombre nuevos. El respaldo es texto (va por el portapapeles):
 // palabras aprendidas y calibración del toque. Nada secreto: el emparejamiento no va aquí.
+// Sin botón en la interfaz: se usó para reinstalar con el icono nuevo. Volver a exponerlo cuando cambie
+// el origen (renombrar el Worker), porque eso también deja la PWA con almacenamiento vacío.
 
 const BACKUP_TAG = "tinybook-teclado";
 
