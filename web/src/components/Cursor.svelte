@@ -1,9 +1,11 @@
 <script lang="ts">
   // Cursor del Mac dibujado en el teléfono (no viene en el video). x, y: px dentro de .screen.
-  let { x, y, shape }: { x: number; y: number; shape: string } = $props();
+  // scale: px de pantalla por punto del Mac, para que mida lo mismo que en el Mac respecto del contenido
+  // (los SVG están dibujados a 1 punto = 1 px; el punto caliente queda en el origen del div).
+  let { x, y, shape, scale = 1 }: { x: number; y: number; shape: string; scale?: number } = $props();
 </script>
 
-<div class="cursor" style:transform="translate({x}px, {y}px)">
+<div class="cursor" style:transform="translate({x}px, {y}px) scale({scale})">
   {#if shape === "ibeam"}
     <svg width="12" height="20" viewBox="0 0 12 20" style="margin:-10px 0 0 -6px">
       <path d="M2 1h3l1 1 1-1h3M6 2v16M2 19h3l1-1 1 1h3" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" />
@@ -22,7 +24,7 @@
 
 <style>
   .cursor {
-    position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; will-change: transform;
+    position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; z-index: 2; will-change: transform;
     filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .45));
   }
   svg { display: block; }

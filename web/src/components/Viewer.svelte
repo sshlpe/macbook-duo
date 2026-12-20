@@ -620,7 +620,8 @@
     </div>
 
     {#if connected && cursor.visible && content.w}
-      <Cursor x={content.x + cursor.x * content.w * zoom.z - zoom.px} y={content.y + cursor.y * content.h * zoom.z - zoom.py} shape={cursor.shape} />
+      <Cursor x={content.x + cursor.x * content.w * zoom.z - zoom.px} y={content.y + cursor.y * content.h * zoom.z - zoom.py} shape={cursor.shape}
+        scale={clamp((content.w * zoom.z) / pointer.pt.w, 0.5, 1.6)} />
     {/if}
     {#if zoom.z > 1}
       <button class="zoom-badge" onpointerdown={(e) => e.stopPropagation()} onclick={() => (zoom = { z: 1, px: 0, py: 0 })}>
