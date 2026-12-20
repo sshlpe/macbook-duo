@@ -15,7 +15,7 @@ go run ./cmd/tinybook -server https://… -pair   # el host completo en el Mac, 
 make publish VERSION=0.2.0   # compila, firma y crea el release "win-v0.2.0" en GitHub
 ```
 
-- Cada release de Windows lleva el tag `win-v<versión>` y se publica con `--latest=false`, así el "latest" del repo sigue siendo el del Mac (lo que lee su actualizador). El de Windows lista los releases y toma el `win-v` más nuevo que traiga `Tinybook.exe` y `Tinybook.exe.sig`.
+- Cada release de Windows lleva el tag `win-v<versión>` y se publica con `--latest=false`, así el "latest" del repo sigue siendo el del Mac (el enlace de descarga del README general). Los del Mac llevan el tag `mac-v<versión>` y su actualizador también lista los releases y toma el más nuevo de su prefijo. El de Windows lista los releases y toma el `win-v` más nuevo que traiga `Tinybook.exe` y `Tinybook.exe.sig`.
 - **La firma:** Ed25519 sobre `tinybook-win-update-v1|<versión>|<sha256 del exe>`. La clave pública va compilada (`internal/update.PublicKey`). La privada está en `~/Library/Application Support/Tinybook/win-update.key`. **Respáldala junto al .p12 del Mac:** si se pierde, las copias instaladas dejan de aceptar actualizaciones y hay que reinstalar a mano con una clave nueva.
 - **En el PC:** revisa una vez al día y desde el menú. Pregunta Sí (actualizar) / No (más tarde) / Cancelar (saltar esta versión). Nunca pregunta solo con un teléfono conectado; en ese caso la versión queda ofrecida en el menú. Baja el exe sin la marca de internet (no vuelve a aparecer SmartScreen), lo verifica, renombra el actual a `.old`, pone el nuevo y lo abre (`-updated <versión>`). El nuevo espera a que el viejo suelte el mutex y borra el `.old`. Si algo falla, deja todo como estaba y ofrece la página de descargas.
 

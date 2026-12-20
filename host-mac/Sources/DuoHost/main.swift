@@ -6,6 +6,7 @@ import DuoCore
 // ninguno, se pide al primer arranque y se guarda. No hay servidor por defecto: cada quien despliega el suyo.
 
 setvbuf(stdout, nil, _IOLBF, 0)
+UpdaterSelfTest.runIfRequested()
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

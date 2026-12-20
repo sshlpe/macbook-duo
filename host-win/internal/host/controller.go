@@ -33,6 +33,8 @@ type Controller struct {
 	Server   *url.URL
 	Store    *store.Store
 	HostName string
+	// Version de la app (main.version): va en pair.ok para que el teléfono compare con su revisión del protocolo.
+	Version  string
 	OnStatus func(Status) // en el loop
 
 	clipboard platform.Clipboard
@@ -183,9 +185,11 @@ func (c *Controller) onSignal(m proto.Message) {
 func (c *Controller) newSession() {
 	var s *Session
 	s = NewSession(SessionDeps{
-		Loop:       c.Loop,
-		Store:      c.Store,
-		HostName:   c.HostName,
+		Loop:     c.Loop,
+		Store:    c.Store,
+		HostName: c.HostName,
+		// Sin CanUpdate: el teléfono todavía no puede pedirle al host de Windows que se actualice (host.update).
+		Host:       &proto.HostInfo{Platform: proto.HostInfoPlatformWindows, Version: c.Version, Rev: proto.ProtocolRevision},
 		ICEServers: c.ice,
 		Clipboard:  c.clipboard,
 		PairingCode: func() *store.PairingCode {

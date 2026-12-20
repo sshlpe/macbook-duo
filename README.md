@@ -1,56 +1,90 @@
 # Tinybook
 
-Control remoto del Mac desde el **iPhone Duo**, diseñado para que se sienta como **usar un Mac**: con sus gestos, sus atajos y un teclado que no hay que volver a aprender. Es la alternativa a Chrome Remote Desktop: gratis, compartible y open source.
+Control remoto del Mac desde el **iPhone**, diseñado para que se sienta como **usar un Mac**: con sus gestos, sus atajos y un teclado que no hay que volver a aprender. Pensado para el iPhone Duo (plegable), funciona en cualquier iPhone. Es la alternativa a Chrome Remote Desktop: gratis, sin cuentas y open source.
 
 > **Estado (2026-12-20): app del Mac instalable.** [**Descargar Tinybook para Mac**](https://github.com/sshlpe/macbook-duo/releases/latest) (DMG, Apple Silicon, macOS 14+). Video del Mac a la medida del teléfono, teclado Mac con atajos, trackpad, pantalla táctil, portapapeles, subir archivos, sonido del Mac y bloqueo con Face ID. Lo pendiente está en [docs/plan-mvp.md](docs/plan-mvp.md#pendientes-al-2026-12-20).
 
 Licencia [MIT](LICENSE).
 
+## Cómo funciona
+
+Son tres piezas:
+
+```
+  Mac                         Servidor (Worker de Cloudflare)           iPhone
+┌──────────────┐  señalización ┌─────────────────────────────┐ señalización ┌──────────────┐
+│ App Tinybook │◄────────────►│ sirve la app del teléfono    │◄────────────►│ App web      │
+│ (barra menú) │              │ y presenta Mac ↔ teléfono    │              │ (Safari)     │
+└──────┬───────┘              └─────────────────────────────┘              └──────┬───────┘
+       └────────────── video, sonido, teclado y puntero: directo (WebRTC) ──────────┘
+```
+
+| Pieza | Qué hace | Tecnología |
+|---|---|---|
+| **App del Mac** | App de barra de menú. Captura la pantalla (o una pantalla virtual del tamaño del teléfono) e inyecta teclado, puntero, gestos y atajos. | Swift, ScreenCaptureKit, libwebrtc, CGEvent |
+| **App del teléfono** | App web que se instala desde Safari en la pantalla de inicio. Video, trackpad, teclados y modos por postura (compacto, laptop, libro y tablet). | Svelte 5, TypeScript, WebRTC, APIs de plegado |
+| **Servidor** | Un Worker de Cloudflare: sirve la app del teléfono y presenta al Mac y al teléfono para que se conecten. El video **no** pasa por aquí. TURN como respaldo opcional. | Cloudflare Workers, Durable Objects, Realtime TURN |
+
+- **No hay cuentas.** El Mac y el teléfono se emparejan escaneando un QR, y el teléfono se desbloquea con Face ID. Detalle en [docs/seguridad.md](docs/seguridad.md).
+- **Un servidor sirve a varios Macs.** Cada Mac se registra solo la primera vez que se conecta, con una clave propia; nadie ve el Mac de otro. Así, una persona puede montar el servidor y compartir su URL con familia o amigos.
+- **El servidor es la única parte que alguien tiene que montar**, y se hace una vez. Quien solo usa Tinybook no necesita Node, Cloudflare ni herramientas de desarrollo: solo la URL.
+
+## Qué necesitas
+
+**Para usarlo:**
+
+- Un **Mac con chip Apple** (M1 o posterior) y macOS 14 o superior. En un Mac Intel hay que [compilar la app](#compilar-la-app-del-mac).
+- Un **iPhone** con iOS reciente (probado en iOS 26).
+- La **URL de un servidor Tinybook**, por ejemplo `https://macbook-duo.alguien.workers.dev`: la tuya (ver [Montar tu servidor](#montar-tu-servidor)) o la de alguien de confianza.
+
+Sobre usar el servidor de otra persona: quien lo opera sirve la app del teléfono, así que en teoría podría modificarla. Úsalo solo si confías en esa persona. Además, la app del teléfono queda atada a esa URL: si el servidor cambia de dirección, hay que reinstalarla y volver a emparejar.
+
+**Para montar el servidor** (una vez, lo hace una sola persona): Node 20 o superior y una cuenta gratis de Cloudflare.
+
 ## Instalar
 
-Cada quien usa **su propio servidor**: un Worker gratis en su cuenta de Cloudflare. Ahí se sirve la app del teléfono y se hace la señalización; el video va directo entre el Mac y el teléfono, no pasa por Cloudflare.
+**1. App del Mac**
 
-**Necesitas:** un Mac con macOS 14 o superior (para el DMG, con chip Apple: M1 o posterior), Node 20 o superior para desplegar el Worker, una cuenta gratis de Cloudflare y un iPhone con iOS reciente (probado en iOS 26; pensado para el iPhone Duo, pero funciona en cualquier iPhone).
+1. Baja `Tinybook-<versión>.dmg` del [último release](https://github.com/sshlpe/macbook-duo/releases/latest), ábrelo y arrastra **Tinybook** a **Aplicaciones**. Ábrela desde Aplicaciones, no desde el DMG ni desde Descargas.
+2. La app no está notarizada por Apple, así que macOS la bloquea la primera vez: cierra el aviso, ve a **Ajustes del Sistema → Privacidad y seguridad** y pulsa **Abrir de todas formas**. Detalle en [docs/instalar-mac.md](docs/instalar-mac.md).
+3. La app aparece en la barra de menú y **pide la URL del servidor**. Se cambia después en el menú → *Cambiar servidor…*
+4. Da los permisos que pide macOS: **Grabación de pantalla** (video y sonido) y **Accesibilidad** (teclado y puntero). El menú *Permisos* muestra el estado. Si el Llavero pregunta si la app puede leer sus datos, elige *Permitir siempre*.
+5. Opcional: menú → *Abrir al iniciar sesión*.
 
-**1. Despliega tu Worker** (una vez):
+**2. App del teléfono y emparejar**
+
+1. En el iPhone, abre la URL del servidor en **Safari** → Compartir → **Agregar a pantalla de inicio**, y ábrela desde ahí.
+2. En el Mac: menú de Tinybook → **Emparejar dispositivo…** Muestra un código QR.
+3. En la app del teléfono, toca **Emparejar** y escanea el código desde la app (no con la Cámara: la app instalada no comparte datos con Safari). Después activa Face ID, que es obligatorio.
+
+En el iPhone Duo, los modos por postura (laptop, libro, tablet) usan dos APIs que Safari trae detrás de flags: Ajustes → Apps → Safari → Avanzado → Feature Flags → activa las de **Device Posture** y **Viewport Segments**. Sin ellas funciona en modo tablet.
+
+## Actualizar
+
+Las dos apps se actualizan por separado:
+
+- **App del teléfono:** se actualiza sola. La sirve el servidor, así que cuando quien lo opera despliega una versión nueva, el teléfono la carga la próxima vez que se abre la app.
+- **App del Mac:** desde la 0.2.0, **se actualiza desde el menú**. Revisa GitHub al arrancar y una vez al día. Si hay una versión nueva, pregunta (*Actualizar / Más tarde / Saltar esta versión*), la descarga, comprueba que esté firmada con el mismo certificado que la instalada, reemplaza la app y la vuelve a abrir. No hace falta *Abrir de todas formas* otra vez, y se conservan los permisos, el servidor y los teléfonos emparejados. También está en el menú → *Buscar actualizaciones…*. Si no se puede (por ejemplo, un usuario sin permiso para escribir en Aplicaciones), abre la página del release para hacerlo a mano. La 0.1.0 no trae el actualizador: para pasar a la 0.2.0 hay que bajar el DMG a mano una vez.
+
+Como el teléfono se actualiza solo y el Mac no, pueden quedar desfasados (por ejemplo, un Mac que lleva días prendido). Al conectar, el teléfono compara versiones: si la app del Mac es anterior, lo avisa antes de usarlo y ofrece **Actualizar el Mac** desde el mismo teléfono. El Mac se actualiza solo, sin preguntar en su pantalla (el permiso lo da el teléfono emparejado), y la conexión vuelve en unos segundos. Detalle en [docs/protocolo.md § Versionado](docs/protocolo.md#5-versionado).
+
+## Montar tu servidor
+
+Lo hace una persona, una vez. Todo cabe en el plan gratuito de Cloudflare (Workers + Durable Objects). Node y Wrangler se usan solo aquí: para desplegar en tu cuenta. La app del Mac y el teléfono no los necesitan.
 
 ```sh
 git clone https://github.com/sshlpe/macbook-duo.git && cd macbook-duo
 npm --prefix web install && npm --prefix cloud install
 cd cloud
 npx wrangler login      # abre el navegador para autorizar tu cuenta de Cloudflare
-npm run deploy          # arma la app web y despliega; al final muestra la URL, p. ej. https://macbook-duo.tu-usuario.workers.dev
+npm run deploy          # arma la app del teléfono y despliega; al final muestra la URL, p. ej. https://macbook-duo.tu-usuario.workers.dev
 ```
 
-Si es tu primer Worker, Wrangler te pide elegir un subdominio de `workers.dev`. Todo cabe en el plan gratuito (Workers + Durable Objects).
+Si es tu primer Worker, Wrangler te pide elegir un subdominio de `workers.dev`. Esa URL es la que se pega en la app del Mac y se abre en el teléfono.
 
-**2. Instala la app del Mac:**
+**Actualizar el servidor:** `git pull` y `npm run deploy` en `cloud/`. Así llega la versión nueva de la app del teléfono a todos los que usan tu servidor.
 
-**Opción A: descargar el DMG** (recomendada; Mac con chip Apple).
-
-1. Baja `Tinybook-<versión>.dmg` del [último release](https://github.com/sshlpe/macbook-duo/releases/latest), ábrelo y arrastra **Tinybook** a **Aplicaciones**. Ábrela desde Aplicaciones, no desde el DMG ni desde Descargas.
-2. La app no está notarizada por Apple, así que macOS la bloquea la primera vez: cierra el aviso, ve a **Ajustes del Sistema → Privacidad y seguridad** y pulsa **Abrir de todas formas**. Se repite una vez por versión. Detalle en [docs/instalar-mac.md](docs/instalar-mac.md).
-
-**Opción B: compilar** (Mac Intel, o para desarrollar). Requiere las herramientas de línea de comandos de Xcode (Swift 6: `xcode-select --install`).
-
-1. Crea el certificado de firma (una vez, gratis): [host-mac/README.md → Certificado de firma](host-mac/README.md#certificado-de-firma-una-vez). Sin él funciona igual, pero macOS vuelve a pedir los permisos en cada build.
-2. `cd host-mac && make install`.
-
-**En los dos casos:**
-
-1. La app aparece en la barra de menú y, la primera vez, **pide la URL de tu Worker** (la del paso 1). Se cambia después en el menú → *Cambiar servidor…*
-2. Da los permisos que pide macOS: **Grabación de pantalla** (video y sonido) y **Accesibilidad** (teclado y puntero). El menú *Permisos* muestra el estado. Al instalar una versión nueva, el Llavero pregunta si la app puede leer sus datos: elige *Permitir siempre*. Los permisos se conservan entre versiones.
-3. Opcional: menú → *Abrir al iniciar sesión*.
-
-**3. Instala la app del teléfono y empareja:**
-
-1. En el iPhone, abre la URL de tu Worker en **Safari** → Compartir → **Agregar a pantalla de inicio**, y ábrela desde ahí.
-2. En el Mac: menú de Tinybook → **Emparejar dispositivo…** Muestra un código QR.
-3. En la app del teléfono, toca **Emparejar** y escanea el código desde la app (no con la Cámara: la app instalada no comparte datos con Safari). Después activa Face ID, que es obligatorio.
-
-En el iPhone Duo, los modos por postura (laptop, libro, tablet) usan dos APIs que Safari trae detrás de flags: Ajustes → Apps → Safari → Avanzado → Feature Flags → activa las de **Device Posture** y **Viewport Segments**. Sin ellas funciona en modo tablet.
-
-**4. Opcional: relevo TURN.** Sin TURN, la conexión es directa entre el Mac y el teléfono, y funciona en la mayoría de las redes (wifi de casa, datos móviles). En redes que la bloquean (algunas wifi de oficinas, hoteles o universidades), el video tiene que pasar por un relevo. Cloudflare Realtime TURN cuesta $0,05/GB con 1.000 GB gratis al mes; el Worker pone un tope por Mac (`TURN_MONTHLY_GB` en `cloud/wrangler.jsonc`, 20 por defecto) y por relevo el video baja a 3 Mbps.
+**Opcional: relevo TURN.** Sin TURN, la conexión es directa entre el Mac y el teléfono, y funciona en la mayoría de las redes (wifi de casa, datos móviles). En redes que la bloquean (algunas wifi de oficinas, hoteles o universidades), el video tiene que pasar por un relevo. Cloudflare Realtime TURN cuesta $0,05/GB con 1.000 GB gratis al mes, y lo paga la cuenta del servidor. El Worker pone un tope por Mac (`TURN_MONTHLY_GB` en `cloud/wrangler.jsonc`, 20 por defecto) y por relevo el video baja a 3 Mbps.
 
 1. En el panel de Cloudflare: **Realtime → TURN Server → Create**. Anota el **Key ID** y el **secreto** (se muestra una sola vez).
 2. **My Profile → API Tokens → Create Token → Custom**, con el permiso **Account → Account Analytics → Read**. Sirve para medir el uso por Mac.
@@ -66,6 +100,13 @@ npx wrangler secret put CF_ANALYTICS_TOKEN
 
 En la app, *Ajustes → Detalles de conexión → Relevo* muestra si está disponible.
 
+## Compilar la app del Mac
+
+Para un Mac Intel o para desarrollar. Requiere las herramientas de línea de comandos de Xcode (Swift 6: `xcode-select --install`).
+
+1. Crea el certificado de firma (una vez, gratis): [host-mac/README.md → Certificado de firma](host-mac/README.md#certificado-de-firma-una-vez). Sin él funciona igual, pero macOS vuelve a pedir los permisos en cada build.
+2. `cd host-mac && make install`.
+
 **Desarrollo:** `cd cloud && npx wrangler dev` levanta el Worker local y `DUO_SERVER=http://127.0.0.1:8787 make -C host-mac run` corre la app del Mac contra él sin tocar su configuración. Para publicar una versión: `make -C host-mac publish DUO_VERSION=x.y.z` arma el DMG firmado y crea el release en GitHub. Más en [host-mac/README.md](host-mac/README.md).
 
 ## Prioridades de producto
@@ -75,16 +116,6 @@ En la app, *Ajustes → Detalles de conexión → Relevo* muestra si está dispo
 3. **Comandos:** todos los atajos, incluidos los de sistema (**⌘⇧5**). Las capturas llegan al teléfono.
 4. **Puntero:** trackpad o **pantalla táctil** (el dedo hace clic donde toca, desliza para el scroll en los dos ejes y acepta gestos de trackpad). Con el teclado abierto, la pantalla lo es todo.
 5. **$0 de mantenimiento**, compartible y con camino para crecer.
-
-## Piezas
-
-| Componente | Qué hace | Tecnología |
-|---|---|---|
-| **Mac Host** | App de barra de menú. Captura la pantalla (o una pantalla virtual del tamaño del Duo) e inyecta input, gestos y atajos. | Swift, ScreenCaptureKit, libwebrtc, CGEvent |
-| **Cliente** | PWA instalada desde Safari. Video, trackpad, teclados y modos por postura (compacto, laptop, libro y tablet). | Svelte 5, TypeScript, WebRTC, APIs de plegado |
-| **Cloud** | Sirve la PWA y hace la señalización. TURN como respaldo. El video **no** pasa por aquí. | Cloudflare Workers, Durable Objects, Realtime TURN |
-
-No hay cuentas: un Mac y un teléfono se emparejan escaneando un QR.
 
 ## Documentos
 

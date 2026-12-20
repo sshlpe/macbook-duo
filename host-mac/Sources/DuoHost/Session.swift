@@ -19,6 +19,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     var onDirectVideo: ((DirectVideo?) -> Void)?
     /// Zoom nítido (solo video directo): el teléfono pide capturar a resolución completa mientras hay zoom.
     var onCaptureDetail: ((Bool) -> Void)?
+    /// Quién es este host (va en pair.ok): el teléfono compara la revisión del protocolo y ofrece actualizar.
+    var hostInfo: () -> HostInfo? = { nil }
+    /// host.update del teléfono autenticado: (acción, nombre del dispositivo).
+    var onHostUpdate: ((HostUpdateAction, String) -> Void)?
     private var direct: DirectVideo?
 
     private(set) var state = State.negotiating { didSet { if state != oldValue { onState?(state) } } }
@@ -210,7 +214,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             deviceId = m.deviceId
             state = .authenticating
             viewportPx = CGSize(width: m.client.viewport.w * m.client.dpr, height: m.client.viewport.h * m.client.dpr)
-            duoLog("hello de \(m.deviceId.prefix(8))… viewport \(Int(m.client.viewport.w))×\(Int(m.client.viewport.h)) @\(m.client.dpr)x, \(m.client.posture.rawValue)")
+            duoLog("hello de \(m.deviceId.prefix(8))… rev \(m.rev ?? 1) · viewport \(Int(m.client.viewport.w))×\(Int(m.client.viewport.h)) @\(m.client.dpr)x, \(m.client.posture.rawValue)")
             if store.device(m.deviceId) != nil {
                 sendChallenge()
             } else {
@@ -254,7 +258,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             self.nonce = nil
             authTimer?.invalidate()
             store.touch(dev.deviceId)
-            sendControl(.pairOk(PairOk(hostName: hostName)))
+            sendControl(.pairOk(PairOk(hostName: hostName, host: hostInfo())))
             applyEncodingParameters()
             state = .authenticated(deviceName: dev.name)
             duoLog("autenticado: \(dev.name)")
@@ -267,6 +271,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             guard isAuthenticated else { return }
             onDisplayRequest?(m)
 
+        case .hostUpdate(let m):
+            guard case .authenticated(let name) = state else { return }
+            onHostUpdate?(m.action, name)
         case .latencyProbe(let m):
             guard isAuthenticated, let inj = injector else { return }
             sendControl(.latencyAck(LatencyAck(id: m.id, size: Double(LatencyMarker.size))))
@@ -462,6 +469,11 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
         nonce = nil
         sendControl(.pairDenied(PairDenied(reason: reason)))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.close("denegado: \(reason.rawValue)") }
+    }
+
+    func sendUpdateState(_ s: HostUpdateState) {
+        guard isAuthenticated else { return }
+        sendControl(.hostUpdateState(s))
     }
 
     private func sendControl(_ msg: ControlMessage) {

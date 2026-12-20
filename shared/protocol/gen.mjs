@@ -16,6 +16,9 @@ const defs = schema.$defs;
 // Constantes compartidas: van a los dos lenguajes para que no diverjan.
 const CONSTANTS = {
   PROTOCOL_VERSION: 1,
+  // Sube cada vez que el schema agrega mensajes o campos que el host tiene que entender (ver protocolo.md §5).
+  // El teléfono compara la suya con la del host (pair.ok.host.rev) y, si el host tiene menos, ofrece actualizarlo.
+  PROTOCOL_REVISION: 2,
   SIGNAL_HKDF_INFO: "duo-signal-v1",
   AUTH_CONTEXT: "duo-auth-v1",
   PAIR_CODE_TTL_S: 120,

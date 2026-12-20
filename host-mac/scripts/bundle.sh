@@ -15,7 +15,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resourc
 cp "$BIN/DuoHost" "$APP/Contents/MacOS/DuoHost"
 ditto "$BIN/WebRTC.framework" "$APP/Contents/Frameworks/WebRTC.framework"
 
-VERSION="${DUO_VERSION:-0.1.0}"
+VERSION="${DUO_VERSION:-0.2.0}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

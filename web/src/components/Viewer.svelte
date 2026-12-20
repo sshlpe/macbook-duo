@@ -15,6 +15,8 @@
   import { endWord, forgetWord, PERSONAL_ACTIVE, personalWords, predictOn, resetCalibration, resetPersonal, setPredict } from "../lib/predict";
   import { haptic, hapticOn, setHaptic, setMacPlayback, soundOn, setSound, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
+  import HostUpdate from "./HostUpdate.svelte";
+  import type { HostInfo, HostUpdateState } from "../lib/protocol.gen";
   import { Keyboard } from "../lib/keyboard";
   import { SWIPE3, COMMANDS } from "../lib/keys";
   import { detectMode, foldPosition, hasPosture, onModeChange, type Mode } from "../lib/layout";
@@ -56,6 +58,11 @@
   let padEl = $state<HTMLDivElement>();
   let loupeEl = $state<HTMLCanvasElement>();
   let sheet = $state(false);
+  // Versión de la app del Mac (pair.ok) y su actualización a distancia (HostUpdate.svelte).
+  let hostInfo = $state<HostInfo | null>(null);
+  let hostKnown = $state(false);
+  let hostUpd = $state<HostUpdateState | null>(null);
+  let hostUpdateEl = $state<ReturnType<typeof HostUpdate>>();
   let session: Session;
   let pointer: Pointer;
   let kb = $state.raw<Keyboard>(null as unknown as Keyboard);
@@ -319,6 +326,8 @@
       });
     };
     session.onPhase = (p) => (phase = p);
+    session.onHost = (h) => { hostInfo = h; hostKnown = true; hostUpd = null; };
+    session.onHostUpdate = (s) => (hostUpd = s);
     session.onStats = (s) => (stats = s);
     session.onDisplay = (d) => { pointer.display(d); displayState = { mode: d.mode, w: d.pt.w, h: d.pt.h, id: d.displayId }; };
     session.onDisplays = (d) => (macDisplays = d);
@@ -864,6 +873,23 @@
       <summary>Detalles de conexión</summary>
       <dl>
         <dt>Estado</dt><dd>{connected ? "Conectado" : message}</dd>
+        {#if connected && hostKnown}
+          <dt>App del Mac</dt>
+          <dd>
+            {hostInfo ? `Tinybook ${hostInfo.version} · protocolo rev ${hostInfo.rev}` : "versión anterior a la 0.2.0"}
+            {#if hostUpd?.state === "available"}
+              · <button class="link" onclick={() => hostUpdateEl?.install()}>Actualizar a {hostUpd.version}</button>
+            {:else if hostUpd?.state === "current"}
+              · al día
+            {:else if hostUpd?.state === "checking"}
+              · buscando…
+            {:else if hostUpd?.state === "failed" || hostUpd?.state === "unsupported"}
+              · {hostUpd.message}
+            {:else if hostInfo?.canUpdate}
+              · <button class="link" onclick={() => session.requestHostUpdate("check")}>Buscar actualización</button>
+            {/if}
+          </dd>
+        {/if}
         {#if hasPosture}<dt>Modo</dt><dd>{MODE_NAMES[mode]}</dd>{/if}
         {#if connected}
           <dt>Viewport</dt><dd>{vw}×{vh} · visible {Math.round(vvH)} · lvh {lvhH} · pliegue {foldAt != null ? Math.round(foldAt) : "—"}</dd>
@@ -885,6 +911,8 @@
       </div>
     </div>
   {/if}
+  <HostUpdate bind:this={hostUpdateEl} host={hostInfo} known={hostKnown} update={hostUpd} {connected}
+    request={(a) => session.requestHostUpdate(a)} />
 </div>
 
 <style>
@@ -1103,6 +1131,7 @@
   }
   .sheet.under { top: calc(env(safe-area-inset-top) + 6px); left: calc(env(safe-area-inset-left) + 10px); right: auto; max-height: calc(100vh - env(safe-area-inset-top) - 16px); }
   .sheet h2 { font-size: 16px; margin: 0 0 10px; }
+  .diag button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--blue); font: inherit; }
   .words {
     position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 8px; padding: 14px;
     /* Dentro de la zona segura: con inset fijo la × quedaba bajo la barra de estado y no se podía salir. */

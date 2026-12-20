@@ -2,6 +2,7 @@
 /* eslint-disable */
 
 export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_REVISION = 2;
 export const SIGNAL_HKDF_INFO = "duo-signal-v1";
 export const AUTH_CONTEXT = "duo-auth-v1";
 export const PAIR_CODE_TTL_S = 120;
@@ -80,6 +81,15 @@ export interface ClientInfo {
   userAgent?: string;
 }
 
+export type HostInfoPlatform = "mac" | "windows";
+/** Quién es el host, en pair.ok. El teléfono compara rev con su PROTOCOL_REVISION: si el host tiene menos, le ofrece actualizarse antes de usarlo. Sin este objeto, es un host anterior a la revisión 2. */
+export interface HostInfo {
+  platform: HostInfoPlatform;
+  version: string;
+  rev: number;
+  canUpdate?: boolean;
+}
+
 export interface GestureCaps {
   continuous: boolean;
 }
@@ -126,6 +136,7 @@ export interface Hello {
   v: number;
   deviceId: string;
   client: ClientInfo;
+  rev?: number;
 }
 
 /** Viewer → Host, solo la primera vez. publicKey: SPKI DER en base64url. */
@@ -153,12 +164,29 @@ export interface PairResponse {
 export interface PairOk {
   t: "pair.ok";
   hostName?: string;
+  host?: HostInfo;
 }
 
 export type PairDeniedReason = "version" | "unknown-device" | "bad-code" | "bad-signature" | "fingerprint" | "timeout";
 export interface PairDenied {
   t: "pair.denied";
   reason: PairDeniedReason;
+}
+
+export type HostUpdateAction = "check" | "install";
+/** teléfono → host (autenticado): buscar una versión nueva o instalarla. install no pide confirmación en el host: la da el dispositivo emparejado. El host contesta con host.update.state. */
+export interface HostUpdate {
+  t: "host.update";
+  action: HostUpdateAction;
+}
+
+export type HostUpdateStateState = "checking" | "current" | "available" | "downloading" | "installing" | "failed" | "unsupported";
+/** host → teléfono: en qué va la actualización. installing es lo último que llega: después el host se reinicia y el teléfono reconecta solo. */
+export interface HostUpdateState {
+  t: "host.update.state";
+  state: HostUpdateStateState;
+  version?: string;
+  message?: string;
 }
 
 export type DisplayRequestMode = "virtual" | "mirror";
@@ -384,8 +412,8 @@ export interface ReleaseAll {
 
 export type SignalMessage = Presence | Turn | Join | Sdp | Ice | Bye;
 export const SIGNAL_TYPES = ["presence","turn","join","sdp","ice","bye"] as const;
-export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | DisplayRequest | VideoTransport | CaptureDetail | LatencyProbe | LatencyAck | LatencyReport | DisplayList | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
-export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","display.request","video.transport","capture.detail","latency.probe","latency.ack","latency.report","display.list","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
+export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | HostUpdate | HostUpdateState | DisplayRequest | VideoTransport | CaptureDetail | LatencyProbe | LatencyAck | LatencyReport | DisplayList | DisplayState | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
+export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","host.update","host.update.state","display.request","video.transport","capture.detail","latency.probe","latency.ack","latency.report","display.list","display.state","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
 export type InputMessage = PointerSync | Button | Key | TextInsert | Shortcut | SysKey | Gesture | Action | ReleaseAll;
 export const INPUT_TYPES = ["pointer.sync","button","key","text.insert","shortcut","sysKey","gesture","action","release.all"] as const;
 export type MotionMessage = Move | MoveTo | Scroll;

@@ -34,6 +34,7 @@ type SessionDeps struct {
 	Loop        *Loop
 	Store       *store.Store
 	HostName    string
+	Host        *proto.HostInfo // en pair.ok
 	ICEServers  []webrtc.ICEServer
 	PairingCode func() *store.PairingCode
 	Clipboard   platform.Clipboard
@@ -460,7 +461,7 @@ func (s *Session) handleControl(msg proto.Message) {
 		s.nonce = ""
 		s.authTimer.Stop()
 		s.d.Store.Touch(dev.DeviceID)
-		s.SendControl(proto.PairOk{HostName: &s.d.HostName})
+		s.SendControl(proto.PairOk{HostName: &s.d.HostName, Host: s.d.Host})
 		s.DeviceName = dev.Name
 		logx.Printf("autenticado: %s", dev.Name)
 		s.setState(StateAuthenticated)

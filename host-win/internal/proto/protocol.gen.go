@@ -6,6 +6,7 @@ import "encoding/json"
 
 const (
 	ProtocolVersion = 1
+	ProtocolRevision = 2
 	SignalHkdfInfo = "duo-signal-v1"
 	AuthContext = "duo-auth-v1"
 	PairCodeTtlS = 120
@@ -92,6 +93,21 @@ type ClientInfo struct {
 	Segments []Rect `json:"segments"`
 	Standalone *bool `json:"standalone,omitempty"`
 	UserAgent *string `json:"userAgent,omitempty"`
+}
+
+type HostInfoPlatform string
+
+const (
+	HostInfoPlatformMac HostInfoPlatform = "mac"
+	HostInfoPlatformWindows HostInfoPlatform = "windows"
+)
+
+// HostInfo: Quién es el host, en pair.ok. El teléfono compara rev con su PROTOCOL_REVISION: si el host tiene menos, le ofrece actualizarse antes de usarlo. Sin este objeto, es un host anterior a la revisión 2.
+type HostInfo struct {
+	Platform HostInfoPlatform `json:"platform"`
+	Version string `json:"version"`
+	Rev int `json:"rev"`
+	CanUpdate *bool `json:"canUpdate,omitempty"`
 }
 
 type GestureCaps struct {
@@ -193,6 +209,7 @@ type Hello struct {
 	V int `json:"v"`
 	DeviceID string `json:"deviceId"`
 	Client ClientInfo `json:"client"`
+	Rev *int `json:"rev,omitempty"`
 }
 
 func (Hello) Type() string { return "hello" }
@@ -256,6 +273,7 @@ func (m PairResponse) MarshalJSON() ([]byte, error) {
 
 type PairOk struct {
 	HostName *string `json:"hostName,omitempty"`
+	Host *HostInfo `json:"host,omitempty"`
 }
 
 func (PairOk) Type() string { return "pair.ok" }
@@ -291,6 +309,57 @@ func (m PairDenied) MarshalJSON() ([]byte, error) {
 		T string `json:"t"`
 		plain
 	}{"pair.denied", plain(m)})
+}
+
+type HostUpdateAction string
+
+const (
+	HostUpdateActionCheck HostUpdateAction = "check"
+	HostUpdateActionInstall HostUpdateAction = "install"
+)
+
+// HostUpdate: teléfono → host (autenticado): buscar una versión nueva o instalarla. install no pide confirmación en el host: la da el dispositivo emparejado. El host contesta con host.update.state.
+type HostUpdate struct {
+	Action HostUpdateAction `json:"action"`
+}
+
+func (HostUpdate) Type() string { return "host.update" }
+
+func (m HostUpdate) MarshalJSON() ([]byte, error) {
+	type plain HostUpdate
+	return json.Marshal(struct {
+		T string `json:"t"`
+		plain
+	}{"host.update", plain(m)})
+}
+
+type HostUpdateStateState string
+
+const (
+	HostUpdateStateStateChecking HostUpdateStateState = "checking"
+	HostUpdateStateStateCurrent HostUpdateStateState = "current"
+	HostUpdateStateStateAvailable HostUpdateStateState = "available"
+	HostUpdateStateStateDownloading HostUpdateStateState = "downloading"
+	HostUpdateStateStateInstalling HostUpdateStateState = "installing"
+	HostUpdateStateStateFailed HostUpdateStateState = "failed"
+	HostUpdateStateStateUnsupported HostUpdateStateState = "unsupported"
+)
+
+// HostUpdateState: host → teléfono: en qué va la actualización. installing es lo último que llega: después el host se reinicia y el teléfono reconecta solo.
+type HostUpdateState struct {
+	State HostUpdateStateState `json:"state"`
+	Version *string `json:"version,omitempty"`
+	Message *string `json:"message,omitempty"`
+}
+
+func (HostUpdateState) Type() string { return "host.update.state" }
+
+func (m HostUpdateState) MarshalJSON() ([]byte, error) {
+	type plain HostUpdateState
+	return json.Marshal(struct {
+		T string `json:"t"`
+		plain
+	}{"host.update.state", plain(m)})
 }
 
 type DisplayRequestMode string
@@ -939,6 +1008,14 @@ func DecodeControl(data []byte) (Message, error) {
 		return m, err
 	case "pair.denied":
 		var m PairDenied
+		err := json.Unmarshal(data, &m)
+		return m, err
+	case "host.update":
+		var m HostUpdate
+		err := json.Unmarshal(data, &m)
+		return m, err
+	case "host.update.state":
+		var m HostUpdateState
 		err := json.Unmarshal(data, &m)
 		return m, err
 	case "display.request":

@@ -2,8 +2,8 @@
 // Reconecta solo: al caerse la red, al cerrarse el WebSocket y al volver la PWA a primer plano.
 import { BENCH, BENCH_PX } from "./bench";
 import {
-  CHANNELS, PROTOCOL_VERSION,
-  type ClientInfo, type ControlMessage, type Cursor, type DisplayState, type MacDisplay, type InputMessage, type MotionMessage,
+  CHANNELS, PROTOCOL_REVISION, PROTOCOL_VERSION,
+  type ClientInfo, type HostInfo, type HostUpdateState, type ControlMessage, type Cursor, type DisplayState, type MacDisplay, type InputMessage, type MotionMessage,
   type PairDeniedReason, type SignalMessage,
 } from "./protocol.gen";
 import { fingerprint, signAuth, signalKey, signalSignature } from "./crypto";
@@ -52,6 +52,11 @@ export class Session {
   onCursor: (c: Cursor) => void = () => {};
   /** Texto nuevo en el portapapeles del Mac. */
   onClipboard: (text: string) => void = () => {};
+  /** Quién es el host (de pair.ok). null: un host anterior a la revisión 2 del protocolo, que no lo manda. */
+  host: HostInfo | null = null;
+  onHost: (h: HostInfo | null) => void = () => {};
+  /** En qué va la actualización del host pedida con requestHostUpdate. */
+  onHostUpdate: (s: HostUpdateState) => void = () => {};
 
   private ws: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
@@ -277,7 +282,7 @@ export class Session {
 
   private sendHello() {
     this.setPhase({ kind: "authenticating" });
-    this.sendControl({ t: "hello", v: PROTOCOL_VERSION, deviceId: this.pairing.deviceId, client: clientInfo() });
+    this.sendControl({ t: "hello", v: PROTOCOL_VERSION, rev: PROTOCOL_REVISION, deviceId: this.pairing.deviceId, client: clientInfo() });
     if (this.pairing.pendingCode) {
       this.sendControl({
         t: "pair.register", deviceId: this.pairing.deviceId, name: this.pairing.deviceName,
@@ -302,10 +307,15 @@ export class Session {
           if (msg.hostName) this.pairing.hostName = msg.hostName;
           await savePairing(this.pairing).catch((e) => console.error("no se pudo guardar el emparejamiento", e));
         }
+        this.host = msg.host ?? null;
+        this.onHost(this.host);
         this.setPhase({ kind: "connected", hostName: msg.hostName ?? this.pairing.hostName });
         this.startStats();
         if (this.audioWanted) this.sendControl({ t: "audio.set", on: true });
         if (this.videoTransport.mode === "direct") this.sendControl({ t: "video.transport", ...this.videoTransport });
+        break;
+      case "host.update.state":
+        this.onHostUpdate(msg);
         break;
       case "display.state":
         this.onDisplay(msg);
@@ -338,6 +348,11 @@ export class Session {
         this.ws?.close(1000);
         break;
     }
+  }
+
+  /** Pide al host buscar o instalar su versión nueva (lo autoriza este dispositivo, ya autenticado). */
+  requestHostUpdate(action: "check" | "install") {
+    if (this.phase.kind === "connected") this.sendControl({ t: "host.update", action });
   }
 
   /** Sonido del Mac: se recuerda para pedirlo de nuevo en cada reconexión. */

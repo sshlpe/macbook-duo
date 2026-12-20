@@ -134,3 +134,10 @@ Reglas del Host:
 
 - `hello.v` indica la versión mayor. Si el Host no la soporta, responde `pair.denied { reason: "version" }`.
 - Los campos nuevos siempre son opcionales y los receptores ignoran los campos que no conocen.
+- **Revisión** (`PROTOCOL_REVISION`, en `shared/protocol/gen.mjs`): un entero que sube cada vez que el schema agrega mensajes o campos que el host tiene que entender. No rompe la compatibilidad, pero sirve para saber si el host está atrasado. Hay que subirla a mano al cambiar el schema; si no, el teléfono no se entera de que el host necesita la versión nueva.
+- **Host atrasado.** La app del teléfono se actualiza sola con cada deploy del Worker y la del host no, así que pueden quedar desfasadas (por ejemplo, un Mac que lleva días prendido). Para eso:
+  1. El teléfono manda su revisión en `hello.rev` y el host contesta con la suya en `pair.ok.host` (`HostInfo`: plataforma, versión de la app, revisión y si se puede actualizar a distancia). Un host sin `pair.ok.host` es anterior a la revisión 2.
+  2. Si la revisión del host es menor, el teléfono muestra un aviso antes de usarlo y, si `canUpdate`, manda `host.update { action: "check" }`.
+  3. El host contesta con `host.update.state`: `checking`, `available` (con la versión), `current` (no hay nada publicado más nuevo), `unsupported` o `failed` (con el motivo).
+  4. Con *Actualizar*, el teléfono manda `host.update { action: "install" }`. El host no pregunta en su pantalla: el permiso lo da el dispositivo emparejado y autenticado. Manda `downloading` e `installing`, se reinicia con la versión nueva y el teléfono reconecta solo. El aviso desaparece cuando llega un `pair.ok` con la revisión al día.
+- Releases por plataforma: el Mac publica `mac-v<versión>` (con DMG) y Windows `win-v<versión>` (con `Tinybook.exe` y su firma). Cada actualizador lista los releases y toma el más nuevo de su prefijo.

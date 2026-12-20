@@ -3,6 +3,7 @@ import Foundation
 
 public enum Proto {
     public static let protocolVersion = 1
+    public static let protocolRevision = 2
     public static let signalHkdfInfo = "duo-signal-v1"
     public static let authContext = "duo-auth-v1"
     public static let pairCodeTtlS = 120
@@ -118,6 +119,25 @@ public struct ClientInfo: Codable, Equatable, Sendable {
     }
 }
 
+public enum HostInfoPlatform: String, Codable, Equatable, Sendable {
+    case mac = "mac"
+    case windows = "windows"
+}
+
+/// Quién es el host, en pair.ok. El teléfono compara rev con su PROTOCOL_REVISION: si el host tiene menos, le ofrece actualizarse antes de usarlo. Sin este objeto, es un host anterior a la revisión 2.
+public struct HostInfo: Codable, Equatable, Sendable {
+    public var platform: HostInfoPlatform
+    public var version: String
+    public var rev: Int
+    public var canUpdate: Bool?
+    public init(platform: HostInfoPlatform, version: String, rev: Int, canUpdate: Bool? = nil) {
+        self.platform = platform
+        self.version = version
+        self.rev = rev
+        self.canUpdate = canUpdate
+    }
+}
+
 public struct GestureCaps: Codable, Equatable, Sendable {
     public var continuous: Bool
     public init(continuous: Bool) {
@@ -195,10 +215,12 @@ public struct Hello: Codable, Equatable, Sendable {
     public var v: Int
     public var deviceId: String
     public var client: ClientInfo
-    public init(v: Int, deviceId: String, client: ClientInfo) {
+    public var rev: Int?
+    public init(v: Int, deviceId: String, client: ClientInfo, rev: Int? = nil) {
         self.v = v
         self.deviceId = deviceId
         self.client = client
+        self.rev = rev
     }
 }
 
@@ -244,8 +266,10 @@ public struct PairOk: Codable, Equatable, Sendable {
     public static let type = "pair.ok"
     public var t: String = "pair.ok"
     public var hostName: String?
-    public init(hostName: String? = nil) {
+    public var host: HostInfo?
+    public init(hostName: String? = nil, host: HostInfo? = nil) {
         self.hostName = hostName
+        self.host = host
     }
 }
 
@@ -264,6 +288,45 @@ public struct PairDenied: Codable, Equatable, Sendable {
     public var reason: PairDeniedReason
     public init(reason: PairDeniedReason) {
         self.reason = reason
+    }
+}
+
+public enum HostUpdateAction: String, Codable, Equatable, Sendable {
+    case check = "check"
+    case install = "install"
+}
+
+/// teléfono → host (autenticado): buscar una versión nueva o instalarla. install no pide confirmación en el host: la da el dispositivo emparejado. El host contesta con host.update.state.
+public struct HostUpdate: Codable, Equatable, Sendable {
+    public static let type = "host.update"
+    public var t: String = "host.update"
+    public var action: HostUpdateAction
+    public init(action: HostUpdateAction) {
+        self.action = action
+    }
+}
+
+public enum HostUpdateStateState: String, Codable, Equatable, Sendable {
+    case checking = "checking"
+    case current = "current"
+    case available = "available"
+    case downloading = "downloading"
+    case installing = "installing"
+    case failed = "failed"
+    case unsupported = "unsupported"
+}
+
+/// host → teléfono: en qué va la actualización. installing es lo último que llega: después el host se reinicia y el teléfono reconecta solo.
+public struct HostUpdateState: Codable, Equatable, Sendable {
+    public static let type = "host.update.state"
+    public var t: String = "host.update.state"
+    public var state: HostUpdateStateState
+    public var version: String?
+    public var message: String?
+    public init(state: HostUpdateStateState, version: String? = nil, message: String? = nil) {
+        self.state = state
+        self.version = version
+        self.message = message
     }
 }
 
@@ -761,6 +824,8 @@ public enum ControlMessage: Codable, Equatable, Sendable {
     case pairResponse(PairResponse)
     case pairOk(PairOk)
     case pairDenied(PairDenied)
+    case hostUpdate(HostUpdate)
+    case hostUpdateState(HostUpdateState)
     case displayRequest(DisplayRequest)
     case videoTransport(VideoTransport)
     case captureDetail(CaptureDetail)
@@ -792,6 +857,8 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case "pair.response": self = .pairResponse(try PairResponse(from: decoder))
         case "pair.ok": self = .pairOk(try PairOk(from: decoder))
         case "pair.denied": self = .pairDenied(try PairDenied(from: decoder))
+        case "host.update": self = .hostUpdate(try HostUpdate(from: decoder))
+        case "host.update.state": self = .hostUpdateState(try HostUpdateState(from: decoder))
         case "display.request": self = .displayRequest(try DisplayRequest(from: decoder))
         case "video.transport": self = .videoTransport(try VideoTransport(from: decoder))
         case "capture.detail": self = .captureDetail(try CaptureDetail(from: decoder))
@@ -823,6 +890,8 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case .pairResponse(let m): try m.encode(to: encoder)
         case .pairOk(let m): try m.encode(to: encoder)
         case .pairDenied(let m): try m.encode(to: encoder)
+        case .hostUpdate(let m): try m.encode(to: encoder)
+        case .hostUpdateState(let m): try m.encode(to: encoder)
         case .displayRequest(let m): try m.encode(to: encoder)
         case .videoTransport(let m): try m.encode(to: encoder)
         case .captureDetail(let m): try m.encode(to: encoder)

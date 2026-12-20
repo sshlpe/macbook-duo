@@ -1,5 +1,5 @@
-.PHONY: build app run install release publish latency clean
-DUO_VERSION ?= 0.1.0
+.PHONY: build app run install release publish check-notes test-update latency clean
+DUO_VERSION ?= 0.2.0
 export DUO_VERSION
 build:
 	swift build -c release
@@ -18,10 +18,18 @@ install: app
 # DMG para GitHub Releases, firmado con el certificado propio (sin Developer ID): dist/Tinybook-<versión>.dmg
 release:
 	./scripts/release.sh
-# Sube el DMG como release v<versión> (necesita gh con sesión iniciada)
+# Sube el DMG como release mac-v<versión> (necesita gh con sesión iniciada). Es el "latest" del repo: los de Windows
+# (win-v) se publican con --latest=false, así el enlace de descarga del README apunta al Mac.
 # Siempre rearma el DMG: uno viejo en dist/ podría ser de otro commit o de otra firma.
-publish: release
-	gh release create v$(DUO_VERSION) dist/Tinybook-$(DUO_VERSION).dmg --title "Tinybook $(DUO_VERSION)" --notes-file ../docs/instalar-mac.md
+# NOTES="…" son las novedades: el actualizador de la app muestra solo lo que va antes de la línea ---.
+publish: check-notes release
+	printf '%s\n\n---\n\n' "$(NOTES)" | cat - ../docs/instalar-mac.md > dist/notes-$(DUO_VERSION).md
+	gh release create mac-v$(DUO_VERSION) dist/Tinybook-$(DUO_VERSION).dmg --latest --title "Tinybook para Mac $(DUO_VERSION)" --notes-file dist/notes-$(DUO_VERSION).md
+check-notes:
+	@[ -n "$(NOTES)" ] || { echo 'error: falta NOTES="qué trae esta versión" (lo ve quien actualiza)' >&2; exit 1; }
+# Prueba el actualizador sin publicar: sirve un DMG $(DUO_VERSION).1 local y reabre la app instalada contra él
+test-update:
+	./scripts/test-update.sh
 # Emisor del spike de latencia (spikes/README.md §3b)
 latency:
 	swift run -c release DuoLatency $(ARGS)

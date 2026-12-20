@@ -50,6 +50,7 @@ final class HostController: NSObject, NSMenuDelegate {
     private var lastRequest: DisplayRequest?
     private var sentDisplays: [MacDisplay]?
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let updater = Updater()
 
     init(server: URL) {
         self.server = server
@@ -104,6 +105,10 @@ final class HostController: NSObject, NSMenuDelegate {
         }
         if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
         configureLoginItemOnce()
+        updater.activeSession = { [weak self] in
+            if case .authenticated(let n)? = self?.session?.state { return n } else { return nil }
+        }
+        updater.start()
         // Sin dispositivos emparejados, lo único útil es emparejar: se abre la ventana al arrancar.
         if ProcessInfo.processInfo.environment["DUO_DEV_PAIR"] == "1" || store.devices.isEmpty { pair() }
         duoLog("Tinybook listo · servidor \(server.absoluteString) · Mac \(store.identity.macId.prefix(8))…")
@@ -146,6 +151,15 @@ final class HostController: NSObject, NSMenuDelegate {
             self.direct = d
         }
         s.pairingCode = { [weak self] in self?.pairingCode }
+        s.hostInfo = { [weak self] in
+            guard let self else { return nil }
+            return HostInfo(platform: .mac, version: self.updater.current, rev: Proto.protocolRevision, canUpdate: self.updater.canSelfUpdate)
+        }
+        s.onHostUpdate = { [weak self, weak s] action, device in
+            guard let self, let s, s === self.session else { return }
+            if action == .install { self.notify("Actualizando Tinybook a pedido de \(device)…") }
+            self.updater.remote(action, from: device) { [weak s] st in s?.sendUpdateState(st) }
+        }
         s.onDisplayRequest = { [weak self, weak s] r in
             guard let self, let s, s === self.session else { return }
             self.lastRequest = r
@@ -402,6 +416,11 @@ final class HostController: NSObject, NSMenuDelegate {
         menu.addItem(item("Abrir la app web", #selector(openWeb)))
         menu.addItem(item("Cambiar servidor…", #selector(changeServer)))
         menu.addItem(.separator())
+        if let s = updater.status { menu.addItem(disabled(s)) }
+        else if let r = updater.available { menu.addItem(item("Actualizar a la versión \(r.version)…", #selector(installUpdate))) }
+        else { menu.addItem(item("Buscar actualizaciones…", #selector(checkUpdates))) }
+        menu.addItem(disabled("Tinybook \(updater.current)"))
+        menu.addItem(.separator())
         menu.addItem(item("Salir de Tinybook", #selector(quit)))
     }
 
@@ -516,5 +535,7 @@ final class HostController: NSObject, NSMenuDelegate {
         try? p.run()
         NSApp.terminate(nil)
     }
+    @objc private func checkUpdates() { updater.check(userInitiated: true) }
+    @objc private func installUpdate() { updater.promptAvailable() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

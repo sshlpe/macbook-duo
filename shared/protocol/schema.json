@@ -68,6 +68,17 @@
       },
       "required": ["viewport", "dpr", "posture", "segments"]
     },
+    "HostInfo": {
+      "type": "object",
+      "description": "Quién es el host, en pair.ok. El teléfono compara rev con su PROTOCOL_REVISION: si el host tiene menos, le ofrece actualizarse antes de usarlo. Sin este objeto, es un host anterior a la revisión 2.",
+      "properties": {
+        "platform": { "enum": ["mac", "windows"] },
+        "version": { "type": "string", "description": "Versión de la app del host, p. ej. 0.2.0" },
+        "rev": { "type": "integer", "description": "PROTOCOL_REVISION con que se compiló" },
+        "canUpdate": { "type": "boolean", "description": "Tiene actualizador que el teléfono puede disparar con host.update" }
+      },
+      "required": ["platform", "version", "rev"]
+    },
     "GestureCaps": {
       "type": "object",
       "properties": { "continuous": { "type": "boolean" } },
@@ -121,7 +132,8 @@
       "properties": {
         "v": { "type": "integer" },
         "deviceId": { "type": "string" },
-        "client": { "$ref": "#/$defs/ClientInfo" }
+        "client": { "$ref": "#/$defs/ClientInfo" },
+        "rev": { "type": "integer", "description": "PROTOCOL_REVISION del teléfono (desde la revisión 2)" }
       },
       "required": ["v", "deviceId", "client"]
     },
@@ -151,7 +163,7 @@
     "pair.ok": {
       "x-channel": "control",
       "type": "object",
-      "properties": { "hostName": { "type": "string" } },
+      "properties": { "hostName": { "type": "string" }, "host": { "$ref": "#/$defs/HostInfo" } },
       "required": []
     },
     "pair.denied": {
@@ -159,6 +171,24 @@
       "type": "object",
       "properties": { "reason": { "enum": ["version", "unknown-device", "bad-code", "bad-signature", "fingerprint", "timeout"] } },
       "required": ["reason"]
+    },
+    "host.update": {
+      "x-channel": "control",
+      "description": "teléfono → host (autenticado): buscar una versión nueva o instalarla. install no pide confirmación en el host: la da el dispositivo emparejado. El host contesta con host.update.state.",
+      "type": "object",
+      "properties": { "action": { "enum": ["check", "install"] } },
+      "required": ["action"]
+    },
+    "host.update.state": {
+      "x-channel": "control",
+      "description": "host → teléfono: en qué va la actualización. installing es lo último que llega: después el host se reinicia y el teléfono reconecta solo.",
+      "type": "object",
+      "properties": {
+        "state": { "enum": ["checking", "current", "available", "downloading", "installing", "failed", "unsupported"] },
+        "version": { "type": "string", "description": "La versión nueva (available, downloading, installing)" },
+        "message": { "type": "string", "description": "failed/unsupported: por qué, para mostrarlo" }
+      },
+      "required": ["state"]
     },
     "display.request": {
       "x-channel": "control",

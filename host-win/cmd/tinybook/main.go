@@ -96,6 +96,7 @@ func main() {
 	}
 
 	c := host.NewController(server, st)
+	c.Version = version
 	go c.Loop.Run()
 	c.Start()
 	firstRun := len(st.Devices()) == 0
