@@ -1,4 +1,4 @@
-.PHONY: windows test clean
+.PHONY: windows release publish test clean
 VERSION ?= 0.1.0
 SERVER ?= https://macbook-duo.seba98-lepe.workers.dev
 LDFLAGS = -s -w -H windowsgui -X main.version=$(VERSION) -X main.defaultServer=$(SERVER)
@@ -6,6 +6,18 @@ LDFLAGS = -s -w -H windowsgui -X main.version=$(VERSION) -X main.defaultServer=$
 # El .exe para Windows (x64), compilado desde el Mac sin toolchain de C: dist/Tinybook.exe
 windows:
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o dist/Tinybook.exe ./cmd/tinybook
+
+# El .exe más su firma de actualización (dist/Tinybook.exe.sig). Necesita la clave privada
+# (~/Library/Application Support/Tinybook/win-update.key, o TINYBOOK_WIN_KEY): ver cmd/signrelease.
+# Siempre recompila: un exe viejo en dist/ podría ser de otra versión.
+release: windows
+	go run ./cmd/signrelease -version $(VERSION) dist/Tinybook.exe
+
+# Publica el release "win-v<versión>" en GitHub (necesita gh con sesión iniciada).
+# --latest=false: el "latest" del repo es siempre el del Mac, que es lo que lee su actualizador.
+publish: release
+	gh release create win-v$(VERSION) dist/Tinybook.exe dist/Tinybook.exe.sig --latest=false \
+		--title "Tinybook para Windows $(VERSION)" --notes-file ../docs/instalar-windows.md
 
 # Pruebas en el Mac (necesitan brew install openh264 y ffmpeg): encoder real, sesión completa contra un viewer en Go.
 test:

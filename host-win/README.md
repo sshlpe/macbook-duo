@@ -8,6 +8,16 @@ make test      # pruebas en el Mac (brew install openh264 ffmpeg)
 go run ./cmd/tinybook -server https://… -pair   # el host completo en el Mac, con un patrón de prueba
 ```
 
+## Publicar una versión (se actualiza sola en los PC instalados)
+
+```
+make publish VERSION=0.2.0   # compila, firma y crea el release "win-v0.2.0" en GitHub
+```
+
+- Cada release de Windows lleva el tag `win-v<versión>` y se publica con `--latest=false`, así el "latest" del repo sigue siendo el del Mac (lo que lee su actualizador). El de Windows lista los releases y toma el `win-v` más nuevo que traiga `Tinybook.exe` y `Tinybook.exe.sig`.
+- **La firma:** Ed25519 sobre `tinybook-win-update-v1|<versión>|<sha256 del exe>`. La clave pública va compilada (`internal/update.PublicKey`). La privada está en `~/Library/Application Support/Tinybook/win-update.key`. **Respáldala junto al .p12 del Mac:** si se pierde, las copias instaladas dejan de aceptar actualizaciones y hay que reinstalar a mano con una clave nueva.
+- **En el PC:** revisa una vez al día y desde el menú. Pregunta Sí (actualizar) / No (más tarde) / Cancelar (saltar esta versión). Nunca pregunta solo con un teléfono conectado; en ese caso la versión queda ofrecida en el menú. Baja el exe sin la marca de internet (no vuelve a aparecer SmartScreen), lo verifica, renombra el actual a `.old`, pone el nuevo y lo abre (`-updated <versión>`). El nuevo espera a que el viejo suelte el mutex y borra el `.old`. Si algo falla, deja todo como estaba y ofrece la página de descargas.
+
 ## Piezas
 
 | Paquete | Qué hace |
@@ -19,6 +29,7 @@ go run ./cmd/tinybook -server https://… -pair   # el host completo en el Mac, 
 | `internal/yuv` | BGRA → I420 escalado (bilineal, en paralelo) |
 | `internal/input` | Traducción de input del protocolo a Windows: ⌘→Ctrl, atajos del Mac, scancodes, Unicode |
 | `internal/platform` | Lo nativo: DXGI Desktop Duplication, SendInput, portapapeles, monitores, energía. Fuera de Windows: patrón de prueba |
+| `internal/update` | Actualizador: busca el release `win-v` más nuevo, verifica la firma y reemplaza el exe |
 | `internal/store` | Identidad y dispositivos, cifrados con DPAPI en `%AppData%\Tinybook` |
 
 ## Decisiones

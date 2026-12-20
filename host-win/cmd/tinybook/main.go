@@ -17,6 +17,7 @@ import (
 	"github.com/sshlpe/macbook-duo/host-win/internal/logx"
 	"github.com/sshlpe/macbook-duo/host-win/internal/platform"
 	"github.com/sshlpe/macbook-duo/host-win/internal/store"
+	"github.com/sshlpe/macbook-duo/host-win/internal/update"
 )
 
 // defaultServer se fija al compilar: -ldflags "-X main.defaultServer=https://…workers.dev".
@@ -48,6 +49,7 @@ func main() {
 	serverFlag := flag.String("server", "", "URL del Worker (https://…workers.dev)")
 	pair := flag.Bool("pair", false, "abrir la página de emparejamiento al arrancar")
 	selftest := flag.Bool("selftest", false, "probar captura y encoder, escribir el resultado en el log y salir")
+	updated := flag.String("updated", "", "uso interno: la versión que se acaba de instalar")
 	flag.Parse()
 
 	dataDir := store.Dir()
@@ -55,6 +57,12 @@ func main() {
 		fatal("no se pudo abrir el log: %v", err)
 	}
 	logx.Printf("Tinybook %s arrancando (%s)", version, platformName())
+	if *updated != "" {
+		logx.Printf("actualización: instalada %s", *updated)
+	}
+	if exe, err := os.Executable(); err == nil {
+		go update.Cleanup(exe) // el .old de una actualización anterior
+	}
 	if err := platform.Init(); err != nil {
 		fatal("%v", err)
 	}
@@ -74,7 +82,8 @@ func main() {
 		return
 	}
 
-	if !singleInstance() {
+	// Recién actualizado: la versión vieja todavía se está cerrando; se la espera.
+	if !singleInstance(*updated != "") {
 		logx.Printf("ya hay otro Tinybook corriendo")
 		return
 	}

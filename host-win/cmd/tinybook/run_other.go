@@ -27,7 +27,7 @@ func run(c *host.Controller, pair bool, logPath string) {
 
 func consoleLog() bool       { return true }
 func platformName() string   { return runtime.GOOS + " (desarrollo: patrón de prueba, sin input real)" }
-func singleInstance() bool   { return true }
+func singleInstance(bool) bool { return true }
 func showResult(bool, string) {}
 
 func fatal(format string, args ...any) {

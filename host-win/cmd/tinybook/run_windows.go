@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sync"
+	"time"
 
 	"fyne.io/systray"
 	"golang.org/x/sys/windows"
@@ -33,6 +35,7 @@ func onReady(c *host.Controller, pair bool, logPath string) {
 	mDisc.Disable()
 	systray.AddSeparator()
 	mStart := systray.AddMenuItemCheckbox("Abrir al iniciar Windows", "", autostartEnabled())
+	mUpdate := systray.AddMenuItem("Buscar actualizaciones", "")
 	mLog := systray.AddMenuItem("Abrir el registro (log)", "Para enviarlo si algo falla")
 	mForget := systray.AddMenuItem("Olvidar los teléfonos emparejados", "Habrá que volver a emparejar")
 	systray.AddSeparator()
@@ -44,7 +47,16 @@ func onReady(c *host.Controller, pair bool, logPath string) {
 		mStart.Check()
 	}
 
+	var (
+		devMu  sync.Mutex
+		device string
+	)
+	newUpdater(mUpdate, func() string { devMu.Lock(); defer devMu.Unlock(); return device })
+
 	c.OnStatus = func(s host.Status) {
+		devMu.Lock()
+		device = s.Device
+		devMu.Unlock()
 		switch {
 		case s.Device != "":
 			status.SetTitle("Conectado: " + s.Device)
@@ -142,14 +154,22 @@ func setAutostart(on bool) {
 
 var instanceMutex windows.Handle
 
-func singleInstance() bool {
+// singleInstance: con wait (recién actualizado) espera hasta 15 s a que la versión vieja suelte el mutex.
+func singleInstance(wait bool) bool {
 	name, _ := windows.UTF16PtrFromString(`Local\TinybookHost`)
-	h, err := windows.CreateMutex(nil, false, name)
-	if err == windows.ERROR_ALREADY_EXISTS {
-		return false
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		h, err := windows.CreateMutex(nil, false, name)
+		if err != windows.ERROR_ALREADY_EXISTS {
+			instanceMutex = h
+			return true
+		}
+		windows.CloseHandle(h)
+		if !wait || time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
-	instanceMutex = h
-	return true
 }
 
 // --- diálogos ---

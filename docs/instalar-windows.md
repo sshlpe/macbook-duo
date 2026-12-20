@@ -8,6 +8,8 @@
 
 Desde el ícono se puede: emparejar otro teléfono, desconectar, elegir si arranca con Windows (viene activado), abrir el registro y olvidar los teléfonos emparejados.
 
+**Actualizaciones:** Tinybook revisa una vez al día y pregunta antes de actualizar (nunca con el teléfono conectado). También se puede revisar desde el ícono → *Buscar actualizaciones*. Para que pueda reemplazarse solo, el .exe tiene que estar en una carpeta tuya, como `Documentos\Tinybook`, no en `Archivos de programa`.
+
 ## Si algo falla
 
 - **Mándame el registro:** ícono → *Abrir el registro (log)*. Está en `%AppData%\Tinybook\host.log`.
