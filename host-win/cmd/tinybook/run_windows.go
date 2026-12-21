@@ -34,12 +34,12 @@ func onReady(c *host.Controller, pair bool, logPath string) {
 	mPair := systray.AddMenuItem("Emparejar un teléfono…", "Muestra el código QR para escanear desde la app")
 	mDisc := systray.AddMenuItem("Desconectar", "Corta la sesión actual")
 	mDisc.Disable()
+	devices := newDeviceMenu(c)
 	systray.AddSeparator()
 	mStart := systray.AddMenuItemCheckbox("Abrir al iniciar Windows", "", autostartEnabled())
 	mServer := systray.AddMenuItem("Cambiar servidor…", c.Server.Host)
 	mUpdate := systray.AddMenuItem("Buscar actualizaciones", "")
 	mLog := systray.AddMenuItem("Abrir el registro (log)", "Para enviarlo si algo falla")
-	mForget := systray.AddMenuItem("Olvidar los teléfonos emparejados", "Habrá que volver a emparejar")
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("Salir", "")
 
@@ -64,6 +64,7 @@ func onReady(c *host.Controller, pair bool, logPath string) {
 		devMu.Lock()
 		device = s.Device
 		devMu.Unlock()
+		devices.update(c.Store.Devices(), s.DeviceID)
 		switch {
 		case s.Device != "":
 			status.SetTitle("Conectado: " + s.Device)
@@ -105,10 +106,6 @@ func onReady(c *host.Controller, pair bool, logPath string) {
 				go changeServer(c)
 			case <-mLog.ClickedCh:
 				_ = exec.Command("notepad.exe", logPath).Start()
-			case <-mForget.ClickedCh:
-				if confirm("¿Olvidar todos los teléfonos emparejados? Habrá que volver a escanear el código en cada uno.") {
-					c.ForgetDevices()
-				}
 			case <-mQuit.ClickedCh:
 				systray.Quit()
 				return

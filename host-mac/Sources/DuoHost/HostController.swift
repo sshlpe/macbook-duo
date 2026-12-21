@@ -185,7 +185,7 @@ final class HostController: NSObject, NSMenuDelegate {
     private func sessionChanged(_ state: Session.State) {
         switch state {
         case .authenticated(let name):
-            if pairingCode?.used == true { pairingWindow?.close() }
+            if pairingCode?.used == true { pairingWindow?.finish(device: name) }
             startCapture()
             notify("\(name) se conectó a este Mac")
         case .closed:
@@ -537,6 +537,7 @@ final class HostController: NSObject, NSMenuDelegate {
         if let s = updater.status { menu.addItem(disabled(s)) }
         else if let r = updater.available { menu.addItem(item("Actualizar a la versión \(r.version)…", #selector(installUpdate))) }
         else { menu.addItem(item("Buscar actualizaciones…", #selector(checkUpdates))) }
+        if duoLogFile != nil { menu.addItem(item("Abrir el registro (log)", #selector(openLog))) }
         menu.addItem(disabled("Tinybook \(updater.current)"))
         menu.addItem(.separator())
         menu.addItem(item("Salir de Tinybook", #selector(quit)))
@@ -589,12 +590,9 @@ final class HostController: NSObject, NSMenuDelegate {
 
     @objc private func pair() {
         pairingWindow?.close()
-        let code = PairingCode()
-        pairingCode = code
-        let link = PairingWindow.link(server: server, identity: store.identity, code: code, hostName: hostName)
-        // Solo en pruebas automáticas (DUO_STORE_DIR): el enlace lleva roomSecret y nunca va al log en uso normal.
-        if ProcessInfo.processInfo.environment["DUO_STORE_DIR"] != nil { duoLog("enlace de pairing (dev): \(link.absoluteString)") }
+        let (link, code) = newPairingCode()
         let w = PairingWindow(link: link, code: code)
+        w.onRenew = { [weak self] in self?.newPairingCode() }
         w.onClose = { [weak self, weak w] in
             guard let self, self.pairingWindow === w else { return }
             self.pairingCode = nil // cerrar la ventana invalida el código
@@ -604,10 +602,20 @@ final class HostController: NSObject, NSMenuDelegate {
         w.show()
     }
 
+    /// Reemplaza el código de emparejamiento: el anterior deja de valer.
+    private func newPairingCode() -> (URL, PairingCode) {
+        let code = PairingCode()
+        pairingCode = code
+        let link = PairingWindow.link(server: server, identity: store.identity, code: code, hostName: hostName)
+        // Solo en pruebas automáticas (DUO_STORE_DIR): el enlace lleva roomSecret y nunca va al log en uso normal.
+        if ProcessInfo.processInfo.environment["DUO_STORE_DIR"] != nil { duoLog("enlace de pairing (dev): \(link.absoluteString)") }
+        return (link, code)
+    }
+
     @objc private func revoke(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         store.revoke(id)
-        session?.close("dispositivo revocado")
+        if session?.deviceId == id { session?.close("dispositivo revocado") }
     }
 
     @objc private func regenerate() {
@@ -636,6 +644,10 @@ final class HostController: NSObject, NSMenuDelegate {
 
     @objc private func openAXSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+
+    @objc private func openLog() {
+        if let f = duoLogFile { NSWorkspace.shared.open(f) }
     }
 
     /// La página de descargas del servidor, con el código de invitación en el fragmento (no llega al servidor) si este

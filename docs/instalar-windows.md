@@ -9,7 +9,7 @@
 5. **En el teléfono:** abre la app web en la misma URL del servidor, instálala en la pantalla de inicio y, **desde la app instalada**, escanea el QR (o copia el enlace que está debajo del QR). El código vence en 2 minutos; si vence, pide uno nuevo desde el ícono.
 6. Listo: el ícono de Tinybook (dos paneles) queda en la bandeja, junto al reloj. **Gris** significa que está listo, **naranja** que hay un teléfono conectado y **rojo** que no hay conexión con el servidor.
 
-Desde el ícono se puede: emparejar otro teléfono, desconectar, cambiar el servidor (hay que volver a emparejar los teléfonos), elegir si arranca con Windows (viene activado), abrir el registro y olvidar los teléfonos emparejados.
+Desde el ícono se puede: emparejar otro teléfono, desconectar, cambiar el servidor (hay que volver a emparejar los teléfonos), elegir si arranca con Windows (viene activado), abrir el registro y, en *Dispositivos*, ver los teléfonos emparejados con su última conexión y olvidar uno o todos.
 
 **Actualizaciones:** Tinybook revisa una vez al día y pregunta antes de actualizar (nunca con el teléfono conectado). También se puede revisar desde el ícono → *Buscar actualizaciones*. Para que pueda reemplazarse solo, el .exe tiene que estar en una carpeta tuya, como `Documentos\Tinybook`, no en `Archivos de programa`.
 

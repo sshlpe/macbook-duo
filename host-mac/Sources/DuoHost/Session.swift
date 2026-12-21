@@ -50,7 +50,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     private var videoChannel: RTCDataChannel?
     private var iceQueue: [RTCIceCandidate] = []
 
-    private var deviceId: String?
+    private(set) var deviceId: String?
     private var nonce: String?
     private var authTimer: Timer?
     private var injector: InputInjector?

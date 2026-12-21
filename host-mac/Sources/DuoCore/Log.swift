@@ -22,6 +22,9 @@ public func duoLogPeriodic(_ key: String, unusual: Bool, every: Double = 60, _ m
     if due { duoLog((unusual ? "⚠︎ " : "") + msg()) }
 }
 
+/// El archivo del registro (nil en desarrollo, sin bundle id).
+public var duoLogFile: URL? { LogFile.shared?.url }
+
 private enum PeriodicLog {
     static let lock = NSLock()
     nonisolated(unsafe) static var last: [String: Double] = [:]
@@ -32,7 +35,7 @@ final class LogFile {
     private let queue = DispatchQueue(label: "duo.log")
     private static let maxBytes = 5_000_000
     private static let keep = 4 // archivos viejos además de host.log
-    private let url: URL
+    let url: URL
     private static let fmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"; return f }()
 
     static func stamp() -> String { fmt.string(from: Date()) }

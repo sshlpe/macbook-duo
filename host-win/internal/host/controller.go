@@ -20,6 +20,8 @@ import (
 type Status struct {
 	Online bool   // conectado al Worker
 	Device string // teléfono conectado y autenticado ("" si no hay)
+	// DeviceID del conectado: dos teléfonos pueden llamarse igual.
+	DeviceID string
 }
 
 // signaler: la conexión con el Worker (en las pruebas, una falsa que conecta directo con el viewer).
@@ -115,6 +117,21 @@ func (c *Controller) ForgetDevices() {
 			c.session.Close("dispositivos olvidados")
 		}
 		logx.Printf("dispositivos olvidados")
+		c.publish()
+	})
+}
+
+// ForgetDevice revoca un solo teléfono. La sesión se corta solo si es la suya.
+func (c *Controller) ForgetDevice(id string) {
+	c.Loop.Post(func() {
+		if err := c.Store.Revoke(id); err != nil {
+			logx.Printf("olvidar dispositivo: %v", err)
+		}
+		if c.session != nil && c.session.deviceID == id {
+			c.session.Close("dispositivo olvidado")
+		}
+		logx.Printf("dispositivo olvidado")
+		c.publish()
 	})
 }
 
@@ -240,9 +257,9 @@ func (c *Controller) newSession() {
 			case StateClosed:
 				c.stopPipeline()
 				platform.KeepAwake(false)
-				c.status.Device = ""
+				c.status.Device, c.status.DeviceID = "", ""
 			case StateAuthenticated:
-				c.status.Device = ss.DeviceName
+				c.status.Device, c.status.DeviceID = ss.DeviceName, ss.deviceID
 				if c.page != nil {
 					c.page.Done(ss.DeviceName)
 				}
