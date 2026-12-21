@@ -1,7 +1,7 @@
 <script lang="ts">
   // /descargar: la página que se le manda a quien va a instalar Tinybook en su computador. Con el código de
-  // invitación en el fragmento (/descargar#invite=ABCD-EFGH-JKLM), arma el texto que la app pide la primera vez.
-  // El fragmento no viaja al servidor: el código no queda en ningún log ni en la página pública.
+  // invitación en el fragmento (/descargar#invite=ABCD-EFGH-JKLM), muestra las dos cosas que la app pide la primera
+  // vez, cada una para copiar en su campo. El fragmento no viaja al servidor: el código no queda en ningún log.
   import { onMount } from "svelte";
 
   type Platform = "windows" | "mac";
@@ -15,11 +15,10 @@
   const m = /^#invite=([A-Za-z0-9-]{4,64})$/.exec(location.hash);
   const invite = m ? m[1] : "";
   const origin = location.origin;
-  /** Lo que se pega en el primer campo de la app: la URL con el código adentro (la app separa las dos cosas). */
-  const config = invite ? `${origin}/#invite=${invite}` : origin;
 
   let info = $state<Info>({});
   let copied = $state<string | null>(null);
+  let infoOpen = $state(false);
 
   onMount(async () => {
     try { info = await (await fetch("/descargar/info")).json(); } catch {}
@@ -86,16 +85,27 @@
     <div class="step">
       <span class="n">3</span>
       <div>
-        <h2>Pega esto cuando te pida el servidor</h2>
+        <h2>Cuando la app lo pida, pega cada cosa en su campo</h2>
+        <p class="label">Servidor <span class="sub-label">· tu Worker o este</span></p>
         <div class="copy">
-          <code>{config}</code>
-          <button onclick={() => copy(config, "config")}>{copied === "config" ? "Copiado ✓" : "Copiar"}</button>
+          <code>{origin}</code>
+          <button onclick={() => copy(origin, "server")}>{copied === "server" ? "Copiado ✓" : "Copiar"}</button>
         </div>
-        {#if invite}
-          <p>Va en el primer campo, y el código de invitación se completa solo.</p>
-        {:else}
-          <p>Va en el primer campo. En el segundo, escribe el <b>código de invitación</b> que te dieron.</p>
+        <p class="label">
+          Código de invitación
+          <button class="info" aria-label="Qué es el código de invitación" aria-expanded={infoOpen}
+            onclick={() => (infoOpen = !infoOpen)}>i</button>
+        </p>
+        {#if infoOpen}
+          <p class="info-text">Autoriza a usar el Worker: se pide una sola vez, al registrar este computador. Es obligatorio en el Worker de Tinybook; en tu propio Worker, solo si le configuraste uno.</p>
         {/if}
+        {#if invite}
+          <div class="copy">
+            <code>{invite}</code>
+            <button onclick={() => copy(invite, "invite")}>{copied === "invite" ? "Copiado ✓" : "Copiar"}</button>
+          </div>
+        {/if}
+        <p>Se hace una sola vez.</p>
         {#if platform === "mac"}
           <p>Después, dale los permisos de <b>Grabación de pantalla</b> y <b>Accesibilidad</b> que pide.</p>
         {/if}
@@ -133,6 +143,13 @@
   .step { display: flex; gap: 14px; }
   .step + .step { margin-top: 22px; padding-top: 18px; border-top: 1px solid rgba(255, 255, 255, .08); }
   .step > div { flex: 1; min-width: 0; }
+  .label { color: var(--text-1); font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
+  .sub-label { color: var(--text-2); font-weight: 400; }
+  .info {
+    width: 18px; height: 18px; min-height: 0; padding: 0; margin-left: 4px; border-radius: 50%; vertical-align: 1px;
+    font: italic 600 12px/18px Georgia, serif; background: rgba(255, 255, 255, .14); color: var(--text-1);
+  }
+  .info-text { font-size: 13px; margin: 0 0 8px; }
   .n {
     flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
     background: var(--bg-3); font-weight: 700; font-size: 14px;
