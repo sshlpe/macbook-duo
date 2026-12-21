@@ -7,7 +7,7 @@
 3. La primera vez descarga el códec de video (openh264, ~1 MB, del sitio de Cisco) y **abre una página en el navegador que pide la URL del servidor y el código de invitación**: pega los que te pasaron (la URL termina en `workers.dev`) y dale *Guardar*. Se guardan y no se vuelven a pedir.
 4. Enseguida se abre **otra página con un código QR**.
 5. **En el teléfono:** abre la app web en la misma URL del servidor, instálala en la pantalla de inicio y, **desde la app instalada**, escanea el QR (o copia el enlace que está debajo del QR). El código vence en 2 minutos; si vence, pide uno nuevo desde el ícono.
-6. Listo: el ícono de Tinybook (dos paneles) queda en la bandeja, junto al reloj. **Gris** significa que está listo, **verde** que hay un teléfono conectado y **rojo** que no hay conexión con el servidor.
+6. Listo: el ícono de Tinybook (dos paneles) queda en la bandeja, junto al reloj. **Gris** significa que está listo, **naranja** que hay un teléfono conectado y **rojo** que no hay conexión con el servidor.
 
 Desde el ícono se puede: emparejar otro teléfono, desconectar, cambiar el servidor (hay que volver a emparejar los teléfonos), elegir si arranca con Windows (viene activado), abrir el registro y olvidar los teléfonos emparejados.
 

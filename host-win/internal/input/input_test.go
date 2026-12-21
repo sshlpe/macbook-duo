@@ -90,3 +90,39 @@ func TestTextEmojiAndEnter(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Teclado de Windows (raw): nada se traduce como atajo de Mac.
+func TestRawWindowsKeyboard(t *testing.T) {
+	raw := true
+	for _, c := range []struct {
+		name string
+		msgs []proto.Message
+		want string
+	}{
+		{"Ctrl+← salta una palabra", []proto.Message{proto.Shortcut{Keys: []string{"ctrl", "ArrowLeft"}, Raw: &raw}},
+			"key 1d true; key 4be true; key 4be false; key 1d false"},
+		{"Win+E", []proto.Message{proto.Shortcut{Keys: []string{"meta", "KeyE"}, Raw: &raw}},
+			"key 5be true; key 12 true; key 12 false; key 5be false"},
+		{"Win sola abre Inicio", []proto.Message{proto.Shortcut{Keys: []string{"MetaLeft"}, Raw: &raw}},
+			"key 5be true; key 5be false"},
+		{"Win+L bloquea", []proto.Message{proto.Shortcut{Keys: []string{"meta", "KeyL"}, Raw: &raw}}, "lock"},
+		{"Win mantenida y soltada por release.all", []proto.Message{
+			proto.Key{Code: "MetaLeft", Down: true, Raw: &raw}, proto.ReleaseAll{}},
+			"key 5be true; key 5be false"},
+		{"Alt+Tab", []proto.Message{
+			proto.Key{Code: "Tab", Down: true, Mods: []proto.KeyMods{"alt"}, Raw: &raw},
+			proto.Key{Code: "Tab", Down: false, Mods: []proto.KeyMods{"alt"}, Raw: &raw}},
+			"key 38 true; key f true; key f false; key 38 false"},
+		{"sin raw, ⌃← sigue siendo de Mac", []proto.Message{proto.Shortcut{Keys: []string{"ctrl", "ArrowLeft"}}},
+			"key 5be true; key 1d true; key 4be true; key 4be false; key 1d false; key 5be false"},
+	} {
+		f := &fake{}
+		in := New(f, Rect{0, 0, 100, 100}, 1)
+		for _, m := range c.msgs {
+			in.Handle(m)
+		}
+		if got := f.take(); got != c.want {
+			t.Errorf("%s: %s", c.name, got)
+		}
+	}
+}

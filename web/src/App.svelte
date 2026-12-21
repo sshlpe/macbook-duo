@@ -2,7 +2,7 @@
   import { BENCH } from "./lib/bench";
   import { onMount } from "svelte";
   import {
-    createPairing, listPairings, parsePairingLink, removePairing, requestPersistence, selectPairing, type Pairing,
+    createPairing, displayName, listPairings, parsePairingLink, removePairing, requestPersistence, savePairing, selectPairing, type Pairing,
   } from "./lib/pairing";
   import Setup from "./components/Setup.svelte";
   import Download from "./components/Download.svelte";
@@ -74,6 +74,12 @@
     return true;
   }
 
+  /** Nombre propio para un computador, solo en este teléfono (vacío: el original). */
+  async function rename(p: Pairing, name: string) {
+    await savePairing({ ...p, alias: name.trim() || undefined });
+    await refresh();
+  }
+
   /** Olvidar uno desde la lista (ya confirmado ahí). */
   async function forgetOne(p: Pairing) {
     await removePairing(p.macId);
@@ -118,7 +124,7 @@
 {:else if adding || computers.length === 0}
   <Setup onLink={adopt} {error} onCancel={computers.length ? () => { adding = false; error = ""; } : undefined} />
 {:else if pairing && locked}
-  <Lock offer={lockPref() === "unset"} auto={lockAuto} hostName={pairing.hostName} onUnlocked={() => open(pairing!)}
+  <Lock offer={lockPref() === "unset"} auto={lockAuto} hostName={displayName(pairing)} onUnlocked={() => open(pairing!)}
     onCancel={back}
     onRepair={async () => { disableLock(); localStorage.removeItem("lock"); await forget(); }} />
 {:else if pairing}
@@ -127,7 +133,7 @@
     <Viewer {pairing} onForget={forget} onBack={back} />
   {/key}
 {:else}
-  <Computers {computers} onChoose={choose} onForget={forgetOne} onAdd={() => { error = ""; adding = true; }} />
+  <Computers {computers} onChoose={choose} onForget={forgetOne} onRename={rename} onAdd={() => { error = ""; adding = true; }} />
 {/if}
 
 <style>

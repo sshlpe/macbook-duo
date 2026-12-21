@@ -1,25 +1,25 @@
 <script lang="ts">
-  // K3: paleta de comandos. Busca por nombre, atajo o palabra clave; tocar ejecuta el atajo en el Mac.
+  // K3: paleta de comandos. Busca por nombre, atajo o palabra clave; tocar ejecuta el atajo en el computador.
   import { onMount } from "svelte";
-  import { COMMANDS, type Command } from "../lib/keys";
+  import type { Command } from "../lib/keys";
   import Icon from "./Icon.svelte";
 
-  let { onRun, onClose }: { onRun: (c: Command) => void; onClose: () => void } = $props();
+  let { commands, onRun, onClose }: { commands: Command[]; onRun: (c: Command) => void; onClose: () => void } = $props();
   let q = $state("");
   let input = $state<HTMLInputElement>();
 
   const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
   const results = $derived.by(() => {
     const words = norm(q).split(/\s+/).filter(Boolean);
-    return COMMANDS.filter((c) => {
+    return commands.filter((c) => {
       const hay = norm(`${c.title} ${c.label} ${c.hint} ${c.tags ?? ""}`);
       return words.every((w) => hay.includes(w));
     });
   });
 
   /** Sin búsqueda, los más usados van arriba como botones grandes. */
-  const TOP = ["screenshot", "spotlight", "mission", "app-switch", "copy", "paste", "undo", "redo"];
-  const top = TOP.map((id) => COMMANDS.find((c) => c.id === id)!).filter(Boolean);
+  const TOP = ["screenshot", "start", "spotlight", "mission", "app-switch", "copy", "paste", "undo", "redo"];
+  const top = $derived(TOP.map((id) => commands.find((c) => c.id === id)!).filter(Boolean).slice(0, 8));
   onMount(() => { /* sin autofocus: abrir el teclado de iOS taparía la lista; se toca el buscador si se quiere */ });
   function run(c: Command) { onRun(c); onClose(); }
 </script>

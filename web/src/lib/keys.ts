@@ -1,7 +1,8 @@
 // Datos del teclado: layout Mac español ISO (K2), teclas especiales y la lista de la paleta de comandos (K3).
 import type { KeyMods } from "./protocol.gen";
 
-export type Mod = KeyMods; // "meta" | "shift" | "alt" | "ctrl" | "fn"
+/** Los del protocolo más "altgr", que es solo del teléfono: elige el tercer símbolo de la tecla (Windows). */
+export type Mod = KeyMods | "altgr";
 
 export interface KeyDef {
   code: string;          // KeyboardEvent.code (posición física)
@@ -69,6 +70,26 @@ export const ROWS: KeyDef[][] = [
   ],
 ];
 
+/** Símbolos con AltGr del teclado español de Windows (los demás de ⌥ son solo del Mac). */
+const ALTGR: Record<string, string> = {
+  Backquote: "\\", Digit1: "|", Digit2: "@", Digit3: "#", Digit4: "~", Digit5: "€", Digit6: "¬", KeyE: "€",
+  BracketLeft: "[", BracketRight: "]", Quote: "{", Backslash: "}",
+};
+
+/** Teclado "Español (España)" de Windows: las mismas teclas de texto; cambian los símbolos y la fila de abajo. */
+export const ROWS_WIN: KeyDef[][] = [
+  ...ROWS.slice(0, -1).map((row) => row.map((k) => (k.base ? { ...k, alt: ALTGR[k.code] } : k))),
+  [
+    { code: "ControlLeft", label: "Ctrl", mod: "ctrl", w: 1.3, small: true },
+    { code: "MetaLeft", label: "⊞", mod: "meta", w: 1.1 },
+    { code: "AltLeft", label: "Alt", mod: "alt", w: 1.1, small: true },
+    { code: "Space", label: "", base: " ", shift: " ", alt: " ", w: 5.2 },
+    { code: "AltRight", label: "AltGr", mod: "altgr", w: 1.3, small: true },
+    { code: "Delete", label: "Supr", w: 1.2, repeat: true, small: true },
+    ...ROWS[ROWS.length - 1].slice(-4),
+  ],
+];
+
 /** Teclas muertas del layout español: la siguiente vocal se compone (´ + e = é). */
 const DEAD: Record<string, Record<string, string>> = {
   "´": { a: "á", e: "é", i: "í", o: "ó", u: "ú", A: "Á", E: "É", I: "Í", O: "Ó", U: "Ú" },
@@ -108,7 +129,7 @@ export const COMMANDS: Command[] = [
   { id: "screenshot", title: "Capturar o grabar la pantalla (menú)", label: "Captura", icon: "camera", keys: ["meta", "shift", "Digit5"], hint: "⌘⇧5", tags: "screenshot grabar video" },
   { id: "screenshot-area", title: "Capturar una zona", label: "Zona", icon: "area", keys: ["meta", "shift", "Digit4"], hint: "⌘⇧4", tags: "screenshot recorte" },
   { id: "screenshot-full", title: "Capturar toda la pantalla", label: "Pantalla", icon: "monitor", keys: ["meta", "shift", "Digit3"], hint: "⌘⇧3", tags: "screenshot" },
-  { id: "spotlight", title: "Buscar en el Mac (Spotlight)", label: "Buscar", icon: "search", keys: ["meta", "Space"], hint: "⌘ Espacio", tags: "buscar abrir app" },
+  { id: "spotlight", title: "Buscar (Spotlight)", label: "Buscar", icon: "search", keys: ["meta", "Space"], hint: "⌘ Espacio", tags: "buscar abrir app" },
   { id: "app-switch", title: "Volver a la app anterior", label: "Cambiar app", icon: "switch", keys: ["meta", "Tab"], hint: "⌘⇥", tags: "apps alternar" },
   { id: "mission", title: "Ver todas las ventanas (Mission Control)", label: "Ventanas", icon: "grid", keys: ["ctrl", "ArrowUp"], hint: "⌃↑", tags: "ventanas escritorios" },
   { id: "expose", title: "Ventanas de esta app", label: "Ventanas app", icon: "windows", keys: ["ctrl", "ArrowDown"], hint: "⌃↓", tags: "app windows" },
@@ -140,6 +161,49 @@ export const COMMANDS: Command[] = [
   { id: "forward", title: "Adelante", label: "Adelante", icon: "right", keys: ["meta", "BracketRight"], hint: "⌘]", tags: "forward" },
 ];
 
+/** Lo mismo para el teclado de Windows: las teclas van tal cual (raw), sin pasar por la traducción del host. */
+export const COMMANDS_WIN: Command[] = [
+  { id: "start", title: "Menú Inicio", label: "Inicio", icon: "grid", keys: ["MetaLeft"], hint: "⊞", tags: "start buscar abrir app" },
+  { id: "spotlight", title: "Buscar en Windows", label: "Buscar", icon: "search", keys: ["meta", "KeyS"], hint: "⊞ S", tags: "buscar abrir app" },
+  { id: "screenshot", title: "Capturar una zona (Recortes)", label: "Captura", icon: "camera", keys: ["meta", "shift", "KeyS"], hint: "⊞ Mayús S", tags: "screenshot recorte" },
+  { id: "screenshot-full", title: "Capturar toda la pantalla (Imágenes)", label: "Pantalla", icon: "monitor", keys: ["meta", "PrintScreen"], hint: "⊞ ImprPant", tags: "screenshot" },
+  { id: "app-switch", title: "Volver a la app anterior", label: "Cambiar app", icon: "switch", keys: ["alt", "Tab"], hint: "Alt Tab", tags: "apps alternar" },
+  { id: "mission", title: "Vista de tareas", label: "Ventanas", icon: "windows", keys: ["meta", "Tab"], hint: "⊞ Tab", tags: "ventanas escritorios" },
+  { id: "show-desktop", title: "Mostrar el escritorio", label: "Escritorio", icon: "monitor", keys: ["meta", "KeyD"], hint: "⊞ D", tags: "desktop" },
+  { id: "desk-left", title: "Escritorio de la izquierda", label: "Escritorio ←", icon: "left", keys: ["ctrl", "meta", "ArrowLeft"], hint: "Ctrl ⊞ ←", tags: "virtual" },
+  { id: "desk-right", title: "Escritorio de la derecha", label: "Escritorio →", icon: "right", keys: ["ctrl", "meta", "ArrowRight"], hint: "Ctrl ⊞ →", tags: "virtual" },
+  { id: "explorer", title: "Explorador de archivos", label: "Archivos", icon: "window", keys: ["meta", "KeyE"], hint: "⊞ E", tags: "carpetas explorer" },
+  { id: "copy", title: "Copiar", label: "Copiar", icon: "copy", keys: ["ctrl", "KeyC"], hint: "Ctrl C", tags: "copy" },
+  { id: "paste", title: "Pegar", label: "Pegar", icon: "paste", keys: ["ctrl", "KeyV"], hint: "Ctrl V", tags: "paste" },
+  { id: "clipboard", title: "Historial del portapapeles", label: "Historial", icon: "paste", keys: ["meta", "KeyV"], hint: "⊞ V", tags: "copiar pegar" },
+  { id: "cut", title: "Cortar", label: "Cortar", icon: "cut", keys: ["ctrl", "KeyX"], hint: "Ctrl X", tags: "cut" },
+  { id: "undo", title: "Deshacer", label: "Deshacer", icon: "undo", keys: ["ctrl", "KeyZ"], hint: "Ctrl Z", tags: "undo" },
+  { id: "redo", title: "Rehacer", label: "Rehacer", icon: "redo", keys: ["ctrl", "KeyY"], hint: "Ctrl Y", tags: "redo" },
+  { id: "select-all", title: "Seleccionar todo", label: "Todo", icon: "all", keys: ["ctrl", "KeyA"], hint: "Ctrl A", tags: "all" },
+  { id: "find", title: "Buscar en la página o documento", label: "Buscar aquí", icon: "search", keys: ["ctrl", "KeyF"], hint: "Ctrl F", tags: "find" },
+  { id: "save", title: "Guardar", label: "Guardar", icon: "save", keys: ["ctrl", "KeyS"], hint: "Ctrl S", tags: "save" },
+  { id: "new-tab", title: "Pestaña nueva", label: "Pestaña", icon: "plus", keys: ["ctrl", "KeyT"], hint: "Ctrl T", tags: "tab" },
+  { id: "close", title: "Cerrar la pestaña", label: "Cerrar", icon: "close", keys: ["ctrl", "KeyW"], hint: "Ctrl W", tags: "close" },
+  { id: "reopen-tab", title: "Reabrir la pestaña cerrada", label: "Reabrir", icon: "reopen", keys: ["ctrl", "shift", "KeyT"], hint: "Ctrl Mayús T", tags: "tab" },
+  { id: "finder-new", title: "Ventana nueva", label: "Ventana", icon: "window", keys: ["ctrl", "KeyN"], hint: "Ctrl N", tags: "new" },
+  { id: "quit", title: "Cerrar la app", label: "Salir", icon: "power", keys: ["alt", "F4"], hint: "Alt F4", tags: "quit cerrar" },
+  { id: "minimize", title: "Minimizar la ventana", label: "Minimizar", icon: "minus", keys: ["meta", "ArrowDown"], hint: "⊞ ↓", tags: "minimize" },
+  { id: "maximize", title: "Maximizar la ventana", label: "Maximizar", icon: "expand", keys: ["meta", "ArrowUp"], hint: "⊞ ↑", tags: "maximize" },
+  { id: "snap-left", title: "Ventana a la mitad izquierda", label: "Mitad ←", icon: "left", keys: ["meta", "ArrowLeft"], hint: "⊞ ←", tags: "acoplar" },
+  { id: "snap-right", title: "Ventana a la mitad derecha", label: "Mitad →", icon: "right", keys: ["meta", "ArrowRight"], hint: "⊞ →", tags: "acoplar" },
+  { id: "fullscreen", title: "Pantalla completa (app)", label: "Completa", icon: "expand", keys: ["F11"], hint: "F11", tags: "fullscreen" },
+  { id: "refresh", title: "Recargar la página", label: "Recargar", icon: "refresh", keys: ["F5"], hint: "F5", tags: "reload" },
+  { id: "rename", title: "Cambiar nombre (archivos)", label: "Renombrar", icon: "window", keys: ["F2"], hint: "F2", tags: "rename" },
+  { id: "back", title: "Atrás", label: "Atrás", icon: "left", keys: ["alt", "ArrowLeft"], hint: "Alt ←", tags: "back" },
+  { id: "forward", title: "Adelante", label: "Adelante", icon: "right", keys: ["alt", "ArrowRight"], hint: "Alt →", tags: "forward" },
+  { id: "home", title: "Inicio de la línea", label: "Inicio línea", icon: "left", keys: ["Home"], hint: "Inicio", tags: "home" },
+  { id: "end", title: "Fin de la línea", label: "Fin línea", icon: "right", keys: ["End"], hint: "Fin", tags: "end" },
+  { id: "emoji", title: "Emojis y símbolos", label: "Emojis", icon: "smile", keys: ["meta", "Period"], hint: "⊞ .", tags: "emoji" },
+  { id: "prefs", title: "Configuración de Windows", label: "Configuración", icon: "gear", keys: ["meta", "KeyI"], hint: "⊞ I", tags: "ajustes" },
+  { id: "force-quit", title: "Administrador de tareas", label: "Tareas", icon: "alert", keys: ["ctrl", "shift", "Escape"], hint: "Ctrl Mayús Esc", tags: "colgada forzar" },
+  { id: "lock", title: "Bloquear la pantalla", label: "Bloquear", icon: "lock", keys: ["meta", "KeyL"], hint: "⊞ L", tags: "lock" },
+];
+
 /** Favoritos de la fila Mac (diseno.md § Detalles del teclado). */
 export const FAVORITES = ["screenshot", "copy", "paste", "undo", "spotlight"];
 
@@ -149,4 +213,12 @@ export const SWIPE3: Record<"left" | "right" | "up" | "down", string[]> = {
   right: ["ctrl", "ArrowLeft"],
   up: ["ctrl", "ArrowUp"],       // Mission Control
   down: ["ctrl", "ArrowDown"],   // Exposé
+};
+
+/** Los mismos gestos en Windows, como en un trackpad de precisión. */
+export const SWIPE3_WIN: typeof SWIPE3 = {
+  left: ["ctrl", "meta", "ArrowRight"],
+  right: ["ctrl", "meta", "ArrowLeft"],
+  up: ["meta", "Tab"],      // Vista de tareas
+  down: ["meta", "KeyD"],   // mostrar el escritorio
 };

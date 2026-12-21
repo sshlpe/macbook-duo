@@ -8,6 +8,8 @@
   --text-3: rgba(235, 235, 245, .36);
   --blue: #0a84ff;
   --green: #30d158;
+  /* Naranja de la app (el relieve de F y J): en uso, y lo que se quiere encontrar rápido. */
+  --accent: #d97757;
   --yellow: #ffd60a;
   --red: #ff453a;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;

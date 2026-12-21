@@ -24,8 +24,8 @@ func TestTrayIcon(t *testing.T) {
 			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
 			if c.A > 0 {
 				opaque++
-				if c.R != 0x2e || c.G != 0xb8 {
-					t.Fatalf("pixel (%d,%d) no es verde", x, y)
+				if c.R != 0xd9 || c.G != 0x77 {
+					t.Fatalf("pixel (%d,%d) no es naranja", x, y)
 				}
 			}
 		}

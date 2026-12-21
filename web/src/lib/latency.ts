@@ -42,7 +42,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function measureLatency(session: Session, src: FrameSource, displayPtWidth: number, mode: string,
   onProgress: (done: number, total: number) => void): Promise<LatencyResult> {
-  if (!src.width() || !displayPtWidth) throw new Error("Todavía no llega video del Mac");
+  if (!src.width() || !displayPtWidth) throw new Error("Todavía no llega video del computador");
 
   // Muestra del centro del cuadro marcador, en píxeles del video.
   const canvas = document.createElement("canvas");
@@ -78,7 +78,7 @@ export async function measureLatency(session: Session, src: FrameSource, display
   let lost = 0;
   try {
     session.latencyProbe(0, "start");
-    if (Number.isNaN(await seen(false))) throw new Error("No se vio el marcador en el video (¿pantalla del Mac bloqueada?)");
+    if (Number.isNaN(await seen(false))) throw new Error("No se vio el marcador en el video (¿pantalla bloqueada?)");
     for (let i = 1; i <= N; i++) {
       const t0 = performance.now();
       session.latencyProbe(i, "flip");

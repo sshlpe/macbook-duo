@@ -2,7 +2,7 @@
 /* eslint-disable */
 
 export const PROTOCOL_VERSION = 1;
-export const PROTOCOL_REVISION = 2;
+export const PROTOCOL_REVISION = 3;
 export const SIGNAL_HKDF_INFO = "duo-signal-v1";
 export const AUTH_CONTEXT = "duo-auth-v1";
 export const PAIR_CODE_TTL_S = 120;
@@ -391,6 +391,7 @@ export interface Key {
   code: string;
   down: boolean;
   mods: KeyMods[];
+  raw?: boolean;
 }
 
 export type TextInsertThen = "enter";
@@ -403,6 +404,7 @@ export interface TextInsert {
 export interface Shortcut {
   t: "shortcut";
   keys: string[];
+  raw?: boolean;
 }
 
 export interface SysKey {

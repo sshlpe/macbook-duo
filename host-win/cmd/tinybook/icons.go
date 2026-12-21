@@ -17,8 +17,8 @@ var trayMask []byte
 
 var (
 	iconIdle    = makeIcon(color.RGBA{0x9a, 0xa3, 0xad, 0xff})
-	iconActive  = makeIcon(color.RGBA{0x2e, 0xb8, 0x6b, 0xff})
-	iconOffline = makeIcon(color.RGBA{0xd9, 0x5c, 0x4a, 0xff})
+	iconActive  = makeIcon(color.RGBA{0xd9, 0x77, 0x57, 0xff}) // el naranja de la app: en uso
+	iconOffline = makeIcon(color.RGBA{0xe0, 0x1e, 0x2b, 0xff}) // rojo puro: que no se confunda con el naranja
 )
 
 func makeIcon(c color.RGBA) []byte {

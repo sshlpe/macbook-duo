@@ -3,7 +3,7 @@ import Foundation
 
 public enum Proto {
     public static let protocolVersion = 1
-    public static let protocolRevision = 2
+    public static let protocolRevision = 3
     public static let signalHkdfInfo = "duo-signal-v1"
     public static let authContext = "duo-auth-v1"
     public static let pairCodeTtlS = 120
@@ -721,10 +721,12 @@ public struct Key: Codable, Equatable, Sendable {
     public var code: String
     public var down: Bool
     public var mods: [KeyMods]
-    public init(code: String, down: Bool, mods: [KeyMods]) {
+    public var raw: Bool?
+    public init(code: String, down: Bool, mods: [KeyMods], raw: Bool? = nil) {
         self.code = code
         self.down = down
         self.mods = mods
+        self.raw = raw
     }
 }
 
@@ -747,8 +749,10 @@ public struct Shortcut: Codable, Equatable, Sendable {
     public static let type = "shortcut"
     public var t: String = "shortcut"
     public var keys: [String]
-    public init(keys: [String]) {
+    public var raw: Bool?
+    public init(keys: [String], raw: Bool? = nil) {
         self.keys = keys
+        self.raw = raw
     }
 }
 

@@ -2,18 +2,23 @@
 //
 // Modificadores con tres estados (diseno.md § Detalles del teclado):
 //   un toque = sticky (se aplica a la siguiente tecla) · doble toque = bloqueado · mantener = físico
+// Con `win` (teclado de Windows) los atajos llevan raw: el host no los traduce. Alt hace atajos y AltGr, símbolos;
+// en el Mac ⌥ hace los símbolos.
 // Texto: sin ⌘ ni ⌃ viaja como Unicode (independiente del layout del Mac); con ⌘ o ⌃, como tecla física.
 import { codeForChar, compose, NON_TEXT, type KeyDef, type Mod } from "./keys";
+import type { KeyMods } from "./protocol.gen";
 import type { Session } from "./session";
 import * as predict from "./predict";
 
 export type ModState = "off" | "sticky" | "locked" | "held";
-const MODS: Mod[] = ["meta", "shift", "alt", "ctrl", "fn"];
-const MOD_CODE: Record<Mod, string> = { meta: "MetaLeft", shift: "ShiftLeft", alt: "AltLeft", ctrl: "ControlLeft", fn: "Fn" };
+const MODS: Mod[] = ["meta", "shift", "alt", "ctrl", "fn", "altgr"];
+const MOD_CODE: Record<KeyMods, string> = { meta: "MetaLeft", shift: "ShiftLeft", alt: "AltLeft", ctrl: "ControlLeft", fn: "Fn" };
 const DOUBLE_TAP_MS = 350;
 
 export class Keyboard {
-  mods: Record<Mod, ModState> = { meta: "off", shift: "off", alt: "off", ctrl: "off", fn: "off" };
+  mods: Record<Mod, ModState> = { meta: "off", shift: "off", alt: "off", ctrl: "off", fn: "off", altgr: "off" };
+  /** Teclado de Windows (setWin). */
+  win = false;
   caps = false;
   /** Tecla muerta pendiente (´ ` ^ ¨ ~). */
   dead: string | null = null;
@@ -21,11 +26,27 @@ export class Keyboard {
   onChange: () => void = () => {};
 
   private lastModTap: Partial<Record<Mod, number>> = {};
-  private physicalHeld = new Set<Mod>();
+  private physicalHeld = new Set<KeyMods>();
 
   constructor(private session: Session) {}
 
-  active(): Mod[] { return MODS.filter((m) => this.mods[m] !== "off"); }
+  setWin(on: boolean) {
+    if (on === this.win) return;
+    this.releaseAll(); // con el modo anterior: lo apretado se suelta con la misma tecla
+    this.win = on;
+    this.changed();
+  }
+
+  /** Los que viajan al host (AltGr no: el símbolo va como texto). */
+  active(): KeyMods[] { return MODS.filter((m): m is KeyMods => m !== "altgr" && this.mods[m] !== "off"); }
+  /** Un modificador de atajo está activo: la tecla va como tecla física, no como texto. */
+  combo() { return this.has("meta") || this.has("ctrl") || (this.win && this.has("alt")); }
+  /** Se muestran y escriben los terceros símbolos (⌥ en el Mac, AltGr en Windows). */
+  symbols() { return this.has(this.win ? "altgr" : "alt"); }
+
+  private sendKey(code: string, down: boolean, mods: KeyMods[]) {
+    this.session.sendInput({ t: "key", code, down, mods, ...(this.win ? { raw: true } : {}) });
+  }
   has(m: Mod) { return this.mods[m] !== "off"; }
 
   // ---------- modificadores ----------
@@ -34,6 +55,13 @@ export class Keyboard {
   tapMod(m: Mod) {
     const now = performance.now();
     const s = this.mods[m];
+    // La tecla Windows sola: el primer toque la deja puesta para un atajo; el segundo abre Inicio.
+    if (this.win && m === "meta" && s === "sticky") {
+      this.mods[m] = "off";
+      this.shortcut(["MetaLeft"]);
+      this.changed();
+      return;
+    }
     if (s === "off") this.mods[m] = "sticky";
     else if (s === "sticky" && now - (this.lastModTap[m] ?? 0) < DOUBLE_TAP_MS) this.mods[m] = "locked";
     else this.mods[m] = "off";
@@ -43,13 +71,14 @@ export class Keyboard {
 
   /** Mantener un modificador: se presiona de verdad en el Mac (⌘⇥⇥⇥, ⌘ + clic). */
   holdMod(m: Mod, down: boolean) {
+    if (m === "altgr") { this.mods[m] = down ? "held" : "off"; this.changed(); return; }
     if (down) {
       this.mods[m] = "held";
       this.physicalHeld.add(m);
-      this.session.sendInput({ t: "key", code: MOD_CODE[m], down: true, mods: [] });
+      this.sendKey(MOD_CODE[m], true, []);
     } else if (this.physicalHeld.delete(m)) {
       this.mods[m] = "off";
-      this.session.sendInput({ t: "key", code: MOD_CODE[m], down: false, mods: [] });
+      this.sendKey(MOD_CODE[m], false, []);
     }
     this.changed();
   }
@@ -62,7 +91,7 @@ export class Keyboard {
   }
 
   releaseAll() {
-    for (const m of this.physicalHeld) this.session.sendInput({ t: "key", code: MOD_CODE[m], down: false, mods: [] });
+    for (const m of this.physicalHeld) this.sendKey(MOD_CODE[m], false, []);
     this.physicalHeld.clear();
     for (const m of MODS) this.mods[m] = "off";
     this.dead = null;
@@ -73,24 +102,24 @@ export class Keyboard {
 
   /** Tecla presionada (sin modificador propio). Devuelve false si no hizo nada. */
   press(k: KeyDef, down: boolean, repeat = false) {
-    const shortcut = this.has("meta") || this.has("ctrl");
+    const shortcut = this.combo();
     if (NON_TEXT.has(k.code) || shortcut || !k.base) {
       if (k.code === "CapsLock") { if (down && !repeat) { this.caps = !this.caps; this.changed(); } return; }
       if (down) this.cursorKey(k.code, shortcut);
-      this.session.sendInput({ t: "key", code: k.code, down, mods: this.active() });
+      this.sendKey(k.code, down, this.active());
       if (!down) this.consume();
       return;
     }
     // Teclas de texto: se envía el carácter al soltar la presión (o en cada repetición).
     if (!down && !repeat) return;
-    let ch = this.has("alt") ? k.alt || k.base : this.has("shift") !== (this.caps && /^[a-zñç]$/.test(k.base)) ? k.shift ?? k.base : k.base;
-    if (k.dead && !this.has("alt") && !repeat) {
+    let ch = this.symbols() ? k.alt || k.base : this.has("shift") !== (this.caps && /^[a-zñç]$/.test(k.base)) ? k.shift ?? k.base : k.base;
+    if (k.dead && !this.symbols() && !repeat) {
       if (this.dead) { this.text(this.dead + ch); this.dead = null; } else this.dead = ch;
       this.consume();
       this.changed();
       return;
     }
-    if (this.has("alt") && k.code === "Semicolon") { this.dead = "~"; this.consume(); this.changed(); return; }
+    if (!this.win && this.has("alt") && k.code === "Semicolon") { this.dead = "~"; this.consume(); this.changed(); return; }
     if (this.dead) { ch = compose(this.dead, ch); this.dead = null; this.changed(); }
     this.text(ch);
     this.consume();
@@ -114,15 +143,15 @@ export class Keyboard {
 
   /** Texto escrito con el teclado de iOS. Con ⌘ o ⌃ activos, cada carácter es un atajo (⌘C). */
   typed(text: string) {
-    if (this.has("meta") || this.has("ctrl")) {
+    if (this.combo()) {
       predict.endWord();
       for (const ch of text) {
         const code = codeForChar(ch);
         if (!code) continue;
         const mods = this.active();
         if (ch !== ch.toLowerCase() && !mods.includes("shift")) mods.push("shift");
-        this.session.sendInput({ t: "key", code, down: true, mods });
-        this.session.sendInput({ t: "key", code, down: false, mods });
+        this.sendKey(code, true, mods);
+        this.sendKey(code, false, mods);
       }
       this.consume();
       return;
@@ -133,10 +162,10 @@ export class Keyboard {
 
   /** Una tecla física suelta (⌫, ⏎, flechas, esc), con los modificadores activos. */
   tap(code: string) {
-    this.cursorKey(code, this.has("meta") || this.has("ctrl"));
+    this.cursorKey(code, this.combo());
     const mods = this.active();
-    this.session.sendInput({ t: "key", code, down: true, mods });
-    this.session.sendInput({ t: "key", code, down: false, mods });
+    this.sendKey(code, true, mods);
+    this.sendKey(code, false, mods);
     this.consume();
   }
 
@@ -146,9 +175,10 @@ export class Keyboard {
     else predict.endWord();
   }
 
-  shortcut(keys: string[]) {
+  /** `raw`: las teclas ya son de Windows (los gestos del trackpad lo son aunque el teclado sea el de Mac). */
+  shortcut(keys: string[], raw = this.win) {
     predict.endWord();
-    this.session.sendInput({ t: "shortcut", keys });
+    this.session.sendInput({ t: "shortcut", keys, ...(raw ? { raw: true } : {}) });
   }
 
   private text(t: string) {

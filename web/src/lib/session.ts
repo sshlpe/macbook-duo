@@ -157,7 +157,7 @@ export class Session {
       if (this.ws !== ws) return;
       this.ws = null;
       // 4001: otra pestaña o la PWA tomó el lugar de esta. No hay que pelear por la sala.
-      if (e.code === 4001) { this.setPhase({ kind: "error", message: "Se abrió otra sesión con este Mac." }); this.stopped = true; return; }
+      if (e.code === 4001) { this.setPhase({ kind: "error", message: "Se abrió otra sesión con este computador." }); this.stopped = true; return; }
       if (this.phase.kind !== "connected") this.scheduleRetry();
     };
   }
@@ -194,7 +194,7 @@ export class Session {
         if (msg.reason === "replaced") {
           this.stopped = true;
           this.closePeer();
-          this.setPhase({ kind: "error", message: "Se abrió otra sesión con este Mac." });
+          this.setPhase({ kind: "error", message: "Se abrió otra sesión con este computador." });
         }
         break;
     }
@@ -412,7 +412,7 @@ export class Session {
    */
   async sendFile(file: File, onProgress: (sent: number) => void): Promise<string> {
     const pc = this.pc;
-    if (!pc || this.phase.kind !== "connected") throw new Error("sin conexión con el Mac");
+    if (!pc || this.phase.kind !== "connected") throw new Error("sin conexión con el computador");
     const id = crypto.randomUUID();
     const ch = pc.createDataChannel(`file:${id}`, { ordered: true });
     ch.binaryType = "arraybuffer";

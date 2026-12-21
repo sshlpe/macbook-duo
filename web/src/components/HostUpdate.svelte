@@ -2,7 +2,11 @@
   // Aviso cuando la app del computador es anterior a esta (protocolo.md §5): el teléfono se actualiza solo con cada
   // deploy y el host no, así que al conectar se compara la revisión del protocolo. Si el host tiene menos, se le
   // ofrece actualizarse antes de usarlo; el permiso lo da este dispositivo, ya autenticado (host.update).
-  import { PROTOCOL_REVISION, type HostInfo, type HostUpdateState } from "../lib/protocol.gen";
+  import type { HostInfo, HostUpdateState } from "../lib/protocol.gen";
+
+  /** Revisión mínima para usar cada computador. Es por plataforma: lo que solo cambia en Windows (la 3, el teclado
+   *  de Windows) no obliga a actualizar los Mac. */
+  const MIN_REV = { mac: 2, windows: 3 };
 
   // Incompatible (revisión menor): hay que actualizar para seguir. Compatible pero con una versión más nueva
   // publicada: se ofrece y se puede dejar para después.
@@ -19,7 +23,7 @@
   } = $props();
 
   const failed = $derived(update?.state === "failed" || update?.state === "unsupported");
-  const outdated = $derived(known && (host === null || host.rev < PROTOCOL_REVISION));
+  const outdated = $derived(known && (host === null || host.rev < MIN_REV[host.platform]));
   const name = $derived(host === null ? "el computador" : host.platform === "windows" ? "el PC" : "el Mac");
   const appName = $derived(host?.platform === "windows" ? "Tinybook para Windows" : "Tinybook");
   const key = $derived(host ? `${host.platform}-${host.version}` : "legacy");

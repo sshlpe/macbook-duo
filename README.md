@@ -65,7 +65,7 @@ Sobre usar el servidor de otra persona: quien lo opera sirve la app del teléfon
 1. Baja `Tinybook.exe` del último release `win-v…` de [Releases](https://github.com/sshlpe/macbook-duo/releases) (o desde la página de descargas) y déjalo en una carpeta tuya, por ejemplo `Documentos\Tinybook`. No en *Archivos de programa*: desde ahí no se puede actualizar solo.
 2. Al abrirlo, si aparece *Windows protegió tu PC*: **Más información → Ejecutar de todas formas** (no está firmado con un certificado de pago).
 3. Se abre una página en el navegador que pide el servidor y el código de invitación. Después aparece el QR.
-4. El ícono queda en la bandeja: gris esperando, verde con el teléfono conectado, rojo sin servidor. Si algo falla, el registro está en `%AppData%\Tinybook\host.log`. Detalle en [docs/instalar-windows.md](docs/instalar-windows.md).
+4. El ícono queda en la bandeja: gris esperando, naranja con el teléfono conectado, rojo sin servidor. Si algo falla, el registro está en `%AppData%\Tinybook\host.log`. Detalle en [docs/instalar-windows.md](docs/instalar-windows.md).
 
 **2. App del teléfono y emparejar**
 

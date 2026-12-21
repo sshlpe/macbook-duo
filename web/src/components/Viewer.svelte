@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { Session, type Phase, type Stats } from "../lib/session";
-  import type { Pairing } from "../lib/pairing";
+  import { displayName, savePairing, type Pairing } from "../lib/pairing";
   import type { MacDisplay } from "../lib/protocol.gen";
   import { measureLatency, videoSource, type FrameSource, type LatencyResult } from "../lib/latency";
   import { DirectVideoPlayer, directVideoSupported } from "../lib/directvideo";
@@ -12,13 +12,13 @@
   import Cursor from "./Cursor.svelte";
   import MacKeyboard from "./MacKeyboard.svelte";
   import Icon from "./Icon.svelte";
-  import { endWord, forgetWord, PERSONAL_ACTIVE, personalWords, predictOn, resetCalibration, resetPersonal, setPredict } from "../lib/predict";
-  import { haptic, hapticOn, setHaptic, setMacPlayback, soundOn, setSound, tick } from "../lib/feedback";
+  import { endWord } from "../lib/predict";
+  import { haptic, hapticOn, setMacPlayback, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
   import HostUpdate from "./HostUpdate.svelte";
   import type { HostInfo, HostUpdateState } from "../lib/protocol.gen";
   import { Keyboard } from "../lib/keyboard";
-  import { SWIPE3, COMMANDS } from "../lib/keys";
+  import { COMMANDS, COMMANDS_WIN, SWIPE3, SWIPE3_WIN } from "../lib/keys";
   import { detectMode, foldPosition, hasPosture, onModeChange, type Mode } from "../lib/layout";
   import { local, rectOf, setRotation, stageTransform, type Rotation } from "../lib/coords";
 
@@ -47,7 +47,7 @@
   function frameSource(): FrameSource {
     if (!directOn) return videoSource(video!);
     const p = player;
-    if (!p) throw new Error("Todavía no llega video del Mac");
+    if (!p) throw new Error("Todavía no llega video del computador");
     return {
       width: () => p.width,
       image: () => canvasEl!,
@@ -66,6 +66,19 @@
   // Versión de la app del Mac (pair.ok) y su actualización a distancia (HostUpdate.svelte).
   let hostInfo = $state<HostInfo | null>(null);
   let hostKnown = $state(false);
+  /** El computador es un PC con Windows (de pair.ok, o lo que se guardó la última vez) y cómo se le dice en los textos. */
+  const isWin = $derived((hostInfo?.platform ?? pairing.platform) === "windows");
+  const kind = $derived(isWin ? "PC" : "Mac");
+  /** Teclado elegido para este PC. El de Windows necesita un host que entienda raw (revisión 3). */
+  let kbPref = $state(pairing.keyboard ?? "windows");
+  const rawOk = $derived(isWin && (hostInfo?.rev ?? 0) >= 3);
+  const winKb = $derived(rawOk && kbPref === "windows");
+  $effect(() => kb?.setWin(winKb));
+  function setKeyboard(k: "mac" | "windows") {
+    kbPref = k;
+    pairing.keyboard = k;
+    savePairing(pairing).catch(() => {});
+  }
   let hostUpd = $state<HostUpdateState | null>(null);
   let hostUpdateEl = $state<ReturnType<typeof HostUpdate>>();
   let session: Session;
@@ -196,16 +209,6 @@
   const kbH = $derived(landscape ? Math.max(28, Math.min(40, Math.round((lh - 60) * 0.42 / 5.2))) : undefined);
 
   function setDeck(d: Deck) { deck = d; }
-  let keySound = $state(soundOn);
-  let predict = $state(predictOn());
-  /** Lista de palabras aprendidas (Ajustes); null = cerrada. */
-  let myWords = $state<[string, number][] | null>(null);
-  let wipeArmed = $state(false); // "Olvidar todo" pide un segundo toque (sin diálogos del navegador)
-  $effect(() => setPredict(predict));
-  let keyHaptic = $state(hapticOn);
-  $effect(() => setHaptic(keyHaptic));
-  $effect(() => setSound(keySound));
-
   // El teclado de iOS achica la vista visible (visualViewport), no la ventana: la app se ajusta a eso.
   let vvH = $state(visualViewport?.height ?? innerHeight);
 
@@ -419,11 +422,12 @@
   onDestroy(() => session?.stop());
 
   // ---- fila de atajos sobre el teclado (reemplaza la barra "⌘ Atajos") ----
-  const SHORTCUTS: { id: string; label: string }[] = [
-    { id: "spotlight", label: "Buscar" }, { id: "mission", label: "Ventanas" }, { id: "app-switch", label: "Apps" },
+  const commands = $derived(winKb ? COMMANDS_WIN : COMMANDS);
+  const shortcutRow = $derived([
+    winKb ? { id: "start", label: "Inicio" } : { id: "spotlight", label: "Buscar" },
+    { id: "mission", label: "Ventanas" }, { id: "app-switch", label: "Apps" },
     { id: "undo", label: "Deshacer" }, { id: "redo", label: "Rehacer" },
-  ];
-  const shortcutRow = SHORTCUTS.map((s) => ({ ...s, cmd: COMMANDS.find((c) => c.id === s.id)! })).filter((s) => s.cmd);
+  ].map((s) => ({ ...s, cmd: commands.find((c) => c.id === s.id)! })));
   function runShortcut(keys: string[]) { tick(); haptic(); kb.shortcut(keys); }
 
   // ---- portapapeles (E5) ----
@@ -443,7 +447,7 @@
       const text = await navigator.clipboard.readText();
       if (!text) { clipMsg = "El portapapeles del iPhone no tiene texto"; return; }
       session.setClipboard(text, paste);
-      clipMsg = paste ? "Pegado en el Mac" : "Copiado en el Mac";
+      clipMsg = `${paste ? "Pegado" : "Copiado"} en el ${kind}`;
       if (paste) setTimeout(() => (clipOpen = false), 600);
     } catch { clipMsg = "iOS no dejó leer el portapapeles"; }
   }
@@ -498,7 +502,7 @@
         }));
         done += f.size;
       }
-      upload = { text: saved.length > 1 ? `${saved.length} archivos en Descargas del Mac` : `En Descargas del Mac: ${saved[0]}` };
+      upload = { text: saved.length > 1 ? `${saved.length} archivos en Descargas del ${kind}` : `En Descargas del ${kind}: ${saved[0]}` };
     } catch (e) {
       upload = { text: `No se pudo subir${saved.length ? ` (${saved.length} sí llegaron)` : ""}: ${(e as Error).message}`, error: true };
     }
@@ -618,7 +622,7 @@
   $effect(() => {
     if (phase.kind !== "connected" || !screenEl) return;
     const offs: (() => void)[] = [];
-    const swipe3 = (dir: keyof typeof SWIPE3) => kb.shortcut(SWIPE3[dir]);
+    const swipe3 = (dir: keyof typeof SWIPE3) => (rawOk ? kb.shortcut(SWIPE3_WIN[dir], true) : kb.shortcut(SWIPE3[dir]));
     offs.push(touchscreen(screenEl, pointer, { ...view, swipe3 }));
     if (padEl) offs.push(trackpad(padEl, pointer, { swipe3 })); // sin zoom: en el trackpad un pellizco se confundía con el scroll
     // Sin esto iOS puede seleccionar texto o abrir la lupa del sistema al mantener el dedo.
@@ -633,25 +637,25 @@
   function disconnect() { sheet = false; session.stop(); onBack?.(); }
   async function forget() { session.stop(); onForget(); }
 
-  const labels: Record<string, string> = {
+  const labels: Record<string, string> = $derived({
     idle: "Desconectado",
     signaling: "Conectando con el servidor…",
-    "waiting-host": "Esperando al Mac. ¿Está abierta la app Tinybook?",
-    negotiating: "Conectando con el Mac…",
+    "waiting-host": `Esperando al ${kind}. ¿Está abierta la app Tinybook?`,
+    negotiating: `Conectando con el ${kind}…`,
     authenticating: "Verificando este dispositivo…",
-  };
-  const denied: Record<string, string> = {
-    "bad-code": "El código de emparejamiento venció o ya se usó. Genera uno nuevo en el Mac.",
-    "unknown-device": "Este Mac ya no reconoce este dispositivo (¿lo revocaste?). Empareja de nuevo.",
+  });
+  const denied: Record<string, string> = $derived({
+    "bad-code": `El código de emparejamiento venció o ya se usó. Genera uno nuevo en el ${kind}.`,
+    "unknown-device": `Este ${kind} ya no reconoce este dispositivo (¿lo revocaste?). Empareja de nuevo.`,
     "bad-signature": "La firma de este dispositivo no es válida. Empareja de nuevo.",
     fingerprint: "La conexión no pasó la verificación de seguridad.",
-    version: "La app del Mac y la del teléfono no son de la misma versión. Actualiza ambas.",
-    timeout: "El Mac cortó porque la verificación tardó demasiado.",
-  };
+    version: `La app del ${kind} y la del teléfono no son de la misma versión. Actualiza ambas.`,
+    timeout: `El ${kind} cortó porque la verificación tardó demasiado.`,
+  });
   const connected = $derived(phase.kind === "connected");
   const MODE_NAMES: Record<Mode, string> = { laptop: "laptop", libro: "libro", tablet: "tablet", compacto: "compacto" };
   const message = $derived(
-    phase.kind === "denied" ? denied[phase.reason] ?? "El Mac rechazó la conexión."
+    phase.kind === "denied" ? denied[phase.reason] ?? `El ${kind} rechazó la conexión.`
     : phase.kind === "error" ? phase.message
     : labels[phase.kind] ?? "",
   );
@@ -697,7 +701,7 @@
       <div class="status">
         {#if phase.kind !== "denied" && phase.kind !== "error" && phase.kind !== "idle"}<div class="spinner"></div>{/if}
         <p>{message}</p>
-        <p class="host">{pairing.hostName}</p>
+        <p class="host">{displayName(pairing)}</p>
         {#if phase.kind === "denied" && (phase.reason === "unknown-device" || phase.reason === "bad-code" || phase.reason === "bad-signature")}
           <button class="primary" onclick={forget}>Emparejar de nuevo</button>
         {:else if phase.kind === "denied" || phase.kind === "error" || phase.kind === "idle"}
@@ -718,13 +722,13 @@
         {#each shortcutRow as s (s.id)}
           <button class="sk" onclick={() => runShortcut(s.cmd.keys)} aria-label={s.cmd.title}><Icon name={s.cmd.icon} size={14} /><span>{s.label}</span></button>
         {/each}
-        <button class="sk" onclick={() => { tick(); palette = true; }} aria-label="Todos los atajos"><span>⌘ Más</span></button>
+        <button class="sk" onclick={() => { tick(); palette = true; }} aria-label="Todos los atajos"><span>Más</span></button>
         <!-- En horizontal el trackpad va al lado de la pantalla: subir viene aquí. -->
         {#if padBeside}
           <button class="sk icon" class:new={clipNew} onclick={openClip} aria-label="Portapapeles"><Icon name="paste" size={15} /></button>
-          <button class="sk icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={15} /></button>
+          <button class="sk icon" onclick={pickFiles} aria-label="Subir archivos al {kind}"><Icon name="upload" size={15} /></button>
           <!-- Ajustes vive en la fila del trackpad, que en horizontal no se dibuja. -->
-          <button class="sk icon" onclick={() => { tick(); sheet = !sheet; }} aria-label="Ajustes"><Icon name="gear" size={15} /></button>
+          <button class="sk icon gear" onclick={() => { tick(); sheet = !sheet; }} aria-label="Ajustes"><Icon name="gear" size={15} /></button>
         {/if}
         {#if macDisplays.length > 1}
           <button class="sk icon" onclick={openPicker} aria-label="Cambiar de pantalla"><Icon name="monitor" size={15} /></button>
@@ -732,18 +736,18 @@
         <!-- Pantalla completa arriba, lejos de donde se sostiene el teléfono (abajo se tocaba sin querer). -->
         <button class="sk icon" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={15} /></button>
       </div>
-      <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={keyHaptic} /></div>
+      <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={hapticOn} /></div>
       {#if !padBeside}
         <div class="padrow">
           <div class="side">
-            <button class="round" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={20} /></button>
+            <button class="round" onclick={pickFiles} aria-label="Subir archivos al {kind}"><Icon name="upload" size={20} /></button>
             <span class="cap">Subir</span>
           </div>
           <div class="pad" bind:this={padEl}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>
           <div class="side">
             <button class="round" class:new={clipNew} onclick={openClip} aria-label="Portapapeles"><Icon name="paste" size={20} /></button>
             <span class="cap">Copiar</span>
-            <button class="round" onclick={() => { tick(); sheet = true; }} aria-label="Ajustes"><Icon name="gear" size={20} /></button>
+            <button class="round gear" onclick={() => { tick(); sheet = true; }} aria-label="Ajustes"><Icon name="gear" size={20} /></button>
             <span class="cap">Ajustes</span>
           </div>
         </div>
@@ -755,12 +759,12 @@
   {#if clipOpen}
     <div class="clip" role="dialog" aria-label="Portapapeles">
       <div class="clip-h">Portapapeles <button class="x" onclick={() => (clipOpen = false)} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
-      <div class="clip-l">Copiado en el Mac</div>
-      <div class="clip-t selectable" class:empty={!macClip}>{macClip || "Nada todavía: copia algo en el Mac (⌘C)."}</div>
+      <div class="clip-l">Copiado en el {kind}</div>
+      <div class="clip-t selectable" class:empty={!macClip}>{macClip || `Nada todavía: copia algo en el ${kind}.`}</div>
       <button class="wide" disabled={!macClip} onclick={copyToPhone}>Copiar al iPhone</button>
       <div class="clip-l">Desde el iPhone</div>
       <div class="clip-b">
-        <button class="wide" onclick={() => pasteToMac(true)}>Pegar en el Mac</button>
+        <button class="wide" onclick={() => pasteToMac(true)}>Pegar en el {kind}</button>
         <button class="wide alt" onclick={() => pasteToMac(false)}>Solo copiar</button>
       </div>
       {#if clipMsg}<div class="clip-m">{clipMsg}</div>{/if}
@@ -776,19 +780,19 @@
         {@const r = lat.result}
         {#if r.n}
           <div class="lat-big">{Math.round(r.totalP50)} ms <span>mediana · peor {Math.round(r.totalP90)} ms (p90)</span></div>
-          <div class="clip-l">Red (ida y vuelta): {Math.round(r.netP50)} ms · Mac + video + teléfono: {Math.round(r.totalP50 - r.netP50)} ms</div>
-          <div class="clip-l">{r.n} pruebas{r.lost ? `, ${r.lost} sin ver el cambio` : ""}. Quedó también en el log del Mac.</div>
+          <div class="clip-l">Red (ida y vuelta): {Math.round(r.netP50)} ms · {kind} + video + teléfono: {Math.round(r.totalP50 - r.netP50)} ms</div>
+          <div class="clip-l">{r.n} pruebas{r.lost ? `, ${r.lost} sin ver el cambio` : ""}. Quedó también en el log del {kind}.</div>
         {:else}
           <div class="clip-m">No se vio ningún cambio en {r.lost} pruebas.</div>
         {/if}
       {:else}
-        <div class="clip-l">Midiendo… {lat.done}/{lat.total}. Verás un cuadro parpadear arriba a la izquierda del Mac.</div>
+        <div class="clip-l">Midiendo… {lat.done}/{lat.total}. Verás un cuadro parpadear arriba a la izquierda del {kind}.</div>
       {/if}
     </div>
   {/if}
   {#if screenPicker}
-    <div class="clip picker" role="dialog" aria-label="Pantalla del Mac">
-      <div class="clip-h">Pantalla del Mac <button class="x" onclick={() => (screenPicker = false)} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
+    <div class="clip picker" role="dialog" aria-label="Pantalla del {kind}">
+      <div class="clip-h">Pantalla del {kind} <button class="x" onclick={() => (screenPicker = false)} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
       <!-- Tarjetas en el orden del escritorio, de izquierda a derecha. La imagen es fija: lo que mostraba
            cada monitor al abrir el selector. -->
       <div class="cards">
@@ -811,28 +815,6 @@
         : "Tal cual: se ve el monitor completo, con bordes si no tiene la forma del teléfono."}</div>
     </div>
   {/if}
-  {#if myWords}
-    <div class="words" role="dialog" aria-label="Palabras aprendidas">
-      <div class="clip-h">Palabras aprendidas ({myWords.length})
-        <button class="x" onclick={() => (myWords = null)} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
-      <p class="words-help">Se guardan solo en este teléfono. Cuentan desde {PERSONAL_ACTIVE} usos (las grises aún no influyen). Toca × para olvidar un error.</p>
-      <div class="words-list">
-        {#each myWords as [w, n] (w)}
-          <div class="w" class:idle={n < PERSONAL_ACTIVE}><span>{w}</span><span class="n">{n}</span>
-            <button class="x" onclick={() => { forgetWord(w); myWords = personalWords(); }} aria-label="Olvidar {w}"><Icon name="close" size={12} /></button></div>
-        {:else}
-          <div class="words-help">Todavía nada: se aprenden al escribir (cada palabra, cuando escribes la siguiente).</div>
-        {/each}
-      </div>
-      <div class="words-foot">
-        <button class="danger" onclick={() => {
-          if (!wipeArmed) { wipeArmed = true; setTimeout(() => (wipeArmed = false), 3000); return; }
-          resetCalibration(); resetPersonal(); myWords = personalWords(); wipeArmed = false; tick();
-        }}>{wipeArmed ? "Toca otra vez para borrar" : "Olvidar todo"}</button>
-        <button class="primary" onclick={() => (myWords = null)}>Cerrar</button>
-      </div>
-    </div>
-  {/if}
   <input type="file" multiple hidden bind:this={fileInput} onchange={(e) => sendFiles((e.currentTarget as HTMLInputElement).files)} />
   {#if upload && !topbar}
     <div class="upload" class:error={upload.error} role="status">
@@ -841,7 +823,7 @@
     </div>
   {/if}
   {#if palette}
-    <Palette onRun={(c) => kb.shortcut(c.keys)} onClose={() => (palette = false)} />
+    <Palette {commands} onRun={(c) => kb.shortcut(c.keys)} onClose={() => (palette = false)} />
   {/if}
 
   {#if topbar}
@@ -850,7 +832,7 @@
     <div class="topbar">
       <!-- El estado es información, no un botón más: texto como el título de una ventana, sin fondo. -->
       <button class="tb-status" class:ok={connected} onclick={() => { tick(); sheet = !sheet; }} aria-label="Ajustes y estado">
-        <span class="dot {connected ? quality : ''}"></span><span class="tb-name">{connected ? pairing.hostName : "Sin conexión"}</span>
+        <span class="dot {connected ? quality : ''}"></span><span class="tb-name">{connected ? displayName(pairing) : "Sin conexión"}</span>
         {#if connected && stats.rttMs != null}<span class="tb-rtt">{Math.round(stats.rttMs)} ms</span>{/if}
         <span class="tb-chev"><Icon name="right" size={11} /></span>
       </button>
@@ -863,55 +845,46 @@
       {:else if connected}
         <!-- Segmentado: muestra el modo actual sin ambigüedad, y tocar el activo no hace nada (el Mac no
              reacomoda ventanas por un toque sin querer). Con varios monitores, "Espejo" abre el selector. -->
-        <div class="tb-seg" role="group" aria-label="Forma de la pantalla del Mac">
+        <div class="tb-seg" role="group" aria-label="Forma de la pantalla del {kind}">
           <button class:on={displayPref === "virtual"} onclick={() => chooseMode("virtual")}>Medida</button>
           <button class:on={displayPref === "mirror"} onclick={() => chooseMode("mirror")}>Tal cual</button>
         </div>
         {#if macDisplays.length > 1}
-          <button class="tb-btn tb-mon" onclick={openPicker} aria-label="Elegir pantalla del Mac">
+          <button class="tb-btn tb-mon" onclick={openPicker} aria-label="Elegir pantalla del {kind}">
             <Icon name="monitor" size={14} /><span>{macDisplays.find((d) => d.id === activeMonitor)?.name ?? "Pantalla"}</span>
           </button>
         {/if}
         <!-- Subir ya está junto al trackpad; aquí solo cuando los controles de abajo están escondidos. -->
         {#if deck === "full" || padBeside}
-          <button class="tb-btn icon" onclick={pickFiles} aria-label="Subir archivos al Mac"><Icon name="upload" size={14} /></button>
+          <button class="tb-btn icon" onclick={pickFiles} aria-label="Subir archivos al {kind}"><Icon name="upload" size={14} /></button>
         {/if}
       {/if}
     </div>
   {:else if !padBeside}
     <!-- Con el trackpad al costado la pastilla quedaba encima de él (robaba toques): ahí Ajustes va en la fila de atajos. -->
     <button class="pill" class:ok={connected} onclick={() => (sheet = !sheet)} aria-label="Ajustes y estado">
-      <span class="dot"></span>{connected ? pairing.hostName : "Sin conexión"}
+      <span class="dot"></span>{connected ? displayName(pairing) : "Sin conexión"}
     </button>
   {/if}
 
   {#if sheet}
     <div class="sheet" class:under={topbar} role="dialog">
-      <h2>{pairing.hostName}</h2>
+      <h2>{displayName(pairing)}</h2>
 
-      <div class="seg-label">Sonido del Mac en el teléfono</div>
-      <div class="seg">
-        <button class:on={macSound} onclick={() => setMacSound(true)}>Sí</button>
-        <button class:on={!macSound} onclick={() => setMacSound(false)}>No</button>
-      </div>
-      <div class="seg-label">Sonido al tocar una tecla o hacer clic</div>
-      <div class="seg">
-        <button class:on={keySound} onclick={() => { keySound = true; tick(); }}>Sí</button>
-        <button class:on={!keySound} onclick={() => (keySound = false)}>No</button>
-      </div>
-      <div class="seg-label">Ayuda al escribir (puntería y teclas según la palabra)</div>
-      <div class="seg">
-        <button class:on={predict} onclick={() => (predict = true)}>Sí</button>
-        <button class:on={!predict} onclick={() => (predict = false)}>No</button>
-        <button onclick={() => (myWords = personalWords())}>Mis palabras</button>
-      </div>
-      <div class="seg-label">Vibración al tocar una tecla</div>
-      <div class="seg">
-        <button class:on={keyHaptic} onclick={() => { keyHaptic = true; haptic(); }}>Sí</button>
-        <button class:on={!keyHaptic} onclick={() => (keyHaptic = false)}>No</button>
-      </div>
-      <div class="seg-label">Diagnóstico</div>
-      <div class="seg"><button onclick={runLatency} disabled={!connected || !!(lat && !lat.result && !lat.error)}>Medir latencia</button></div>
+      {#if isWin}
+        <div class="seg-label">Teclado</div>
+        <div class="seg">
+          <button class:on={kbPref === "windows"} disabled={!rawOk} onclick={() => setKeyboard("windows")}>Windows</button>
+          <button class:on={kbPref === "mac"} disabled={!rawOk} onclick={() => setKeyboard("mac")}>Mac (⌘ es Ctrl)</button>
+        </div>
+      {:else}
+        <!-- El host de Windows todavía no manda sonido. -->
+        <div class="seg-label">Sonido del Mac en el teléfono</div>
+        <div class="seg">
+          <button class:on={macSound} onclick={() => setMacSound(true)}>Sí</button>
+          <button class:on={!macSound} onclick={() => setMacSound(false)}>No</button>
+        </div>
+      {/if}
       {#if directVideoSupported()}
         <div class="seg-label">Transporte de video</div>
         <div class="seg">
@@ -919,7 +892,7 @@
           <button class:on={directOn} onclick={() => setDirect(true)}>Directo</button>
         </div>
       {/if}
-      <div class="seg-label">Pantalla del Mac</div>
+      <div class="seg-label">Pantalla del {kind}</div>
       <div class="seg">
         {@render displayOptions()}
       </div>
@@ -929,7 +902,7 @@
             En el teléfono: {macDisplays.find((d) => d.id === activeMonitor)?.name ?? "—"} · Cambiar…</button>
         </div>
       {/if}
-      {#if displayPref === "virtual"}
+      {#if displayPref === "virtual" && !isWin}
         <div class="seg-label">Tamaño de la interfaz del Mac</div>
         <div class="seg">
           {#each [[0.65, "Más espacio"], [0.8, "Normal"], [0.9, "Grande"], [1, "Muy grande"]] as [v, name] (v)}
@@ -951,7 +924,7 @@
       <dl>
         <dt>Estado</dt><dd>{connected ? "Conectado" : message}</dd>
         {#if connected && hostKnown}
-          <dt>App del Mac</dt>
+          <dt>App del {kind}</dt>
           <dd>
             {hostInfo ? `Tinybook ${hostInfo.version} · protocolo rev ${hostInfo.rev}` : "versión anterior a la 0.2.0"}
             {#if hostUpd?.state === "available"}
@@ -977,9 +950,10 @@
           <dt>Video</dt><dd>{stats.width ? `${stats.width}×${stats.height} · ${Math.round(stats.fps ?? 0)} fps` : "—"}</dd>
           <dt>Bitrate</dt><dd>{stats.kbps != null ? `${(stats.kbps / 1000).toFixed(1)} Mbps` : "—"}</dd>
           <dt>Recepción</dt><dd>{stats.jitterMs != null ? `buffer ${Math.round(stats.jitterMs)} ms · decode ${(stats.decodeMs ?? 0).toFixed(1)} ms · ${stats.dropped ?? 0} descartados` : "—"}</dd>
-          <dt>Envío (Mac)</dt><dd>{stats.tx?.fps != null ? `${Math.round(stats.tx.fps)} fps · encode ${(stats.tx.encodeMs ?? 0).toFixed(1)} ms · ${stats.tx.limitedBy ?? "?"}` : "—"}</dd>
+          <dt>Envío ({kind})</dt><dd>{stats.tx?.fps != null ? `${Math.round(stats.tx.fps)} fps · encode ${(stats.tx.encodeMs ?? 0).toFixed(1)} ms · ${stats.tx.limitedBy ?? "?"}` : "—"}</dd>
         {/if}
       </dl>
+      <button class="wide" onclick={runLatency} disabled={!connected || !!(lat && !lat.result && !lat.error)}>Medir latencia</button>
       </details>
       <div class="actions">
         <!-- Olvidar el computador está en la lista (menú ⋯, con confirmación): aquí se tocaba queriendo solo salir. -->
@@ -1239,25 +1213,12 @@
   .sheet.under { top: calc(env(safe-area-inset-top) + 6px); left: calc(env(safe-area-inset-left) + 10px); right: auto; max-height: calc(100vh - env(safe-area-inset-top) - 16px); }
   .sheet h2 { font-size: 16px; margin: 0 0 10px; }
   .diag button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--blue); font: inherit; }
-  .words {
-    position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 8px; padding: 14px;
-    /* Dentro de la zona segura: con inset fijo la × quedaba bajo la barra de estado y no se podía salir. */
-    top: calc(env(safe-area-inset-top) + 8px); bottom: calc(env(safe-area-inset-bottom) + 8px);
-    left: calc(env(safe-area-inset-left) + 8px); right: calc(env(safe-area-inset-right) + 8px);
-    background: rgba(30, 30, 32, .96); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-radius: 16px;
-  }
+  /* Ajustes en el naranja de la app, con brillo: se encuentra sin leer. */
+  .kbar .sk.gear, .round.gear { color: var(--accent); }
+  .gear :global(svg) { filter: drop-shadow(0 0 5px var(--accent)); }
+  .diag .wide { width: 100%; font-size: 14px; }
   .lat-big { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .lat-big span { font-size: 13px; font-weight: 400; color: var(--text-2); }
-  .words-help { font-size: 12px; color: var(--text-3); margin: 0; }
-  .words-list { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px; align-content: start; }
-  .words .w { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; background: var(--bg-3); border-radius: 8px; font-size: 14px; }
-  .words .w span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .words .w.idle { color: var(--text-3); }
-  .words .n { font-size: 12px; color: #d97757; font-variant-numeric: tabular-nums; }
-  .words .x { padding: 4px; background: none; color: var(--text-2); }
-  .words-foot { display: flex; gap: 8px; }
-  .words-foot button { flex: 1; padding: 12px; font-size: 15px; }
-  .words-foot .danger { flex: 0 0 auto; background: var(--bg-3); }
   .seg-label { font-size: 12px; color: var(--text-3); margin: 10px 0 6px; }
   .seg { display: flex; background: var(--bg-3); border-radius: 10px; padding: 2px; }
   .seg { flex-wrap: wrap; } /* con varios monitores las opciones pasan a otra línea */

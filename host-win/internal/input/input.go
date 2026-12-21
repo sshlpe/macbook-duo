@@ -4,6 +4,7 @@
 // Decisiones de traducción:
 //   - ⌘ (meta) se vuelve Ctrl: la PWA y la memoria muscular son de Mac, y ⌘C/⌘V/⌘Z deben copiar/pegar/deshacer.
 //   - Los atajos de sistema del Mac (⌘⇥, ⌘⇧4, ⌃↑, ⌘Q…) tienen su equivalente en `shortcuts`.
+//   - Con raw (el teléfono muestra el teclado de Windows) no se traduce nada: Ctrl es Ctrl y meta es la tecla Windows.
 //   - Las teclas van por scancode (posición física, como KeyboardEvent.code); el texto, como Unicode, así ñ,
 //     tildes y emoji no dependen del layout del PC.
 package input
@@ -35,7 +36,7 @@ type Backend interface {
 	Wheel(vertical, horizontal int) // en unidades de WHEEL_DELTA/120
 	Key(k Key, down bool)
 	Unicode(units []uint16) // cada unidad UTF-16 como pulsación (abajo y arriba)
-	LockWorkstation()       // ⌃⌘Q: Win+L no se puede inyectar
+	LockWorkstation()       // ⌃⌘Q o Win+L: Win+L no se puede inyectar
 	CursorPos() (x, y int, ok bool)
 }
 
@@ -139,9 +140,9 @@ func (in *Injector) Handle(m proto.Message) {
 		for i, md := range m.Mods {
 			mods[i] = string(md)
 		}
-		in.key(m.Code, m.Down, mods)
+		in.key(m.Code, m.Down, mods, m.Raw != nil && *m.Raw)
 	case proto.Shortcut:
-		in.shortcut(m.Keys)
+		in.shortcut(m.Keys, m.Raw != nil && *m.Raw)
 	case proto.TextInsert:
 		in.text(m.Text, m.Then != nil && *m.Then == proto.TextInsertThenEnter)
 	case proto.ReleaseAll:
@@ -202,7 +203,10 @@ func (in *Injector) ReleaseAll() {
 // --- teclado ---
 
 // winMod: el modificador de Windows que corresponde a uno del protocolo ("" si no tiene).
-func winMod(m string) string {
+func winMod(m string, raw bool) string {
+	if raw && m == "meta" {
+		return "win"
+	}
 	switch m {
 	case "meta", "ctrl":
 		return "ctrl"
@@ -212,10 +216,10 @@ func winMod(m string) string {
 	return "" // fn
 }
 
-func (in *Injector) key(code string, down bool, mods []string) {
+func (in *Injector) key(code string, down bool, mods []string, raw bool) {
 	defer in.armWatchdog() // al final: así ve el modificador que se acaba de apretar
 	if m, ok := modifierCodes[code]; ok {
-		wm := winMod(m)
+		wm := winMod(m, raw)
 		if wm == "" {
 			return
 		}
@@ -249,7 +253,7 @@ func (in *Injector) key(code string, down bool, mods []string) {
 	}
 	// Un atajo de Mac con equivalente propio en Windows (⌘⇥ → Alt+Tab, ⌘Q → Alt+F4…).
 	if len(mods) > 0 {
-		if target, ok := shortcuts[comboKey(mods, code)]; ok {
+		if target, ok := translate(mods, code, raw); ok {
 			if _, repeating := in.translated[code]; !repeating {
 				in.translated[code] = true
 				in.tap(target)
@@ -266,7 +270,7 @@ func (in *Injector) key(code string, down bool, mods []string) {
 		var ex []string
 		seen := map[string]bool{}
 		for _, m := range mods {
-			wm := winMod(m)
+			wm := winMod(m, raw)
 			if wm == "" || in.mods[wm] || seen[wm] {
 				continue
 			}
@@ -280,19 +284,32 @@ func (in *Injector) key(code string, down bool, mods []string) {
 	in.b.Key(k, true) // repetido: autorepeat, como un teclado real
 }
 
-func (in *Injector) shortcut(keys []string) {
+// translate: el atajo de Windows que corresponde a uno de Mac. En raw no hay nada que traducir, salvo bloquear.
+func translate(mods []string, code string, raw bool) ([]string, bool) {
+	combo := comboKey(mods, code)
+	if raw {
+		if combo == "meta+KeyL" {
+			return []string{"lock"}, true
+		}
+		return nil, false
+	}
+	t, ok := shortcuts[combo]
+	return t, ok
+}
+
+func (in *Injector) shortcut(keys []string, raw bool) {
 	if len(keys) == 0 {
 		return
 	}
 	last := keys[len(keys)-1]
 	mods := keys[:len(keys)-1]
 	logx.Printf("atajo %s", strings.Join(keys, "+"))
-	if target, ok := shortcuts[comboKey(mods, last)]; ok {
+	if target, ok := translate(mods, last, raw); ok {
 		in.tap(target)
 		return
 	}
-	in.key(last, true, mods)
-	in.key(last, false, mods)
+	in.key(last, true, mods, raw)
+	in.key(last, false, mods, raw)
 }
 
 // tap ejecuta un atajo de Windows completo: modificadores abajo, tecla, todo arriba.

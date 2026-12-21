@@ -1,10 +1,10 @@
 <script lang="ts">
   import { haptic, hapticByTouch, tick } from "../lib/feedback";
   import { LETTER, loadWords, resolve, type KeyBox } from "../lib/predict";
-  // K2: teclado Mac español ISO dibujado en la web. Multitáctil: se puede mantener ⌘ con un dedo y tocar ⇥ con otro.
+  // K2: teclado español dibujado en la web, de Mac (ISO) o de Windows según kb.win. Multitáctil: se puede mantener ⌘ con un dedo y tocar ⇥ con otro.
   import { onDestroy } from "svelte";
   import { local, rectOf, stageSize } from "../lib/coords";
-  import { ROWS, type KeyDef } from "../lib/keys";
+  import { ROWS, ROWS_WIN, type KeyDef } from "../lib/keys";
   import type { Keyboard } from "../lib/keyboard";
 
   /** `vibrate`: interruptor invisible sobre cada tecla (ver feedback.ts: en iOS solo vibra un toque real). */
@@ -13,7 +13,7 @@
   /** Teclas con dos símbolos (5 y %): se muestran los dos, como en un teclado físico. */
   const dual = (k: KeyDef) => !!k.base && !!k.shift && k.shift !== k.base.toUpperCase() && k.base !== " ";
   /** Con ⌘ o ⌃ activos se manda la tecla física: se resalta el símbolo de abajo (el "5" de ⌘⇧5). */
-  const shiftLit = () => { void version; return kb.has("shift") && !kb.has("meta") && !kb.has("ctrl") && !kb.has("alt"); };
+  const shiftLit = () => { void version; return kb.has("shift") && !kb.combo() && !kb.symbols(); };
 
   const HOLD_MS = 320;      // mantener un modificador = presionarlo de verdad
   const REPEAT_DELAY = 420;
@@ -34,12 +34,12 @@
   const FLICK_PX = 20; // al escribir rápido el dedo resbala un poco: menos que esto no es deslizar
   const Y = (e: PointerEvent) => local(e.clientX, e.clientY).y;
   /** Teclas de texto con símbolo arriba (2 y ", o letra y mayúscula). Con ⌘/⌃ son atajos: sin deslizar. */
-  const flickable = (k: KeyDef) => !!k.base && !!k.shift && k.base !== " " && !k.dead && !kb.has("meta") && !kb.has("ctrl") && !kb.has("alt");
+  const flickable = (k: KeyDef) => !!k.base && !!k.shift && k.base !== " " && !k.dead && !kb.combo() && !kb.symbols();
 
   function label(k: KeyDef) {
     void version;
     if (k.label !== undefined) return k.label;
-    if (kb.has("alt") && k.alt) return k.alt;
+    if (kb.symbols() && k.alt) return k.alt;
     const upper = kb.has("shift") !== (kb.caps && /^[a-zñç]$/.test(k.base ?? ""));
     return upper ? k.shift ?? k.base : k.base;
   }
@@ -53,14 +53,14 @@
     const p = local(e.clientX, e.clientY);
     const boxes: KeyBox<{ k: KeyDef; el: HTMLElement }>[] = [];
     for (const el of (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(".key")) {
-      const r = Number(el.dataset.r), k = ROWS[r]?.[Number(el.dataset.c)];
+      const r = Number(el.dataset.r), k = rows[r]?.[Number(el.dataset.c)];
       if (!k) continue;
       const b = rectOf(el);
       boxes.push({ key: { k, el }, letter: !k.mod && k.base && LETTER.test(k.base) ? k.base : null, row: r, x: b.left, y: b.top, w: b.width, h: b.height });
     }
     // Letras apretadas que todavía no se escriben (se escriben al soltar): son parte de la palabra.
     const pending = [...timers.values()].filter((t) => t.flick && !t.flick.done && t.key.base && LETTER.test(t.key.base)).map((t) => t.key.base).join("");
-    const plain = !kb.has("meta") && !kb.has("ctrl") && !kb.has("alt");
+    const plain = !kb.combo() && !kb.symbols();
     const hit = resolve(boxes, p.x, p.y, pending, plain);
     if (hit) down(e, hit.key.k, hit.key.el);
   }
@@ -98,7 +98,7 @@
       }
     }
     else kb.press(k, true);
-    if (k.base && k.base !== " " && !kb.has("meta") && !kb.has("ctrl")) {
+    if (k.base && k.base !== " " && !kb.combo()) {
       const r = rectOf(el); // el escenario puede estar girado
       popup = { x: r.left + r.width / 2, y: r.top, text: label(k) ?? "" };
     }
@@ -164,7 +164,7 @@
   const modClass = (k: KeyDef) => { void version; return k.mod ? kb.mods[k.mod] : k.code === "CapsLock" && kb.caps ? "locked" : "off"; };
   // Sin fila de funciones (F1–F12): lo que aportaba son atajos, y están en la paleta. esc va en la fila de
   // atajos de arriba del teclado (Viewer).
-  const KEY_ROWS: KeyDef[][] = ROWS;
+  const rows: KeyDef[][] = $derived((void version, kb.win) ? ROWS_WIN : ROWS);
   const ARROW_DOWN = ROWS[ROWS.length - 1].find((k) => k.code === "ArrowDown")!;
   const isDown = (k: KeyDef) => Object.values(pressed).includes(k.code);
 </script>
@@ -176,18 +176,18 @@
     onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onclick={haptic}>
     {#if k.code === "Space"}
       <span class="space-label">Español</span>
-    {:else if dual(k) && !kb.has("alt")}
+    {:else if dual(k) && !kb.symbols()}
       <span class="dual"><span class="top" class:lit={shiftLit()}>{k.shift}</span><span class="bot" class:lit={!shiftLit()}>{k.base}</span></span>
     {:else}
       {label(k)}
     {/if}
-    {#if k.alt && kb.has("alt") === false && !k.mod && k.base && k.base.length === 1 && /[@#\\|[\]{}~]/.test(k.alt)}<sub>{k.alt}</sub>{/if}
+    {#if k.alt && kb.symbols() === false && !k.mod && k.base && k.base.length === 1 && /[@#\\|[\]{}~]/.test(k.alt)}<sub>{k.alt}</sub>{/if}
     {#if vibrate && hapticByTouch}<input class="hz" type="checkbox" switch tabindex="-1" aria-hidden="true" />{/if}
   </div>
 {/snippet}
 
-<div class="kb" class:fill style:--kh={keyH ? `${keyH}px` : null} role="group" aria-label="Teclado Mac" onpointerdown={resolveDown}>
-  {#each KEY_ROWS as row, i (i)}
+<div class="kb" class:fill style:--kh={keyH ? `${keyH}px` : null} role="group" aria-label={kb.win ? "Teclado Windows" : "Teclado Mac"} onpointerdown={resolveDown}>
+  {#each rows as row, i (i)}
     <div class="row">
       {#each row as k, j (k.code + j)}
         {#if k.code === "ArrowUp"}

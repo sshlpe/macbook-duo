@@ -24,9 +24,15 @@ export interface Pairing {
   pendingCode: string | null;
   /** Qué es el computador (de pair.ok.host). Sin él, un host anterior a la 0.2.0 (Mac). */
   platform?: "mac" | "windows";
+  /** Nombre puesto en este teléfono; sin él, se muestra hostName. */
+  alias?: string;
+  /** Teclado para un PC con Windows (sin él, el de Windows). */
+  keyboard?: "mac" | "windows";
   /** Última vez que se eligió (para ordenar la lista y abrir el último al arrancar). */
   usedAt?: number;
 }
+
+export const displayName = (p: Pairing) => p.alias || p.hostName;
 
 export function parsePairingLink(text: string): PairingLink | null {
   const m = text.trim().match(/#pair=([A-Za-z0-9_-]+)/);
@@ -51,7 +57,11 @@ function defaultDeviceName(): string {
 
 export async function createPairing(link: PairingLink, deviceName = defaultDeviceName()): Promise<Pairing> {
   const keys = await generateDeviceKey();
+  // Volver a emparejar el mismo computador conserva su nombre y su teclado.
+  const old = (await listPairings()).find((p) => p.macId === link.macId);
   const pairing: Pairing = {
+    alias: old?.alias,
+    keyboard: old?.keyboard,
     macId: link.macId,
     roomSecret: link.roomSecret,
     hostName: link.hostName,

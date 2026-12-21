@@ -463,7 +463,7 @@ final class HostController: NSObject, NSMenuDelegate {
     }
 
     /// La silueta del ícono de Tinybook (Resources/MenuIcon.png, de design/icon/generar.sh) como plantilla, para que
-    /// macOS la pinte según el tema; con un teléfono conectado va en verde. Sin el archivo (swift run) usa un símbolo.
+    /// macOS la pinte según el tema; con un teléfono conectado va en naranja, el color de acción de la app. Sin el archivo (swift run) usa un símbolo.
     private static let menuIcon: NSImage? = {
         guard let url = Bundle.main.url(forResource: "MenuIcon", withExtension: "png"), let img = NSImage(contentsOf: url) else {
             return NSImage(systemSymbolName: "laptopcomputer", accessibilityDescription: "Tinybook")
@@ -477,7 +477,7 @@ final class HostController: NSObject, NSMenuDelegate {
     private static let menuIconConnected: NSImage? = menuIcon.map { mask in
         let img = NSImage(size: mask.size, flipped: false) { rect in
             mask.draw(in: rect)
-            NSColor.systemGreen.set()
+            NSColor(srgbRed: 0xd9 / 255, green: 0x77 / 255, blue: 0x57 / 255, alpha: 1).set()
             rect.fill(using: .sourceIn)
             return true
         }

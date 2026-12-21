@@ -404,7 +404,8 @@
       "properties": {
         "code": { "type": "string" },
         "down": { "type": "boolean" },
-        "mods": { "type": "array", "items": { "enum": ["meta", "shift", "alt", "ctrl", "fn"] } }
+        "mods": { "type": "array", "items": { "enum": ["meta", "shift", "alt", "ctrl", "fn"] } },
+        "raw": { "type": "boolean", "description": "Windows (revisión 3): teclado de Windows, sin traducir atajos de Mac. ctrl es Ctrl, alt es Alt y meta es la tecla Windows." }
       },
       "required": ["code", "down", "mods"]
     },
@@ -417,7 +418,10 @@
     "shortcut": {
       "x-channel": "input",
       "type": "object",
-      "properties": { "keys": { "type": "array", "items": { "type": "string" } } },
+      "properties": {
+        "keys": { "type": "array", "items": { "type": "string" } },
+        "raw": { "type": "boolean", "description": "Como en key: las teclas ya son de Windows" }
+      },
       "required": ["keys"]
     },
     "sysKey": {

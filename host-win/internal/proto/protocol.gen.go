@@ -6,7 +6,7 @@ import "encoding/json"
 
 const (
 	ProtocolVersion = 1
-	ProtocolRevision = 2
+	ProtocolRevision = 3
 	SignalHkdfInfo = "duo-signal-v1"
 	AuthContext = "duo-auth-v1"
 	PairCodeTtlS = 120
@@ -846,6 +846,7 @@ type Key struct {
 	Code string `json:"code"`
 	Down bool `json:"down"`
 	Mods []KeyMods `json:"mods"`
+	Raw *bool `json:"raw,omitempty"`
 }
 
 func (Key) Type() string { return "key" }
@@ -881,6 +882,7 @@ func (m TextInsert) MarshalJSON() ([]byte, error) {
 
 type Shortcut struct {
 	Keys []string `json:"keys"`
+	Raw *bool `json:"raw,omitempty"`
 }
 
 func (Shortcut) Type() string { return "shortcut" }
