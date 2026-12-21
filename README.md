@@ -72,7 +72,7 @@ Sobre usar el servidor de otra persona: quien lo opera sirve la app del teléfon
 1. En el iPhone, abre la URL del servidor en **Safari** → Compartir → **Agregar a pantalla de inicio**, y ábrela desde ahí.
 2. En el computador: menú de Tinybook → **Emparejar un teléfono…** Muestra un código QR.
 3. En la app del teléfono, toca **Emparejar** y escanea el código desde la app (no con la Cámara: la app instalada no comparte datos con Safari). Después activa Face ID, que es obligatorio.
-4. Para otro computador: en la lista *Tus computadores*, **+ Agregar otro computador** y escanea su QR. Desde un computador conectado, Ajustes → *Cambiar de computador* vuelve a la lista.
+4. Para otro computador: en la lista *Tus computadores*, **+ Agregar otro computador** y escanea su QR. Desde un computador conectado, Ajustes → *Desconectar* vuelve a la lista. Para borrar uno: **⋯** a su derecha → *Olvidar*.
 
 En el iPhone Duo, los modos por postura (laptop, libro, tablet) usan dos APIs que Safari trae detrás de flags: Ajustes → Apps → Safari → Avanzado → Feature Flags → activa las de **Device Posture** y **Viewport Segments**. Sin ellas funciona en modo tablet.
 

@@ -28,8 +28,6 @@
     /** Volver a la lista de computadores (cierra la sesión). */
     onBack?: () => void;
   } = $props();
-  /** "PC" o "Mac", para los textos: de pair.ok mientras está conectado, o lo que se guardó la última vez. */
-  const kind = $derived((hostInfo?.platform ?? pairing.platform) === "windows" ? "PC" : "Mac");
 
   let phase = $state<Phase>({ kind: "idle" });
   let stats = $state<Stats>({});
@@ -631,7 +629,8 @@
   });
 
   function retry() { session.stop(); session.start(); }
-  function disconnect() { sheet = false; session.stop(); }
+  /** Desconectar es terminar con este computador: vuelve a la lista. */
+  function disconnect() { sheet = false; session.stop(); onBack?.(); }
   async function forget() { session.stop(); onForget(); }
 
   const labels: Record<string, string> = {
@@ -704,6 +703,8 @@
         {:else if phase.kind === "denied" || phase.kind === "error" || phase.kind === "idle"}
           <button class="primary" onclick={retry}>Reintentar</button>
         {/if}
+        <!-- También mientras espera: si el computador está apagado, la salida no puede depender de Ajustes. -->
+        {#if onBack}<button onclick={() => onBack?.()}>Tus computadores</button>{/if}
       </div>
     {/if}
   </div>
@@ -888,10 +889,6 @@
     <div class="sheet" class:under={topbar} role="dialog">
       <h2>{pairing.hostName}</h2>
 
-      {#if onBack}
-        <div class="seg"><button onclick={() => { sheet = false; onBack?.(); }}>‹ Cambiar de computador</button></div>
-      {/if}
-
       <div class="seg-label">Sonido del Mac en el teléfono</div>
       <div class="seg">
         <button class:on={macSound} onclick={() => setMacSound(true)}>Sí</button>
@@ -985,8 +982,9 @@
       </dl>
       </details>
       <div class="actions">
-        {#if connected}<button onclick={disconnect}>Desconectar</button>{:else}<button onclick={retry}>Reconectar</button>{/if}
-        <button class="danger" onclick={forget}>Olvidar este {kind}</button>
+        <!-- Olvidar el computador está en la lista (menú ⋯, con confirmación): aquí se tocaba queriendo solo salir. -->
+        {#if !connected}<button onclick={retry}>Reconectar</button>{/if}
+        <button onclick={disconnect}>Desconectar</button>
         <button onclick={() => (sheet = false)}>Cerrar</button>
       </div>
     </div>

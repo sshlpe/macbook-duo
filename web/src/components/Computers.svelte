@@ -5,13 +5,19 @@
   import { hostStatus, type HostStatus } from "../lib/presence";
   import type { Pairing } from "../lib/pairing";
 
-  let { computers, onChoose, onAdd }: {
+  let { computers, onChoose, onForget, onAdd }: {
     computers: Pairing[];
     onChoose: (p: Pairing) => void;
+    onForget: (p: Pairing) => void;
     onAdd: () => void;
   } = $props();
 
   let status = $state<Record<string, HostStatus>>({});
+  /** Computador con el menú ⋯ abierto (macId), y si ya se tocó Olvidar y falta confirmar. */
+  let menu = $state<string | null>(null);
+  let confirming = $state(false);
+  function toggleMenu(id: string) { menu = menu === id ? null : id; confirming = false; }
+
   let timer: ReturnType<typeof setInterval> | undefined;
 
   async function poll() {
@@ -43,14 +49,29 @@
     {#each computers as c (c.macId)}
       {@const st = status[c.macId]}
       <li>
+        <div class="line">
         <button class="row" onclick={() => onChoose(c)}>
           <span class="dot {st ?? 'checking'}"></span>
           <span class="txt">
             <span class="name">{c.hostName}</span>
             <span class="sub">{kind(c)} · {st ? LABEL[st] : "Revisando…"}</span>
           </span>
-          <span class="chev">›</span>
         </button>
+        <button class="more" onclick={() => toggleMenu(c.macId)} aria-label="Opciones de {c.hostName}" aria-expanded={menu === c.macId}>⋯</button>
+        </div>
+        {#if menu === c.macId}
+          <div class="menu">
+            {#if confirming}
+              <p>¿Olvidar <b>{c.hostName}</b>? Para volver a usarlo tendrás que escanear su código QR otra vez.</p>
+              <div class="confirm">
+                <button onclick={() => toggleMenu(c.macId)}>Cancelar</button>
+                <button class="danger" onclick={() => { menu = null; confirming = false; onForget(c); }}>Olvidar</button>
+              </div>
+            {:else}
+              <button class="danger" onclick={() => (confirming = true)}>Olvidar este {kind(c)}…</button>
+            {/if}
+          </div>
+        {/if}
       </li>
     {/each}
   </ul>
@@ -69,15 +90,22 @@
   h1 { font-size: 24px; font-weight: 700; margin: 10px 0 0; letter-spacing: -.02em; }
   ul { list-style: none; margin: 0; padding: 0; background: var(--bg-2); border-radius: 16px; overflow: hidden; }
   li + li { border-top: 1px solid rgba(255, 255, 255, .08); }
+  .line { display: flex; align-items: stretch; }
   .row {
-    width: 100%; display: flex; align-items: center; gap: 12px; text-align: left;
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left;
     background: none; border-radius: 0; padding: 14px 16px; font-weight: 400;
   }
   .row:active { background: var(--bg-3); }
   .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .name { font-weight: 600; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub { color: var(--text-2); font-size: 13.5px; }
-  .chev { color: var(--text-3); font-size: 22px; }
+  .more { flex: none; width: 56px; padding: 0; background: none; border-radius: 0; color: var(--text-2); font-size: 22px; }
+  .menu { padding: 4px 16px 14px; }
+  .menu > button { width: 100%; }
+  .menu p { margin: 0 0 12px; color: var(--text-2); font-size: 14px; line-height: 1.4; }
+  .confirm { display: flex; gap: 10px; }
+  .confirm button { flex: 1; }
+  .danger { color: var(--red); }
   .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); }
   .dot.online { background: var(--green); }
   .dot.busy { background: var(--yellow); }

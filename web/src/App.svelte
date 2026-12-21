@@ -74,6 +74,12 @@
     return true;
   }
 
+  /** Olvidar uno desde la lista (ya confirmado ahí). */
+  async function forgetOne(p: Pairing) {
+    await removePairing(p.macId);
+    await refresh();
+  }
+
   /** Olvida el computador elegido y vuelve a la lista (o a emparejar, si no queda ninguno). */
   async function forget() {
     if (pairing) await removePairing(pairing.macId);
@@ -121,7 +127,7 @@
     <Viewer {pairing} onForget={forget} onBack={back} />
   {/key}
 {:else}
-  <Computers {computers} onChoose={choose} onAdd={() => { error = ""; adding = true; }} />
+  <Computers {computers} onChoose={choose} onForget={forgetOne} onAdd={() => { error = ""; adding = true; }} />
 {/if}
 
 <style>
