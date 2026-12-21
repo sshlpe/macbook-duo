@@ -990,7 +990,7 @@
     </div>
   {/if}
   <HostUpdate bind:this={hostUpdateEl} host={hostInfo} known={hostKnown} update={hostUpd} {connected}
-    request={(a) => session.requestHostUpdate(a)} />
+    request={(a) => session.requestHostUpdate(a)} {onBack} />
 </div>
 
 <style>

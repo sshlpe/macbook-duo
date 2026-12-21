@@ -4,7 +4,9 @@
   // ofrece actualizarse antes de usarlo; el permiso lo da este dispositivo, ya autenticado (host.update).
   import { PROTOCOL_REVISION, type HostInfo, type HostUpdateState } from "../lib/protocol.gen";
 
-  let { host, known, update, connected, request }: {
+  // Incompatible (revisión menor): hay que actualizar para seguir. Compatible pero con una versión más nueva
+  // publicada: se ofrece y se puede dejar para después.
+  let { host, known, update, connected, request, onBack }: {
     /** De pair.ok. null: un host anterior a la revisión 2, que no dice quién es. */
     host: HostInfo | null;
     /** Ya llegó pair.ok al menos una vez (antes no se sabe nada del host). */
@@ -12,6 +14,8 @@
     update: HostUpdateState | null;
     connected: boolean;
     request: (action: "check" | "install") => void;
+    /** Volver a la lista de computadores (la salida del aviso obligatorio). */
+    onBack?: () => void;
   } = $props();
 
   const failed = $derived(update?.state === "failed" || update?.state === "unsupported");
@@ -27,10 +31,28 @@
   let updatingSince = 0;
   let done = $state<string | null>(null);
   let stuck = $state(false);
+  /** Versión del host al pedir la instalación: terminó cuando vuelve con otra. */
+  let from: string | null = null;
+  /** El último intento de instalar falló (con el protocolo al día, solo entonces se muestra el error). */
+  let installFailed = $state(false);
 
-  // Al conectar con un host desactualizado que sabe actualizarse, se busca la versión nueva sin preguntar.
+  // "Después": esa versión no se vuelve a ofrecer por un día.
+  const LATER_MS = 24 * 3600_000;
+  const laterKey = (v: string) => `hostUpdateLater:${host?.platform}-${v}`;
+  let postponed = $state<string | null>(null);
+  function later(v: string) { localStorage.setItem(laterKey(v), String(Date.now())); postponed = v; }
+  const isPostponed = (v: string) => postponed === v || Date.now() - Number(localStorage.getItem(laterKey(v)) ?? 0) < LATER_MS;
+  /** Versión nueva opcional (null: no hay, o se dejó para después). */
+  const optional = $derived(
+    !outdated && update?.state === "available" && update.version && !isPostponed(update.version) ? update.version : null,
+  );
+  /** Desde el teléfono no se puede actualizar: se deja usar igual, para no quedar fuera del computador. */
+  const cannotUpdate = $derived(!host?.canUpdate || failed || update?.state === "current");
+
+  // Al conectar se busca la versión nueva sin preguntar (una vez por conexión).
+  $effect(() => { if (!connected) checkedFor = null; });
   $effect(() => {
-    if (connected && outdated && host?.canUpdate && checkedFor !== key && !updating) {
+    if (connected && known && host?.canUpdate && checkedFor !== key && !updating) {
       checkedFor = key;
       request("check");
     }
@@ -38,10 +60,10 @@
 
   // Volvió después de actualizar.
   $effect(() => {
-    if (updating && connected && known && !outdated) {
+    if (updating && connected && host && host.version !== from) {
       updating = false;
       stuck = false;
-      done = host?.version ?? "";
+      done = host.version;
       setTimeout(() => (done = null), 5000);
     }
   });
@@ -54,12 +76,14 @@
   });
 
   // Si falla, se vuelve al aviso con el motivo (y Reintentar) en vez de seguir girando.
-  $effect(() => { if (updating && failed) updating = false; });
+  $effect(() => { if (updating && failed) { updating = false; installFailed = true; } });
 
   /** También desde Ajustes → Detalles de conexión (Viewer), aunque el host no esté desactualizado. */
   export function install() {
     updating = true;
     updatingSince = Date.now();
+    from = host?.version ?? null;
+    installFailed = false;
     stuck = false;
     request("install");
   }
@@ -67,10 +91,14 @@
   const visible = $derived(
     done !== null
     || (updating && !failed)
-    || (outdated && connected && dismissed !== key),
+    || (outdated && connected && dismissed !== key)
+    || (connected && (optional !== null || (installFailed && failed))),
   );
+  /** Obligatorio: tapa la pantalla, para que no se use el computador por detrás. */
+  const blocking = $derived(visible && done === null && !updating && outdated);
 </script>
 
+{#if blocking}<div class="veil"></div>{/if}
 {#if visible}
   <div class="host-update" role="dialog" aria-live="polite">
     {#if done !== null}
@@ -86,19 +114,31 @@
         {#if update?.state === "downloading"}Descargando {appName} {update.version}.
         {:else}La app se reinicia; la conexión vuelve sola en unos segundos.{/if}
       </p>
+    {:else if !outdated && failed}
+      <p>No se pudo actualizar {name}: {update?.message ?? "error desconocido"}.</p>
+      <div class="row">
+        <button onclick={() => { installFailed = false; request("check"); }}>Reintentar</button>
+        <button onclick={() => (installFailed = false)}>Cerrar</button>
+      </div>
+    {:else if !outdated && optional}
+      <p><strong>Hay una versión nueva para {name}: {optional}</strong><br />La sesión se corta unos segundos y vuelve sola.</p>
+      <div class="row">
+        <button class="primary" onclick={install}>Actualizar</button>
+        <button onclick={() => later(optional)}>Después</button>
+      </div>
     {:else}
-      <h2>{name[0].toUpperCase() + name.slice(1)} tiene una versión anterior</h2>
+      <h2>Debes actualizar {name}</h2>
       {#if host === null}
         <p>Esta app del teléfono es más nueva que la de {name}. Para que todo funcione, instala la versión nueva de Tinybook en {name}: desde su menú → <em>Buscar actualizaciones…</em>, o bajándola de github.com/sshlpe/macbook-duo/releases.</p>
       {:else if !host.canUpdate}
         <p>{appName} {host.version} es anterior a esta app y no se puede actualizar a distancia. Actualízalo en {name}.</p>
       {:else if update?.state === "checking" || update === null}
-        <p>{appName} {host.version} es anterior a esta app. Buscando la versión nueva…</p>
+        <p>{appName} {host.version} no es compatible con esta app del teléfono. Buscando la versión nueva…</p>
       {:else if update.state === "available"}
-        <p>Hay una versión nueva: {update.version} (tienes {host.version}). La sesión se corta unos segundos mientras se instala y vuelve sola.</p>
+        <p>La versión {host.version} no es compatible con esta app del teléfono. Instala la {update.version} para seguir: la sesión se corta unos segundos mientras se instala y vuelve sola.</p>
         <div class="row">
           <button class="primary" onclick={install}>Actualizar {name}</button>
-          <button onclick={() => (dismissed = key)}>Ahora no</button>
+          {#if onBack}<button onclick={onBack}>Tus computadores</button>{/if}
         </div>
       {:else if update.state === "current"}
         <p>{appName} {host.version} es la última versión publicada, pero esta app del teléfono es más nueva. Algunas funciones podrían no responder hasta que se publique la versión nueva.</p>
@@ -108,7 +148,8 @@
       {#if update?.state !== "available"}
         <div class="row">
           {#if host?.canUpdate && failed}<button onclick={() => request("check")}>Reintentar</button>{/if}
-          <button onclick={() => (dismissed = key)}>Usar igual</button>
+          {#if cannotUpdate}<button onclick={() => (dismissed = key)}>Usar igual</button>{/if}
+          {#if onBack}<button onclick={onBack}>Tus computadores</button>{/if}
         </div>
       {/if}
     {/if}
@@ -116,6 +157,7 @@
 {/if}
 
 <style>
+  .veil { position: absolute; inset: 0; z-index: 8; background: rgba(0, 0, 0, .6); touch-action: none; }
   .host-update {
     position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 56px); transform: translateX(-50%); z-index: 8;
     width: min(360px, calc(100vw - 24px)); padding: 16px; border-radius: 18px; text-align: center;
