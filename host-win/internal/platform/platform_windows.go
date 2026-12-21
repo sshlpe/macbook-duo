@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -340,6 +341,35 @@ func OpenURL(u string) error {
 		return err
 	}
 	return windows.ShellExecute(0, verb, file, nil, nil, windows.SW_SHOWNORMAL)
+}
+
+// OpenWindow muestra una página local en una ventana propia, sin barra de dirección ni pestañas: el modo app de
+// Edge, que viene con Windows 10 y 11 (o el de Chrome). Con un perfil aparte, para que no se mezcle con el
+// navegador de la persona ni le aparezcan sus extensiones. Sin ninguno de los dos, el navegador predeterminado.
+func OpenWindow(u string) error {
+	profile := filepath.Join(os.Getenv("LOCALAPPDATA"), "Tinybook", "ventana")
+	for _, app := range []string{`Microsoft\Edge\Application\msedge.exe`, `Google\Chrome\Application\chrome.exe`} {
+		for _, env := range []string{"ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"} {
+			dir := os.Getenv(env)
+			if dir == "" {
+				continue
+			}
+			exe := filepath.Join(dir, app)
+			if _, err := os.Stat(exe); err != nil {
+				continue
+			}
+			cmd := exec.Command(exe, AppWindowArgs(u, profile)...)
+			if err := cmd.Start(); err != nil {
+				logx.Printf("ventana: %s: %v", exe, err)
+				continue
+			}
+			go func() { _ = cmd.Wait() }()
+			logx.Printf("ventana: %s", filepath.Base(exe))
+			return nil
+		}
+	}
+	logx.Printf("ventana: sin Edge ni Chrome, se usa el navegador predeterminado")
+	return OpenURL(u)
 }
 
 // Notify: por ahora solo al log (el ícono de la bandeja cambia de color al conectar).

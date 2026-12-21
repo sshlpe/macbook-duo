@@ -117,7 +117,7 @@ func (c *Controller) ForgetDevices() {
 	})
 }
 
-// StartPairing genera un código nuevo y abre la página con el QR en el navegador del PC.
+// StartPairing genera un código nuevo y abre la ventana con el QR.
 func (c *Controller) StartPairing() {
 	c.Loop.Post(func() {
 		c.code = store.NewPairingCode()
@@ -134,8 +134,8 @@ func (c *Controller) StartPairing() {
 			logx.Printf("pairing: %v", err)
 			return
 		}
-		if err := platform.OpenURL(u); err != nil {
-			logx.Printf("pairing: no se pudo abrir el navegador: %v (abre a mano %s)", err, u)
+		if err := platform.OpenWindow(u); err != nil {
+			logx.Printf("pairing: no se pudo abrir la ventana: %v (abre a mano %s)", err, u)
 		}
 		logx.Printf("pairing: código nuevo, vence en %d s", proto.PairCodeTtlS)
 	})

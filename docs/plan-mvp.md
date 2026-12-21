@@ -163,7 +163,7 @@ La lista viva de lo que falta. Las secciones de abajo quedan como historia.
 - [x] **Escritura** en la lista de computadores (2026-12-21): ayuda al escribir y palabras, que no son de un computador. La lista va en orden de emparejamiento.
 - [ ] **"A la medida" en Windows:** necesita un driver de pantalla virtual. Mientras tanto, con un PC solo existe "tal cual" y el selector no se muestra.
 - [x] **Nombres propios** (2026-12-21). En ⋯ se le puede cambiar el nombre a cada uno.
-- [ ] **Windows, apariencia:** ícono incrustado en `Tinybook.exe`, y ventana propia (WebView2) para la configuración y el QR en vez del navegador.
+- [ ] **Windows, apariencia:** la configuración y el QR se ven en ventana propia (modo app de Edge; hecho el 2026-12-21, falta verlo en el PC). Falta el ícono incrustado en `Tinybook.exe`.
 - [ ] Pendientes chicos de antes: gestos de 3 y 4 dedos con los atajos reales del Mac, silenciar los parlantes del Mac mientras suena en el teléfono, bloquear el Mac al desconectar, sesión completa por TURN.
 
 ## Después del MVP (anotado el 2026-12-19, revisado el mismo día)

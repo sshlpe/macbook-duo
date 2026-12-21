@@ -22,7 +22,7 @@ make publish VERSION=0.2.0   # compila, firma y crea el release "win-v0.2.0" en 
 
 ## Servidor
 
-El .exe público no trae servidor: el repo es público y cualquiera que lo bajara usaría tu Worker (y su tope de TURN, que es por sala). La primera vez se abre una página local (127.0.0.1, ruta aleatoria, como la del QR) que pide la URL y el código de invitación. Comprueba que responda un servidor de Tinybook, valida el código con `POST /invite` y guarda los dos. El código viaja en `X-Duo-Invite` y solo cuenta en el primer registro de la sala (ver seguridad.md). *Cambiar servidor…* en el menú hace lo mismo y reinicia. El orden de precedencia es `-server` > `DUO_SERVER` > el guardado > el compilado.
+El .exe público no trae servidor: el repo es público y cualquiera que lo bajara usaría tu Worker (y su tope de TURN, que es por sala). La primera vez se abre una ventana con una página local (127.0.0.1, ruta aleatoria, como la del QR) que pide la URL y el código de invitación. Comprueba que responda un servidor de Tinybook, valida el código con `POST /invite` y guarda los dos. El código viaja en `X-Duo-Invite` y solo cuenta en el primer registro de la sala (ver seguridad.md). *Cambiar servidor…* en el menú hace lo mismo y reinicia. El orden de precedencia es `-server` > `DUO_SERVER` > el guardado > el compilado.
 
 ## Piezas
 
@@ -45,7 +45,7 @@ El .exe público no trae servidor: el repo es público y cualquiera que lo bajar
 - **Video directo por DataChannel** (el modo por defecto de la PWA): mismo formato de trozos y mismo control de tasa que `DirectVideo.swift`. La pista de WebRTC queda como respaldo, con bitrate fijo porque Pion no trae estimación de ancho de banda.
 - **Captura y encode desacoplados:** cada cuadro se convierte y queda pendiente, y se codifica cuando el canal tiene lugar. Con la red lenta se saltan cuadros intermedios, pero el último siempre sale.
 - **Sin pantalla virtual:** "A la medida" transmite el monitor principal escalado a los píxeles del teléfono. Una pantalla virtual de verdad necesitaría un driver IddCx firmado.
-- **Pairing en el navegador:** el QR se sirve en `127.0.0.1` con una ruta aleatoria y nunca se escribe a disco. Así no hace falta una ventana nativa.
+- **Ventanas (servidor y QR):** páginas servidas en `127.0.0.1` con una ruta aleatoria, que Edge muestra en modo app (`--app`, sin barra de dirección, con perfil propio en `%LocalAppData%\Tinybook\ventana`). Se cierran solas al terminar. Sin Edge ni Chrome se abren en el navegador predeterminado. Se prefirió a WebView2 porque no agrega COM ni dependencias. El QR nunca se escribe a disco.
 
 ## Probado
 

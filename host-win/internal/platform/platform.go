@@ -40,3 +40,9 @@ type Clipboard interface {
 
 // CursorShape devuelve la forma del cursor con los nombres que entiende la PWA (arrow, ibeam, hand…).
 type CursorShape func() string
+
+// AppWindowArgs: los argumentos de Edge o Chrome para abrir u como ventana de aplicación, con su propio perfil.
+func AppWindowArgs(u, profile string) []string {
+	return []string{"--app=" + u, "--user-data-dir=" + profile, "--window-size=480,760",
+		"--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-extensions"}
+}

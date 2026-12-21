@@ -75,10 +75,10 @@ func main() {
 	}
 	var server *url.URL
 	if raw == "" {
-		// Primera vez (el .exe público no trae servidor): se pide en el navegador. Va antes del candado de una
-		// sola instancia, para que si se cierra la pestaña y se vuelve a abrir el .exe, salga otra página.
-		logx.Printf("sin servidor configurado: se pide en el navegador")
-		choice, err := host.AskServer("", "", platform.OpenURL, 15*time.Minute)
+		// Primera vez (el .exe público no trae servidor): se pide en una ventana. Va antes del candado de una
+		// sola instancia, para que si se cierra la ventana y se vuelve a abrir el .exe, salga otra.
+		logx.Printf("sin servidor configurado: se pide en una ventana")
+		choice, err := host.AskServer("", "", platform.OpenWindow, 15*time.Minute)
 		if err != nil {
 			fatal("Tinybook necesita la URL de tu servidor para funcionar (%v). Vuelve a abrirlo para escribirla.", err)
 		}

@@ -214,7 +214,7 @@ func fatal(format string, args ...any) {
 func consoleLog() bool     { return false }
 func platformName() string { return "Windows" }
 
-// changeServer pide otra URL en el navegador, la guarda y reinicia Tinybook con ella. Los teléfonos ya
+// changeServer pide otra URL en una ventana, la guarda y reinicia Tinybook con ella. Los teléfonos ya
 // emparejados apuntan al servidor anterior: con otro servidor hay que volver a emparejarlos.
 var changingServer sync.Mutex
 
@@ -223,7 +223,7 @@ func changeServer(c *host.Controller) {
 		return
 	}
 	defer changingServer.Unlock()
-	choice, err := host.AskServer(c.Server.String(), c.Store.Invite(), platform.OpenURL, 15*time.Minute)
+	choice, err := host.AskServer(c.Server.String(), c.Store.Invite(), platform.OpenWindow, 15*time.Minute)
 	if err != nil {
 		logx.Printf("cambiar servidor: %v", err)
 		return

@@ -115,7 +115,7 @@ type ServerChoice struct {
 	Invite string
 }
 
-// AskServer muestra en el navegador una página para escribir la URL del Worker (y el código de invitación, si el
+// AskServer muestra en una ventana una página para escribir la URL del Worker (y el código de invitación, si el
 // servidor lo pide) y espera a que se guarde una válida (o a que pase timeout). Igual que el QR, la página vive
 // en 127.0.0.1 con una ruta aleatoria.
 func AskServer(current, currentInvite string, open func(string) error, timeout time.Duration) (*ServerChoice, error) {
@@ -130,7 +130,7 @@ func AskServer(current, currentInvite string, open func(string) error, timeout t
 		switch {
 		case r.URL.Path == "/"+token && r.Method == "GET":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_ = setupTmpl.Execute(w, map[string]string{"Current": current, "Invite": currentInvite})
+			_ = setupTmpl.Execute(w, map[string]any{"Current": current, "Invite": currentInvite, "Icon": iconURL})
 		case r.URL.Path == "/"+token+"/save" && r.Method == "POST":
 			var in struct{ URL, Invite string }
 			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in)
@@ -177,31 +177,27 @@ func AskServer(current, currentInvite string, open func(string) error, timeout t
 }
 
 var setupTmpl = template.Must(template.New("s").Parse(`<!doctype html>
-<html lang="es"><head><meta charset="utf-8"><title>Configurar Tinybook</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="es"><head><title>Tinybook</title>` + pageHead + `
 <style>
-  :root { color-scheme: light dark; font-family: system-ui, "Segoe UI", sans-serif; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: Canvas; color: CanvasText; }
-  main { max-width: 460px; padding: 32px; }
-  h1 { font-size: 20px; margin: 0 0 8px; }
-  p { line-height: 1.45; opacity: .8; }
-  input { width: 100%; box-sizing: border-box; font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #8888; background: transparent; color: inherit; }
-  button { margin-top: 12px; font: inherit; padding: 9px 16px; border-radius: 8px; border: 0; background: #d97757; color: #fff; cursor: pointer; }
-  button:disabled { opacity: .5; }
-  .err { color: #d95c4a; min-height: 1.4em; }
+  input { width: 100%; font: inherit; padding: 11px 13px; border-radius: 10px; border: 0; background: #1c1c1e; color: #fff; outline: none; user-select: text; }
+  input:focus { box-shadow: 0 0 0 2px #d97757; }
+  form { text-align: left; margin-top: 18px; }
   label { display: block; margin: 14px 0 6px; font-weight: 600; font-size: 14px; }
-  .opt { font-weight: 400; opacity: .6; }
+  .opt { font-weight: 400; color: #ebebf55c; }
+  .err { color: #ff6961; min-height: 1.45em; }
+  button { width: 100%; }
 </style></head>
 <body><main id="m">
-  <h1>¿Cuál es tu servidor de Tinybook?</h1>
-  <p>Pega la URL y el código de invitación que te pasaron. Se guardan en este PC y no se vuelven a pedir.</p>
+  <img class="logo" src="{{.Icon}}" alt="">
+  <h1>Conecta este PC</h1>
+  <p>Pega el servidor y el código de invitación que te pasaron. Se guardan en este PC.</p>
   <form id="f">
-    <label>URL del servidor</label>
+    <label for="u">Servidor</label>
     <input id="u" placeholder="https://…workers.dev" value="{{.Current}}" autofocus autocomplete="off" spellcheck="false">
-    <label>Código de invitación <span class="opt">(si te dieron uno)</span></label>
+    <label for="i">Código de invitación <span class="opt">(si te dieron uno)</span></label>
     <input id="i" placeholder="ABCD-EFGH-JKLM" value="{{.Invite}}" autocomplete="off" spellcheck="false" autocapitalize="characters">
     <p class="err" id="e"></p>
-    <button id="b">Guardar</button>
+    <button id="b" class="primary">Guardar</button>
   </form>
 </main>
 <script>
@@ -219,11 +215,7 @@ var setupTmpl = template.Must(template.New("s").Parse(`<!doctype html>
     b.disabled = true; b.textContent = "Comprobando…"; e.textContent = "";
     try {
       const r = await (await fetch(base + "/save", { method: "POST", body: JSON.stringify({ URL: document.getElementById("u").value, Invite: document.getElementById("i").value }) })).json();
-      if (r.ok) {
-        document.getElementById("m").innerHTML = "<h1>Listo ✓</h1><p>Tinybook quedó conectado a <b></b>. Ya puedes cerrar esta pestaña; si es la primera vez, se abre otra con el código para emparejar el teléfono.</p>";
-        document.querySelector("#m b").textContent = r.ok;
-        return;
-      }
+      if (r.ok) { finish("Listo", " es el servidor de este PC.", new URL(r.ok).host); return; }
       e.textContent = r.error;
     } catch { e.textContent = "Tinybook se cerró. Vuelve a abrirlo."; }
     b.disabled = false; b.textContent = "Guardar";

@@ -71,13 +71,15 @@ func NewInputBackend() input.Backend { return &logBackend{} }
 
 type logBackend struct{ x, y int }
 
-func (b *logBackend) MoveTo(x, y int)                  { b.x, b.y = x, y }
-func (b *logBackend) Button(bt proto.ButtonB, d bool)  { logx.Printf("[dev] botón %s %v", bt, d) }
-func (b *logBackend) Wheel(v, h int)                   {}
-func (b *logBackend) Key(k input.Key, d bool)          { logx.Printf("[dev] tecla %#x ext=%v %v", k.Scan, k.Ext, d) }
-func (b *logBackend) Unicode(u []uint16)               { logx.Printf("[dev] texto %d unidades", len(u)) }
-func (b *logBackend) LockWorkstation()                 { logx.Printf("[dev] bloquear") }
-func (b *logBackend) CursorPos() (int, int, bool)      { return b.x, b.y, true }
+func (b *logBackend) MoveTo(x, y int)                 { b.x, b.y = x, y }
+func (b *logBackend) Button(bt proto.ButtonB, d bool) { logx.Printf("[dev] botón %s %v", bt, d) }
+func (b *logBackend) Wheel(v, h int)                  {}
+func (b *logBackend) Key(k input.Key, d bool) {
+	logx.Printf("[dev] tecla %#x ext=%v %v", k.Scan, k.Ext, d)
+}
+func (b *logBackend) Unicode(u []uint16)          { logx.Printf("[dev] texto %d unidades", len(u)) }
+func (b *logBackend) LockWorkstation()            { logx.Printf("[dev] bloquear") }
+func (b *logBackend) CursorPos() (int, int, bool) { return b.x, b.y, true }
 
 // NewClipboard: en memoria.
 func NewClipboard() Clipboard { return &memClipboard{} }
@@ -122,6 +124,9 @@ func OpenURL(u string) error {
 	}
 	return nil
 }
+
+// OpenWindow: en desarrollo, como OpenURL.
+func OpenWindow(u string) error { return OpenURL(u) }
 
 // Notify: en desarrollo, al log.
 func Notify(title, body string) { logx.Printf("[aviso] %s: %s", title, body) }
