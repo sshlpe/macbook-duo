@@ -1,6 +1,6 @@
 # Seguridad
 
-El Mac Host **da control total del Mac** a quien conecte, así que la seguridad no es opcional. El diseño es en capas: si una falla, las demás siguen protegiendo.
+El Mac Host **da control total del Mac** a quien conecte, así que la seguridad no es opcional. El diseño es en capas, y la tabla dice qué capa frena cada amenaza y cuál no tiene ninguna.
 
 ## Modelo de amenazas
 
@@ -8,7 +8,8 @@ El Mac Host **da control total del Mac** a quien conecte, así que la seguridad 
 |---|---|
 | Un tercero encuentra la URL de la PWA o de `/signal` | No le sirve: para entrar a un Room necesita `macId` (128 bits aleatorios) más un token derivado de `roomSecret`, y aun así el Mac exige la firma de un dispositivo emparejado. En tu instancia, Access puede añadirse como capa extra. |
 | Se filtra `roomSecret` | Permite hacer ruido en la señalización, pero **no da control**: sigue faltando la clave privada del dispositivo. Se regenera desde el menú del Host, lo que obliga a re-escanear el QR. |
-| Se compromete la cuenta de Cloudflare o hay un bug en el Worker | **Pairing de dispositivo**: el Host solo acepta viewers cuya clave tiene registrada en su Keychain |
+| Un bug en el Worker, o alguien que lee o altera la señalización | **Pairing de dispositivo**: el Host solo acepta viewers cuya clave tiene registrada en su Keychain |
+| Alguien con control del Worker (la cuenta de Cloudflare, o quien opera el servidor) cambia la app del teléfono que este sirve | Ninguna capa técnica. La app del teléfono se carga desde el Worker, y la clave del dispositivo no se puede exportar, pero cualquier código servido desde ese mismo origen puede usarla para firmar. Una app modificada podría conectarse a los computadores emparejados y ver lo que se escribe en ella. Lo que protege aquí es la cuenta (2FA) y usar solo servidores de alguien de confianza. |
 | Alguien intercepta el tráfico | WebRTC cifra siempre (DTLS-SRTP), y la señalización va por WSS |
 | MITM en la señalización (por ejemplo, un Worker comprometido que cambia el SDP) | Se verifica el **fingerprint DTLS** dentro del handshake de pairing (ver abajo) |
 | Una sesión queda abierta y olvidada | Timeout por inactividad, indicador visible en la barra de menú y "Desconectar" con un click |
