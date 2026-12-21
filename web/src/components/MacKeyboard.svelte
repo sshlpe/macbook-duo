@@ -50,6 +50,14 @@
    * tecla más cercana; sin esto, escribir sin mirar perdía letras.
    */
   function resolveDown(e: PointerEvent) {
+    // Otro dedo mientras un modificador está apretado: es una combinación (⊞ E), aunque no haya pasado HOLD_MS.
+    // ⇧ no: al escribir rápido se pisa con la letra siguiente.
+    for (const t of timers.values()) {
+      if (!t.mod || t.held || t.key.mod === "shift") continue;
+      clearTimeout(t.hold);
+      t.held = true;
+      kb.holdMod(t.key.mod!, true);
+    }
     const p = local(e.clientX, e.clientY);
     const boxes: KeyBox<{ k: KeyDef; el: HTMLElement }>[] = [];
     for (const el of (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(".key")) {

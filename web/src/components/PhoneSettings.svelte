@@ -1,13 +1,13 @@
 <script lang="ts">
-  // Ajustes que son de este teléfono y no de un computador: cómo se escribe y qué responde al tocar. Por eso están
-  // en la lista de computadores y no en los ajustes de la sesión, donde parecían ser de cada uno.
+  // Ajustes de escritura: son de este teléfono y no de un computador. Por eso están en la lista de computadores y no
+  // en los ajustes de la sesión, donde parecían ser de cada uno. (Sonido y vibración sí están allá: se prueban usándolos.)
   import { forgetWord, PERSONAL_ACTIVE, personalWords, predictOn, resetCalibration, resetPersonal, setPredict } from "../lib/predict";
-  import { haptic, hapticOn, setHaptic, setSound, soundOn, tick } from "../lib/feedback";
+  import { tick } from "../lib/feedback";
   import Icon from "./Icon.svelte";
 
   let { onClose }: { onClose: () => void } = $props();
 
-  let keySound = $state(soundOn), keyHaptic = $state(hapticOn), predict = $state(predictOn());
+  let predict = $state(predictOn());
   /** Lista de palabras aprendidas; null = cerrada. */
   let words = $state<[string, number][] | null>(null);
   let wipeArmed = $state(false); // "Olvidar todo" pide un segundo toque (sin diálogos del navegador)
@@ -18,9 +18,9 @@
   <button class:on={!on} aria-pressed={!on} onclick={() => set(false)}>No</button>
 {/snippet}
 
-<div class="panel" role="dialog" aria-label={words ? "Mis palabras" : "Ajustes del teléfono"}>
+<div class="panel" role="dialog" aria-label={words ? "Mis palabras" : "Escritura"}>
   <div class="head">
-    <h2>{words ? `Mis palabras (${words.length})` : "Ajustes del teléfono"}</h2>
+    <h2>{words ? `Mis palabras (${words.length})` : "Escritura"}</h2>
     <button class="x" onclick={() => (words ? (words = null) : onClose())} aria-label="Cerrar"><Icon name="close" size={16} /></button>
   </div>
   {#if words}
@@ -42,10 +42,6 @@
     <div class="label">Ayuda al escribir (puntería y teclas según la palabra)</div>
     <div class="seg">{@render yesNo(predict, (v) => { predict = v; setPredict(v); })}</div>
     <button class="wide" onclick={() => (words = personalWords())}>Mis palabras</button>
-    <div class="label">Sonido al tocar una tecla o hacer clic</div>
-    <div class="seg">{@render yesNo(keySound, (v) => { keySound = v; setSound(v); if (v) tick(); })}</div>
-    <div class="label">Vibración al tocar una tecla</div>
-    <div class="seg">{@render yesNo(keyHaptic, (v) => { keyHaptic = v; setHaptic(v); if (v) haptic(); })}</div>
   {/if}
 </div>
 

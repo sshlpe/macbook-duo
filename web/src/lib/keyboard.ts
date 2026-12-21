@@ -55,11 +55,10 @@ export class Keyboard {
   tapMod(m: Mod) {
     const now = performance.now();
     const s = this.mods[m];
-    // La tecla Windows sola: el primer toque la deja puesta para un atajo; el segundo abre Inicio.
-    if (this.win && m === "meta" && s === "sticky") {
-      this.mods[m] = "off";
+    // La tecla Windows sola abre Inicio, como en un PC: no queda puesta. Para ⊞ E se mantiene y se toca E.
+    if (this.win && m === "meta") {
       this.shortcut(["MetaLeft"]);
-      this.changed();
+      this.consume();
       return;
     }
     if (s === "off") this.mods[m] = "sticky";

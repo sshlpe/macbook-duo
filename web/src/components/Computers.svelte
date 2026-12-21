@@ -94,7 +94,7 @@
   </ul>
 
   <button class="add" onclick={onAdd}>+ Agregar otro computador</button>
-  <button class="add settings" onclick={() => (settings = true)}><Icon name="gear" size={18} /> Ajustes del teléfono</button>
+  <button class="add settings" onclick={() => (settings = true)}><Icon name="keyboard" size={18} /> Escritura</button>
   <p class="hint">Para agregar uno, ábrelo en el computador: <b>{location.host}/descargar</b></p>
 </main>
 {#if settings}<PhoneSettings onClose={() => (settings = false)} />{/if}

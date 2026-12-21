@@ -13,7 +13,7 @@
   import MacKeyboard from "./MacKeyboard.svelte";
   import Icon from "./Icon.svelte";
   import { endWord } from "../lib/predict";
-  import { haptic, hapticOn, setMacPlayback, tick } from "../lib/feedback";
+  import { haptic, hapticOn, setHaptic, setMacPlayback, setSound, soundOn, tick } from "../lib/feedback";
   import Palette from "./Palette.svelte";
   import HostUpdate from "./HostUpdate.svelte";
   import type { HostInfo, HostUpdateState } from "../lib/protocol.gen";
@@ -105,6 +105,8 @@
   // Escala de la interfaz del Mac: puntos = píxeles del área / (2 × escala). 0.8 deja una densidad parecida a
   // la de una MacBook de 13" en el área de video del Duo abierto (~1250×710 pt).
   localStorage.removeItem("uiScale");
+  /** El modo que vale: en Windows no hay pantalla virtual (necesita un driver), así que siempre es "tal cual". */
+  const displayMode = $derived<DisplayPref>(isWin ? "mirror" : displayPref);
   let uiScale = $state(Number(localStorage.getItem("uiScale2")) || 0.8);
   /** Cerrado y en vertical, la interfaz se dibuja girada para usar el teléfono en horizontal. */
   let rotPref = $state<Rotation>((Number(localStorage.getItem("rot") ?? 90) as Rotation));
@@ -203,12 +205,14 @@
    *  de medir la pantalla: un ciclo, y el trackpad quedaba de otro ancho según el camino (girar con el
    *  teclado puesto, ponerlo después, venir de pantalla completa). En espejo la proporción es la del monitor
    *  real, que no depende del layout, y el trackpad toma lo que deja el video. */
-  const fitBeside = $derived(padBeside && displayPref === "mirror" && displayState != null);
+  const fitBeside = $derived(padBeside && displayMode === "mirror" && displayState != null);
   const padW = $derived(fitBeside ? null : Math.round(Math.max(150, Math.min(300, lw * 0.26))));
   /** En horizontal el teclado Mac va a su alto propio (más bajo que en vertical) y la pantalla toma el resto. */
   const kbH = $derived(landscape ? Math.max(28, Math.min(40, Math.round((lh - 60) * 0.42 / 5.2))) : undefined);
 
   function setDeck(d: Deck) { deck = d; }
+  let keySound = $state(soundOn), keyHaptic = $state(hapticOn);
+
   // El teclado de iOS achica la vista visible (visualViewport), no la ventana: la app se ajusta a eso.
   let vvH = $state(visualViewport?.height ?? innerHeight);
 
@@ -236,7 +240,7 @@
    *  ocupar todo el ancho (o todo el alto en libro), sin bordes negros; hasta el 62 % del escenario. En
    *  "a la medida" no: la pantalla virtual toma la forma del área, y depender de ella haría un ciclo. */
   const natural = $derived.by(() => {
-    if (displayPref !== "mirror" || !displayState || foldAt != null) return null;
+    if (displayMode !== "mirror" || !displayState || foldAt != null) return null;
     const a = displayState.w / displayState.h;
     return Math.min(lw / a, fullH * 0.62);
   });
@@ -521,7 +525,7 @@
     void lw; void lh; void rotation; void screenBasis;
     // Con un solo monitor no se manda: el Mac usa la principal.
     const target = macDisplays.length > 1 ? chosenMonitor?.id : undefined;
-    const req = { mode: displayPref, uiScale, target, connected: phase.kind === "connected" };
+    const req = { mode: displayMode, uiScale, target, connected: phase.kind === "connected" };
     // Con el teclado escondido se mide igual, pero solo si aún no se pidió nada en esta conexión (p. ej. se
     // reconectó en pantalla completa): si no, el Mac se quedaba en la pantalla real a 2940×1912. Cambiar de
     // pantalla (modo o monitor) sí se manda, con el área medida la última vez.
@@ -736,7 +740,7 @@
         <!-- Pantalla completa arriba, lejos de donde se sostiene el teléfono (abajo se tocaba sin querer). -->
         <button class="sk icon" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={15} /></button>
       </div>
-      <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={hapticOn} /></div>
+      <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={keyHaptic} /></div>
       {#if !padBeside}
         <div class="padrow">
           <div class="side">
@@ -809,10 +813,12 @@
           </button>
         {/each}
       </div>
-      <div class="seg">{@render displayOptions()}</div>
-      <div class="clip-l">{displayPref === "virtual"
-        ? "A la medida: el teléfono reemplaza ese monitor con su forma; los demás siguen igual."
-        : "Tal cual: se ve el monitor completo, con bordes si no tiene la forma del teléfono."}</div>
+      {#if !isWin}
+        <div class="seg">{@render displayOptions()}</div>
+        <div class="clip-l">{displayPref === "virtual"
+          ? "A la medida: el teléfono reemplaza ese monitor con su forma; los demás siguen igual."
+          : "Tal cual: se ve el monitor completo, con bordes si no tiene la forma del teléfono."}</div>
+      {/if}
     </div>
   {/if}
   <input type="file" multiple hidden bind:this={fileInput} onchange={(e) => sendFiles((e.currentTarget as HTMLInputElement).files)} />
@@ -845,10 +851,12 @@
       {:else if connected}
         <!-- Segmentado: muestra el modo actual sin ambigüedad, y tocar el activo no hace nada (el Mac no
              reacomoda ventanas por un toque sin querer). Con varios monitores, "Espejo" abre el selector. -->
-        <div class="tb-seg" role="group" aria-label="Forma de la pantalla del {kind}">
-          <button class:on={displayPref === "virtual"} onclick={() => chooseMode("virtual")}>Medida</button>
-          <button class:on={displayPref === "mirror"} onclick={() => chooseMode("mirror")}>Tal cual</button>
-        </div>
+        {#if !isWin}
+          <div class="tb-seg" role="group" aria-label="Forma de la pantalla del {kind}">
+            <button class:on={displayPref === "virtual"} onclick={() => chooseMode("virtual")}>Medida</button>
+            <button class:on={displayPref === "mirror"} onclick={() => chooseMode("mirror")}>Tal cual</button>
+          </div>
+        {/if}
         {#if macDisplays.length > 1}
           <button class="tb-btn tb-mon" onclick={openPicker} aria-label="Elegir pantalla del {kind}">
             <Icon name="monitor" size={14} /><span>{macDisplays.find((d) => d.id === activeMonitor)?.name ?? "Pantalla"}</span>
@@ -885,6 +893,16 @@
           <button class:on={!macSound} onclick={() => setMacSound(false)}>No</button>
         </div>
       {/if}
+      <div class="seg-label">Sonido al tocar una tecla o hacer clic</div>
+      <div class="seg">
+        <button class:on={keySound} onclick={() => { keySound = true; setSound(true); tick(); }}>Sí</button>
+        <button class:on={!keySound} onclick={() => { keySound = false; setSound(false); }}>No</button>
+      </div>
+      <div class="seg-label">Vibración al tocar una tecla</div>
+      <div class="seg">
+        <button class:on={keyHaptic} onclick={() => { keyHaptic = true; setHaptic(true); haptic(); }}>Sí</button>
+        <button class:on={!keyHaptic} onclick={() => { keyHaptic = false; setHaptic(false); }}>No</button>
+      </div>
       {#if directVideoSupported()}
         <div class="seg-label">Transporte de video</div>
         <div class="seg">
@@ -892,17 +910,19 @@
           <button class:on={directOn} onclick={() => setDirect(true)}>Directo</button>
         </div>
       {/if}
-      <div class="seg-label">Pantalla del {kind}</div>
-      <div class="seg">
-        {@render displayOptions()}
-      </div>
+      {#if !isWin}
+        <div class="seg-label">Pantalla del Mac</div>
+        <div class="seg">
+          {@render displayOptions()}
+        </div>
+      {/if}
       {#if macDisplays.length > 1}
         <div class="seg sheet-mon">
           <button onclick={() => { sheet = false; openPicker(); }}>
             En el teléfono: {macDisplays.find((d) => d.id === activeMonitor)?.name ?? "—"} · Cambiar…</button>
         </div>
       {/if}
-      {#if displayPref === "virtual" && !isWin}
+      {#if displayMode === "virtual"}
         <div class="seg-label">Tamaño de la interfaz del Mac</div>
         <div class="seg">
           {#each [[0.65, "Más espacio"], [0.8, "Normal"], [0.9, "Grande"], [1, "Muy grande"]] as [v, name] (v)}

@@ -28,8 +28,10 @@ export interface Pairing {
   alias?: string;
   /** Teclado para un PC con Windows (sin él, el de Windows). */
   keyboard?: "mac" | "windows";
-  /** Última vez que se eligió (para ordenar la lista y abrir el último al arrancar). */
+  /** Última vez que se eligió. */
   usedAt?: number;
+  /** Cuándo se emparejó: el orden de la lista, que así no cambia con el uso. */
+  pairedAt?: number;
 }
 
 export const displayName = (p: Pairing) => p.alias || p.hostName;
@@ -62,6 +64,7 @@ export async function createPairing(link: PairingLink, deviceName = defaultDevic
   const pairing: Pairing = {
     alias: old?.alias,
     keyboard: old?.keyboard,
+    pairedAt: old?.pairedAt ?? Date.now(),
     macId: link.macId,
     roomSecret: link.roomSecret,
     hostName: link.hostName,
@@ -111,19 +114,23 @@ async function migrate() {
   await tx("readwrite", (s) => s.delete(LEGACY_KEY));
 }
 
-/** Todos los computadores emparejados, el usado más recientemente primero. */
+/** Todos los computadores emparejados, en el orden en que se emparejaron. */
 export async function listPairings(): Promise<Pairing[]> {
   await migrate();
   const all = await tx<Pairing[]>("readonly", (s) =>
     s.getAll(IDBKeyRange.bound(PREFIX, PREFIX + "\uffff")) as IDBRequest<Pairing[]>);
-  return all.sort((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0));
-}
-
-/** El computador que se abre al arrancar: el elegido la última vez (o el más reciente). */
-export async function loadPairing(): Promise<Pairing | undefined> {
-  const all = await listPairings();
-  const cur = await tx<string | undefined>("readonly", (s) => s.get(CURRENT));
-  return all.find((p) => p.macId === cur) ?? all[0];
+  // Los emparejados antes de que existiera pairedAt reciben un orden una sola vez: primero los Mac (los PC llegaron
+  // después) y, entre iguales, el de uso más antiguo. Números chicos: quedan antes que cualquier fecha.
+  const undated = all.filter((p) => p.pairedAt === undefined)
+    .sort((a, b) => Number(a.platform === "windows") - Number(b.platform === "windows") || (a.usedAt ?? 0) - (b.usedAt ?? 0));
+  if (undated.length) {
+    const base = all.filter((p) => (p.pairedAt ?? Infinity) < 1e6).length;
+    for (const [i, p] of undated.entries()) {
+      p.pairedAt = base + i + 1;
+      await tx("readwrite", (s) => s.put(p, PREFIX + p.macId));
+    }
+  }
+  return all.sort((a, b) => a.pairedAt! - b.pairedAt!);
 }
 
 /** Guarda (o reemplaza: volver a emparejar el mismo computador) un emparejamiento. */
