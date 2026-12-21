@@ -1,30 +1,38 @@
 #!/bin/sh
-# Arma dist/Tinybook-<versión>.dmg para descargar desde GitHub Releases, sin Developer ID ni notarización.
-# La app va firmada con el certificado autofirmado (obligatorio): así los permisos de macOS sobreviven a las
-# actualizaciones. Quien la descarga la abre una vez con Ajustes → Privacidad y seguridad → "Abrir de todas formas".
+# Arma dist/Tinybook-<versión>.dmg con la app INSTALADA en este Mac (no compila): lo que se publica es
+# exactamente lo que se probó aquí. Sin Developer ID ni notarización; firmada con el certificado propio.
+# Quien la descarga la abre una vez con Ajustes → Privacidad y seguridad → "Abrir de todas formas".
+#   scripts/release.sh [ruta de Tinybook.app]   (por defecto ~/Applications o /Applications)
 set -eu
 cd "$(dirname "$0")/.."
 
-VERSION="${DUO_VERSION:-0.2.2}"
-APP="build.noindex/Tinybook.app"
+APP="${1:-}"
+if [ -z "$APP" ]; then
+  for a in "$HOME/Applications/Tinybook.app" "/Applications/Tinybook.app"; do [ -d "$a" ] && { APP="$a"; break; }; done
+fi
+[ -n "$APP" ] && [ -d "$APP" ] || { echo "error: no hay Tinybook.app instalada (make install)" >&2; exit 1; }
+PLIST="$APP/Contents/Info.plist"
+VERSION="$(plutil -extract CFBundleShortVersionString raw "$PLIST")"
 DMG="dist/Tinybook-$VERSION.dmg"
 STAGE="build.noindex/dmg"
 
-DUO_REQUIRE_CERT=1 DUO_VERSION="$VERSION" ./scripts/bundle.sh
+# Firmada con el certificado (no ad-hoc): si no, macOS olvidaría los permisos en cada actualización.
+codesign --verify --deep --strict "$APP"
+codesign -d -r- "$APP" 2>&1 | grep -q 'certificate leaf' || { echo "error: $APP no está firmada con el certificado Tinybook" >&2; exit 1; }
 
 rm -rf "$STAGE" && mkdir -p "$STAGE" dist
-ditto "$APP" "$STAGE/$(basename "$APP")"
+ditto "$APP" "$STAGE/Tinybook.app"
 ln -s /Applications "$STAGE/Aplicaciones"
 rm -f "$DMG"
 hdiutil create -quiet -volname "Tinybook $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
 rm -rf "$STAGE"
 
-# Comprobación: la app dentro del DMG conserva la firma completa.
+# Comprobación: la app dentro del DMG es la misma (mismo cdhash) y conserva la firma.
 MNT="$(mktemp -d)"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MNT" "$DMG"
-codesign --verify --deep --strict "$MNT/$(basename "$APP")" && STATUS=ok || STATUS=falla
+cdhash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+if codesign --verify --deep --strict "$MNT/Tinybook.app" && [ "$(cdhash "$MNT/Tinybook.app")" = "$(cdhash "$APP")" ]; then STATUS=ok; else STATUS=falla; fi
 hdiutil detach -quiet "$MNT"; rmdir "$MNT"
-[ "$STATUS" = ok ] || { echo "error: la firma de la app dentro del DMG no verifica" >&2; exit 1; }
+[ "$STATUS" = ok ] || { echo "error: la app dentro del DMG no es la instalada o su firma no verifica" >&2; exit 1; }
 
-echo "listo: $DMG ($(du -h "$DMG" | cut -f1 | tr -d ' '), sha256 $(shasum -a 256 "$DMG" | cut -c1-16)…)"
-echo "para publicarlo: make publish DUO_VERSION=$VERSION"
+echo "listo: $DMG (la app instalada: $VERSION build $(plutil -extract CFBundleVersion raw "$PLIST"), sha256 $(shasum -a 256 "$DMG" | cut -c1-16)…)"

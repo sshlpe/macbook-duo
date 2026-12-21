@@ -1,4 +1,4 @@
-.PHONY: build app run install release publish check-notes check-pushed test-update latency clean
+.PHONY: build app run install check-ahead release publish test-update latency clean
 DUO_VERSION ?= 0.2.2
 export DUO_VERSION
 build:
@@ -9,24 +9,25 @@ app:
 # Corre la app con logs en la terminal (DUO_SERVER=http://127.0.0.1:8787 para el Worker local)
 run: app
 	"build.noindex/Tinybook.app/Contents/MacOS/DuoHost"
-install: app
+# Instala en este Mac, siempre antes de publicar: la prueba es aquí. Se niega si DUO_VERSION no es mayor que la
+# última publicada (este Mac nunca queda atrás de lo publicado).
+install: check-ahead app
 	-osascript -e 'tell application id "io.github.sshlpe.tinybook" to quit' 2>/dev/null
 	-osascript -e 'tell application id "dev.macbookduo.host" to quit' 2>/dev/null; sleep 1
 	mkdir -p ~/Applications && rm -rf ~/Applications/"Tinybook.app" ~/Applications/"MacBook Duo.app"
 	ditto "build.noindex/Tinybook.app" ~/Applications/"Tinybook.app"
 	open ~/Applications/"Tinybook.app"
-# DMG para GitHub Releases, firmado con el certificado propio (sin Developer ID): dist/Tinybook-<versión>.dmg
+check-ahead:
+	./scripts/check-ahead.sh
+# DMG con la app instalada (no compila): dist/Tinybook-<versión>.dmg. Sirve para revisar antes de publicar.
 release:
 	./scripts/release.sh
-# Sube el DMG como release mac-v<versión> (necesita gh con sesión iniciada). Es el "latest" del repo: los de Windows
-# (win-v) se publican con --latest=false, así el enlace de descarga del README apunta al Mac.
-# Siempre rearma el DMG: uno viejo en dist/ podría ser de otro commit o de otra firma.
-# NOTES="…" son las novedades: el actualizador de la app muestra solo lo que va antes de la línea ---.
-publish: check-notes check-pushed release
-	printf '%s\n\n---\n\n' "$(NOTES)" | cat - ../docs/instalar-mac.md > dist/notes-$(DUO_VERSION).md
-	gh release create mac-v$(DUO_VERSION) dist/Tinybook-$(DUO_VERSION).dmg --target $$(git rev-parse HEAD) --latest --title "Tinybook para Mac $(DUO_VERSION)" --notes-file dist/notes-$(DUO_VERSION).md
-check-notes:
-	@[ -n "$(NOTES)" ] || { echo 'error: falta NOTES="qué trae esta versión" (lo ve quien actualiza)' >&2; exit 1; }
+# Publica la app INSTALADA como release mac-v<versión> (scripts/publish.sh): no compila, así se sube exactamente lo
+# que se probó aquí. Exige NOTES="…" (las novedades: el actualizador muestra lo que va antes de ---), que la app
+# haya salido de un commit limpio que ya está en GitHub y una versión mayor que la publicada. Después sube
+# DUO_VERSION y hace commit.
+publish:
+	./scripts/publish.sh   # NOTES llega por el entorno (make exporta las variables de la línea de comandos)
 # Prueba el actualizador sin publicar: sirve un DMG $(DUO_VERSION).1 local y reabre la app instalada contra él
 test-update:
 	./scripts/test-update.sh
@@ -35,8 +36,3 @@ latency:
 	swift run -c release DuoLatency $(ARGS)
 clean:
 	rm -rf .build build.noindex
-
-# El release se crea con --target el commit compilado, que tiene que estar en GitHub; si no, gh etiqueta otro.
-check-pushed:
-	@[ -z "$$(git status --porcelain --untracked-files=no)" ] || { echo 'error: hay cambios sin commitear; el release tiene que salir de un commit' >&2; exit 1; }
-	@git fetch -q origin && [ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ] || { echo 'error: HEAD no está igual en GitHub (git push primero)' >&2; exit 1; }

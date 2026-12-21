@@ -18,6 +18,10 @@ cp Resources/AppIcon.icns Resources/MenuIcon.png "$APP/Contents/Resources/"   # 
 
 VERSION="${DUO_VERSION:-0.2.2}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+# De qué commit sale y si había cambios sin commit en host-mac/: make publish solo publica una app instalada que salió
+# de un commit limpio que ya está en GitHub.
+COMMIT="$(git rev-parse HEAD 2>/dev/null || echo "")"
+DIRTY="$([ -z "$(git status --porcelain --untracked-files=no -- . 2>/dev/null)" ] && echo false || echo true)"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -31,6 +35,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>TinybookCommit</key><string>$COMMIT</string>
+  <key>TinybookDirty</key><string>$DIRTY</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>

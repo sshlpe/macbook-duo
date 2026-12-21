@@ -13,7 +13,9 @@ APP="$HOME/Applications/Tinybook.app"
 BEFORE="$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)"
 
 DIR="$(mktemp -d)"
-DUO_VERSION="$NEXT" ./scripts/release.sh >/dev/null
+# release.sh empaqueta una app ya armada: aquí se arma una versión de prueba aparte, sin tocar la instalada.
+DUO_REQUIRE_CERT=1 DUO_VERSION="$NEXT" ./scripts/bundle.sh >/dev/null
+./scripts/release.sh build.noindex/Tinybook.app >/dev/null
 mv "dist/Tinybook-$NEXT.dmg" "$DIR/"
 SIZE="$(stat -f%z "$DIR/Tinybook-$NEXT.dmg")"
 cat > "$DIR/latest.json" <<JSON
