@@ -34,6 +34,9 @@ func PairLink(server *url.URL, id store.Identity, code, hostName string) (string
 // Se ve en una ventana propia que dibuja Edge (platform.OpenWindow): una nativa en Go sin cgo es mucho código. El secreto no se
 // escribe a disco, y la ruta lleva un token aleatorio para que otro proceso del PC no la adivine.
 type pairingPage struct {
+	// Renew genera otro código (botón de la página): el anterior deja de valer.
+	Renew func() (string, *store.PairingCode, error)
+
 	mu     sync.Mutex
 	srv    *http.Server
 	addr   string
@@ -82,15 +85,36 @@ func (p *pairingPage) serve(w http.ResponseWriter, r *http.Request) {
 			left = int(time.Until(code.Expires).Seconds())
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"left": left, "paired": paired})
+	case "/" + token + "/new":
+		if r.Method != "POST" || p.Renew == nil {
+			http.NotFound(w, r)
+			return
+		}
+		link, code, err := p.Renew()
+		var qr template.URL
+		if err == nil {
+			qr, err = qrURL(link)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		p.mu.Lock()
+		if p.token == token { // si entretanto se abrió otra ventana, esa manda
+			p.link, p.code, p.paired = link, code, ""
+		}
+		p.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"qr": qr, "link": link})
 	case "/" + token:
-		png, err := qrcode.Encode(link, qrcode.Medium, 360)
+		qr, err := qrURL(link)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = pageTmpl.Execute(w, map[string]any{
-			"QR":   template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png)),
+			"QR":   qr,
 			"Icon": iconURL,
 			"Link": link,
 			"Left": int(time.Until(code.Expires).Seconds()),
@@ -100,33 +124,52 @@ func (p *pairingPage) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func qrURL(link string) (template.URL, error) {
+	png, err := qrcode.Encode(link, qrcode.Medium, 360)
+	return template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png)), err
+}
+
 var pageTmpl = template.Must(template.New("p").Parse(`<!doctype html>
-<html lang="es"><head><title>Emparejar un teléfono</title>` + pageHead + `
+<html lang="es"><head><title>Tinybook</title>` + pageHead + `
 <style>
   .qr { width: 280px; height: 280px; image-rendering: pixelated; border-radius: 16px; background: #fff; padding: 10px; margin: 14px 0 6px; }
   .left { font-variant-numeric: tabular-nums; }
   .small { font-size: 13px; color: #ebebf55c; }
   .gone .qr { opacity: .15; }
+  .row { display: flex; gap: 10px; justify-content: center; }
 </style></head>
 <body><main id="m">
   <h1>Emparejar un teléfono</h1>
   <p>En el teléfono, abre <b>Tinybook</b> desde la pantalla de inicio y escanea este código desde la app.</p>
-  <img class="qr" src="{{.QR}}" alt="Código QR de emparejamiento">
+  <img class="qr" id="qr" src="{{.QR}}" alt="Código QR de emparejamiento">
   <p class="left" id="left">Vence en {{.Left}} s</p>
-  <p><button id="copy">Copiar el enlace</button></p>
+  <p class="row"><button id="copy">Copiar el enlace</button><button id="new">Generar otro código</button></p>
   <p class="small">¿No tienes la app? Abre el enlace en el navegador del teléfono, instálala (Compartir → Agregar a inicio, o el menú ⋮ → Instalar) y escanea desde ella.</p>
 </main>
 <script>
-  const link = {{.Link}};
-  document.getElementById("copy").onclick = async (e) => { await navigator.clipboard.writeText(link); e.target.textContent = "Copiado"; };
-  const base = location.pathname;
-  async function tick() {
+  let link = {{.Link}};
+  const base = location.pathname, $ = (id) => document.getElementById(id);
+  $("copy").onclick = async () => { await navigator.clipboard.writeText(link); $("copy").textContent = "Copiado"; };
+  $("new").onclick = async () => {
+    $("new").disabled = true;
     try {
-      const s = await (await fetch(base + "/status")).json();
-      if (s.paired) { finish("Listo", " quedó emparejado.", s.paired); return; }
-      document.getElementById("left").textContent = s.left > 0 ? "Vence en " + s.left + " s" : "El código venció: pide uno nuevo desde el ícono de Tinybook.";
-      if (s.left <= 0) { document.body.classList.add("gone"); return; }
-    } catch {}
+      const r = await (await fetch(base + "/new", { method: "POST" })).json();
+      $("qr").src = r.qr; link = r.link; $("copy").textContent = "Copiar el enlace";
+      await status();
+    } catch { $("left").textContent = "No se pudo generar otro código. ¿Sigue abierto Tinybook?"; }
+    $("new").disabled = false;
+  };
+  async function status() {
+    const s = await (await fetch(base + "/status")).json();
+    if (s.paired) { finish("Listo", " quedó emparejado.", s.paired); return true; }
+    const gone = s.left <= 0;
+    $("left").textContent = gone ? "El código venció" : "Vence en " + s.left + " s";
+    document.body.classList.toggle("gone", gone);
+    $("copy").disabled = gone;
+    $("new").classList.toggle("primary", gone);
+  }
+  async function tick() {
+    try { if (await status()) return; } catch {}
     setTimeout(tick, 1000);
   }
   tick();

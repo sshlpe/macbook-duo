@@ -1,6 +1,7 @@
 package host
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -120,14 +121,13 @@ func (c *Controller) ForgetDevices() {
 // StartPairing genera un código nuevo y abre la ventana con el QR.
 func (c *Controller) StartPairing() {
 	c.Loop.Post(func() {
-		c.code = store.NewPairingCode()
-		link, err := PairLink(c.Server, c.Store.Identity(), c.code.Code, c.HostName)
+		link, err := c.newCode()
 		if err != nil {
 			logx.Printf("pairing: %v", err)
 			return
 		}
 		if c.page == nil {
-			c.page = &pairingPage{}
+			c.page = &pairingPage{Renew: c.renewCode}
 		}
 		u, err := c.page.Show(link, c.code)
 		if err != nil {
@@ -137,8 +137,39 @@ func (c *Controller) StartPairing() {
 		if err := platform.OpenWindow(u); err != nil {
 			logx.Printf("pairing: no se pudo abrir la ventana: %v (abre a mano %s)", err, u)
 		}
-		logx.Printf("pairing: código nuevo, vence en %d s", proto.PairCodeTtlS)
 	})
+}
+
+// newCode reemplaza el código de emparejamiento y devuelve su enlace. En el loop.
+func (c *Controller) newCode() (string, error) {
+	code := store.NewPairingCode()
+	link, err := PairLink(c.Server, c.Store.Identity(), code.Code, c.HostName)
+	if err != nil {
+		return "", err
+	}
+	c.code = code
+	logx.Printf("pairing: código nuevo, vence en %d s", proto.PairCodeTtlS)
+	return link, nil
+}
+
+// renewCode: el botón de la ventana del QR. Se llama desde el servidor HTTP, fuera del loop.
+func (c *Controller) renewCode() (string, *store.PairingCode, error) {
+	type result struct {
+		link string
+		code *store.PairingCode
+		err  error
+	}
+	ch := make(chan result, 1)
+	c.Loop.Post(func() {
+		link, err := c.newCode()
+		ch <- result{link, c.code, err}
+	})
+	select {
+	case r := <-ch:
+		return r.link, r.code, r.err
+	case <-time.After(5 * time.Second):
+		return "", nil, errors.New("Tinybook no responde")
+	}
 }
 
 func (c *Controller) publish() {
