@@ -31,6 +31,8 @@ export const ICONS: Record<string, string> = {
   alert: "M12 9v4 M12 17h.01 M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
   keyboard: "M2 6h20v12H2z M6 10h.01 M10 10h.01 M14 10h.01 M18 10h.01 M7 14h10",
   trackpad: "M4 5h16v14H4z M12 15v4",
+  touch: "M22 14a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15V4a2 2 0 0 1 4 0v6 M11 10V9a2 2 0 0 1 4 0v1 M15 10a2 2 0 0 1 4 0v1 M19 11a1.5 1.5 0 0 1 3 0v3",
+  keysPad: "M9 17H2V5h20v5 M6 9h.01 M10 9h.01 M14 9h.01 M18 9h.01 M6 13h4 M13 12l8 3.4-3.6 1.3L16 20.5z",
   upload: "M12 15V3 M7 8l5-5 5 5 M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4",
   kbpad: "M3 3h18v9H3z M7 7.5h.01 M11 7.5h.01 M15 7.5h.01 M7 15h10v6H7z",
 };

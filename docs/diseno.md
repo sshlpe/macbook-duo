@@ -148,6 +148,8 @@ Objetivo: que con el teclado abierto y sin trackpad se pueda hacer **todo** toca
 
 > **Vuelve como opción (2026-12-24):** la pantalla se puede usar como trackpad, como en Remote Desktop (Ajustes → "Al tocar la pantalla", o el botón de la fila de atajos). El valor por defecto sigue siendo táctil. El dedo mueve el cursor en forma relativa y un tap hace clic donde está el cursor, no donde se toca. Son los gestos de P1, más el pellizco para el zoom local centrado en el cursor; la vista ampliada sigue al cursor y la ganancia se divide por el zoom. El pellizco se distingue del scroll con el criterio de P2. El trackpad de abajo sigue sin zoom.
 
+> **Teclado como trackpad (P4, 2026-12-24, a prueba):** tercer modo del botón de mouse (táctil → pantalla como trackpad → teclado como trackpad). Mantener una **letra** 280 ms y mover el dedo mueve el cursor; soltarla sin mover la escribe. Números y signos no: conservan su menú. Al levantar el dedo, por 0,9 s un toque ahí mismo es clic y deslizar desde cualquier letra sigue moviendo; tocar otra tecla escribe. Tras un clic, solo queda margen para el doble clic ahí mismo (0,45 s). En vertical el teclado ocupa el lugar del trackpad: crecen las teclas (los números un poco menos) y no llega al fondo (gesto de iOS). En horizontal el trackpad del costado sigue, para no cambiarle la forma a la pantalla del Mac. Código: `lib/keypad.ts` y `MacKeyboard.svelte`.
+
 ~~En el **trackpad** (P1), pellizcar con dos dedos también es zoom local, centrado en el cursor, y la vista ampliada sigue al cursor cuando se acerca al borde (como el Zoom de accesibilidad de macOS).~~
 
 **Reglas para desambiguar:**

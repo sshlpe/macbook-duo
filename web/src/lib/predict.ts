@@ -69,6 +69,9 @@ export function backspace() {
   else known = false;
 }
 
+/** El último toque no terminó en letra (pasó a mover el mouse): no se aprende su puntería. */
+export function dropTouch() { touchQueue.pop(); }
+
 /** Clic, flecha, ⏎, atajo: el cursor pudo moverse. Lo pendiente se descarta sin aprender. */
 export function endWord() {
   tail = [];

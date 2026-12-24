@@ -9,6 +9,7 @@
   import { Pointer, clamp, type Zoom } from "../lib/pointer";
   import { trackpad } from "../lib/trackpad";
   import { touchscreen } from "../lib/touchscreen";
+  import { KeyPad } from "../lib/keypad";
   import Cursor from "./Cursor.svelte";
   import MacKeyboard from "./MacKeyboard.svelte";
   import Icon from "./Icon.svelte";
@@ -95,10 +96,26 @@
   let deck = $state<Deck>(localStorage.getItem("deck") === "full" ? "full" : "kbpad");
   $effect(() => localStorage.setItem("deck", deck));
   const kbShown = $derived(deck === "kbpad");
-  const showPad = $derived(kbShown);
-  /** Qué hace el dedo sobre la pantalla: "touch" = clic donde toca; "trackpad" = solo mueve el cursor (relativo). */
-  type ScreenInput = "touch" | "trackpad";
-  let screenInput = $state<ScreenInput>(localStorage.getItem("screenInput") === "trackpad" ? "trackpad" : "touch");
+  /** Cómo se maneja el mouse: "touch" = clic donde toca la pantalla; "trackpad" = la pantalla mueve el cursor
+   *  (relativo); "keys" = pantalla táctil y las letras del teclado como trackpad al mantenerlas (lib/keypad.ts). */
+  type ScreenInput = "touch" | "trackpad" | "keys";
+  const INPUTS: { id: ScreenInput; icon: string; name: string; short: string }[] = [
+    { id: "touch", icon: "touch", name: "Pantalla táctil", short: "Táctil" },
+    { id: "trackpad", icon: "trackpad", name: "Pantalla como trackpad", short: "Pantalla" },
+    { id: "keys", icon: "keysPad", name: "Teclado como trackpad", short: "Teclado" },
+  ];
+  let screenInput = $state<ScreenInput>(INPUTS.find((i) => i.id === localStorage.getItem("screenInput"))?.id ?? "touch");
+  const input = $derived(INPUTS.find((i) => i.id === screenInput)!);
+  /** Nombre del modo recién elegido, un momento: el ícono solo no alcanza para saber cuál es. */
+  let inputMsg = $state("");
+  let inputMsgT: ReturnType<typeof setTimeout> | undefined;
+  function nextInput() {
+    setScreenInput(INPUTS[(INPUTS.indexOf(input) + 1) % INPUTS.length].id);
+    inputMsg = input.name;
+    clearTimeout(inputMsgT);
+    inputMsgT = setTimeout(() => (inputMsg = ""), 1400);
+  }
+  let keyPad = $state.raw<KeyPad | null>(null);
   function setScreenInput(v: ScreenInput) {
     if (v === screenInput) return;
     tick();
@@ -208,7 +225,10 @@
   const k2Visible = $derived(kbShown);
   /** En horizontal con teclado + trackpad no cabe todo apilado: el trackpad va al lado de la pantalla, en
    *  el ancho que el video (limitado por el alto) deja libre. */
-  const padBeside = $derived(landscape && k2Visible && showPad);
+  const padBeside = $derived(landscape && k2Visible);
+  /** Teclado como trackpad: el teclado se queda con el lugar del trackpad de abajo. En horizontal el trackpad al
+   *  costado sigue: quitarlo no agranda las letras y cambiaría la forma de la pantalla (el Mac reacomoda todo). */
+  const bigKeys = $derived(screenInput === "keys" && !landscape);
   /** Ancho del trackpad al costado. En "a la medida" sale solo del viewport: la pantalla virtual toma la
    *  forma de lo que sobra. Antes la pantalla tomaba la proporción del Mac (displayState), que a su vez salía
    *  de medir la pantalla: un ciclo, y el trackpad quedaba de otro ancho según el camino (girar con el
@@ -631,11 +651,19 @@
     };
   });
 
+  // El teclado como trackpad, solo en ese modo y con sesión.
+  $effect(() => {
+    if (phase.kind !== "connected" || screenInput !== "keys") return;
+    const p = new KeyPad(pointer, swipe3);
+    keyPad = p;
+    return () => { p.close(); keyPad = null; };
+  });
+
+  const swipe3 = (dir: keyof typeof SWIPE3) => (rawOk ? kb.shortcut(SWIPE3_WIN[dir], true) : kb.shortcut(SWIPE3[dir]));
   // Gestos: la pantalla es táctil o trackpad (screenInput); el área inferior, siempre trackpad.
   $effect(() => {
     if (phase.kind !== "connected" || !screenEl) return;
     const offs: (() => void)[] = [];
-    const swipe3 = (dir: keyof typeof SWIPE3) => (rawOk ? kb.shortcut(SWIPE3_WIN[dir], true) : kb.shortcut(SWIPE3[dir]));
     // Sobre la pantalla el trackpad sí lleva zoom: es la única forma de ampliar la vista en ese modo.
     offs.push(screenInput === "trackpad"
       ? trackpad(screenEl, pointer, { swipe3, zoom: zoomer })
@@ -732,31 +760,30 @@
   </div>
 
   {#if connected && deck !== "full"}
-    <div class="deck">
-      <div class="kbar">
+    <div class="deck" class:big={bigKeys}>
+      <div class="kbar" class:tight={bigKeys}>
         <button class="sk esc" onclick={() => runShortcut(["Escape"])}>esc</button>
         {#each shortcutRow as s (s.id)}
           <button class="sk" onclick={() => runShortcut(s.cmd.keys)} aria-label={s.cmd.title}><Icon name={s.cmd.icon} size={14} /><span>{s.label}</span></button>
         {/each}
         <button class="sk" onclick={() => { tick(); palette = true; }} aria-label="Todos los atajos"><span>Más</span></button>
-        <!-- En horizontal el trackpad va al lado de la pantalla: subir viene aquí. -->
-        {#if padBeside}
+        <!-- Sin la fila del trackpad abajo (en horizontal, o con el teclado grande), sus botones vienen aquí. -->
+        {#if padBeside || bigKeys}
           <button class="sk icon" class:new={clipNew} onclick={openClip} aria-label="Portapapeles"><Icon name="paste" size={15} /></button>
           <button class="sk icon" onclick={pickFiles} aria-label="Subir archivos al {kind}"><Icon name="upload" size={15} /></button>
-          <!-- Ajustes vive en la fila del trackpad, que en horizontal no se dibuja. -->
           <button class="sk icon gear" onclick={() => { tick(); sheet = !sheet; }} aria-label="Ajustes"><Icon name="gear" size={15} /></button>
         {/if}
         {#if macDisplays.length > 1}
           <button class="sk icon" onclick={openPicker} aria-label="Cambiar de pantalla"><Icon name="monitor" size={15} /></button>
         {/if}
-        <button class="sk icon" class:on={screenInput === "trackpad"} aria-pressed={screenInput === "trackpad"}
-          onclick={() => setScreenInput(screenInput === "trackpad" ? "touch" : "trackpad")}
-          aria-label="Usar la pantalla como trackpad"><Icon name="trackpad" size={15} /></button>
+        <!-- Da la vuelta por los tres modos; el ícono es el del modo actual. -->
+        <button class="sk icon" class:on={screenInput !== "touch"} onclick={nextInput}
+          aria-label="Mouse: {input.name}. Tocar para cambiar"><Icon name={input.icon} size={16} /></button>
         <!-- Pantalla completa arriba, lejos de donde se sostiene el teléfono (abajo se tocaba sin querer). -->
         <button class="sk icon" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={15} /></button>
       </div>
-      <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={keyHaptic} /></div>
-      {#if !padBeside}
+      <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={keyHaptic} pad={keyPad} /></div>
+      {#if !padBeside && !bigKeys}
         <div class="padrow">
           <div class="side">
             <button class="round" onclick={pickFiles} aria-label="Subir archivos al {kind}"><Icon name="upload" size={20} /></button>
@@ -837,6 +864,7 @@
     </div>
   {/if}
   <input type="file" multiple hidden bind:this={fileInput} onchange={(e) => sendFiles((e.currentTarget as HTMLInputElement).files)} />
+  {#if inputMsg}<div class="input-msg" role="status">{inputMsg}</div>{/if}
   {#if upload && !topbar}
     <div class="upload" class:error={upload.error} role="status">
       <span>{upload.text}</span>
@@ -874,10 +902,9 @@
     <div class="sheet" class:under={topbar} role="dialog">
       <h2>{displayName(pairing)}</h2>
 
-      <div class="seg-label">Al tocar la pantalla</div>
+      <div class="seg-label">Mouse: {input.name.toLowerCase()}</div>
       <div class="seg">
-        <button class:on={screenInput === "touch"} onclick={() => setScreenInput("touch")}>Clic donde toco</button>
-        <button class:on={screenInput === "trackpad"} onclick={() => setScreenInput("trackpad")}>Como trackpad</button>
+        {#each INPUTS as i (i.id)}<button class:on={screenInput === i.id} onclick={() => setScreenInput(i.id)}>{i.short}</button>{/each}
       </div>
       {#if isWin}
         <div class="seg-label">Teclado</div>
@@ -1043,7 +1070,10 @@
   }
   .kbar .sk span { overflow: hidden; text-overflow: ellipsis; }
   .kbar .sk.esc { flex: .7 1 0; font-size: 13px; }
-  .kbar .sk.icon { flex: .6 1 0; }
+  /* Ancho fijo: el botón de modo no se corre bajo el dedo al dar la vuelta (la fila cambia de botones). */
+  .kbar .sk.icon { flex: 0 0 36px; }
+  /* Con más botones en la fila no caben los nombres: quedan los íconos. */
+  .kbar.tight .sk :global(svg + span) { display: none; }
   .kbar .sk.on { color: var(--accent); }
   .kbar .sk:active { background-color: #636368; color: #fff; transition: none; }
   /* Trackpad con columnas de botones a los lados (subir, pantalla completa, ajustes). */
@@ -1112,6 +1142,12 @@
   .cap { font-size: 10px; line-height: 12px; color: var(--text-3); }
   .side .cap + .round { margin-top: 4px; }
   .kbwrap { flex: 0 0 auto; }
+  /* Teclado grande: no llega al fondo, donde iOS tiene el gesto de cerrar la app. */
+  .deck.big { padding-bottom: calc(env(safe-area-inset-bottom) + 14px); }
+  .input-msg {
+    position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 24; padding: 10px 16px; border-radius: 12px;
+    background: rgba(30, 30, 32, .92); color: var(--text-1); font-size: 15px; font-weight: 600; pointer-events: none;
+  }
   /* En vertical el teclado se lleva ~72 % del alto de los controles y el trackpad el resto (mín. 96 px). */
   .kbwrap.fill { flex: 2.6 1 0; min-height: 0; }
   .deck { background: #0a0a0b; }

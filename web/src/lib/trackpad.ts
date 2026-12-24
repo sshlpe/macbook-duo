@@ -24,7 +24,9 @@ const TWO_FINGER_JOIN_MS = 120;
 interface Touch { id: number; x: number; y: number; sx: number; sy: number }
 
 export function trackpad(el: HTMLElement, pointer: Pointer,
-  opts: { scrollScale?: number; zoom?: Zoom; swipe3?: (dir: "left" | "right" | "up" | "down") => void } = {}) {
+  opts: { scrollScale?: number; zoom?: Zoom; swipe3?: (dir: "left" | "right" | "up" | "down") => void;
+    /** Se consulta al apoyar el primer dedo: true = ese toque solo mueve el cursor (ni clic ni botón apretado). */
+    moveOnly?: () => boolean } = {}) {
   const touches = new Map<number, Touch>();
   const vel = new Velocity();
   const momentum = new Momentum();
@@ -36,6 +38,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
   let maxFingers = 0;
   let lastTap = { t: 0, clicks: 0 };
   let tapDrag = false;   // este toque empezó justo después de un tap: si se mueve, arrastra
+  let onlyMove = false;
   let anchorId = -1;     // en arrastre: el dedo que sostiene el clic (se ignora mientras otro dedo rema)
   let scrolling = false;
   let twoKind: "scroll" | "pinch" | null = null;
@@ -79,9 +82,10 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
       moved = 0;
       maxFingers = 1;
       lastMoveT = now;
-      tapDrag = now - lastTap.t < TAP_DRAG_MS;
+      onlyMove = opts.moveOnly?.() ?? false;
+      tapDrag = !onlyMove && now - lastTap.t < TAP_DRAG_MS;
       clearHold();
-      holdTimer = setTimeout(() => {
+      if (!onlyMove) holdTimer = setTimeout(() => {
         holdTimer = null;
         if (mode === "move" && touches.size === 1 && moved < TAP_SLOP) {
           mode = "drag";
@@ -179,7 +183,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
       mode = "idle";
       return;
     }
-    const isTap = now - downAt < TAP_MS + (maxFingers > 1 ? 100 : 0) && moved < TAP_SLOP;
+    const isTap = !onlyMove && now - downAt < TAP_MS + (maxFingers > 1 ? 100 : 0) && moved < TAP_SLOP;
     if (mode === "drag") {
       pointer.button("left", false);
       lastTap = { t: 0, clicks: 0 };
