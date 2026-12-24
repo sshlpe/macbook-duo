@@ -7,7 +7,7 @@ type Swipe3 = (dir: "left" | "right" | "up" | "down") => void;
 
 export class KeyPad {
   private on = new Map<string, (e: never) => void>();
-  private moveOnly = false;
+  private start: "move" | "drag" | undefined;
   private stop: () => void;
 
   constructor(pointer: Pointer, swipe3: Swipe3) {
@@ -17,12 +17,13 @@ export class KeyPad {
       removeEventListener: (t: string) => this.on.delete(t),
       setPointerCapture() {},
     } as unknown as HTMLElement;
-    this.stop = trackpad(target, pointer, { swipe3, moveOnly: () => this.moveOnly });
+    this.stop = trackpad(target, pointer, { swipe3, start: () => this.start });
   }
 
-  /** `moveOnly`: el dedo que venía apretando la letra; solo mueve (soltarlo no es clic, ni quedarse quieto arrastra). */
-  down(e: PointerEvent, moveOnly = false) {
-    this.moveOnly = moveOnly;
+  /** `start` "move": el dedo que venía apretando la letra; solo mueve (soltarlo no es clic, ni quedarse quieto arrastra).
+   *  "drag": sostiene el clic mientras otro dedo mueve. */
+  down(e: { pointerId: number; clientX: number; clientY: number }, start?: "move" | "drag") {
+    this.start = start;
     // Puede venir de un pointermove (button = -1): se arma como un toque nuevo.
     this.fire("pointerdown", { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY, pointerType: "touch", button: 0, preventDefault() {} });
   }

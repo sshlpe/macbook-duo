@@ -33,7 +33,7 @@
     /** Tecla con símbolo arriba: se escribe al soltar; deslizar hacia abajo escribe el de arriba (como en iPad). */
     flick?: { y0: number; done: boolean; el: HTMLElement }; menuT?: ReturnType<typeof setTimeout>;
     /** Teclado como trackpad: `ready` = ya se mantuvo lo suficiente (o se venía moviendo el mouse) y moverse mueve el cursor. */
-    pad?: { x: number; y: number; slop: number; ready: boolean; t?: ReturnType<typeof setTimeout> } };
+    pad?: { x: number; y: number; at: { pointerId: number; clientX: number; clientY: number }; t0: number; slop: number; ready: boolean; t?: ReturnType<typeof setTimeout> } };
   const timers = new Map<number, Press>();
   const FLICK_PX = 20; // al escribir rápido el dedo resbala un poco: menos que esto no es deslizar
   const Y = (e: PointerEvent) => local(e.clientX, e.clientY).y;
@@ -60,18 +60,30 @@
     padOn = padFingers.size > 0;
   }
 
-  /** El dedo que apretaba una letra pasa a mover el cursor. */
-  function toPad(e: PointerEvent, t: Press) {
+  /** Un dedo que apretaba una letra pasa al trackpad: esa letra ya no se escribe. */
+  function leaveKey(id: number, t: Press) {
     clearTimeout(t.menuT); clearTimeout(t.hold); clearInterval(t.rep); clearTimeout(t.pad?.t);
-    timers.delete(e.pointerId);
-    const { [e.pointerId]: _, ...rest } = pressed;
+    timers.delete(id);
+    const { [id]: _, ...rest } = pressed;
     pressed = rest;
     popup = null;
     dropTouch();
-    padFingers.add(e.pointerId);
+    padFingers.add(id);
     padGesture.moved = true;
     padOn = true;
-    pad!.down(e, padFingers.size === 1);
+  }
+
+  /** El dedo se movió: mueve el cursor. Si otro dedo está quieto sobre una letra, ese sostiene el clic y este arrastra
+   *  (como en el trackpad). */
+  function toPad(e: PointerEvent, t: Press) {
+    const holder = padFingers.size ? undefined
+      : [...timers].find(([id, h]) => id !== e.pointerId && h.pad?.ready && performance.now() - h.pad.t0 >= PAD_HOLD_MS);
+    if (holder) {
+      leaveKey(...holder);
+      pad!.down(holder[1].pad!.at, "drag");
+    }
+    leaveKey(e.pointerId, t);
+    pad!.down(e, padFingers.size === 1 ? "move" : undefined);
   }
 
   /** Un toque nuevo: ¿es del trackpad y no de una tecla? */
@@ -164,8 +176,9 @@
       const opts = options(k);
       const asPad = !!pad && LETTER.test(k.base ?? "");
       if (asPad) {
-        const moving = !!after && !after.click; // se venía moviendo el cursor: no hace falta volver a esperar
-        const p: NonNullable<Press["pad"]> = { ...local(e.clientX, e.clientY), slop: moving ? 8 : 4, ready: moving };
+        // Sin esperar si se venía moviendo el cursor, o si otro dedo ya está sosteniendo una letra.
+        const moving = (!!after && !after.click) || [...timers.values()].some((o) => o !== t && o.pad?.ready);
+        const p: NonNullable<Press["pad"]> = { ...local(e.clientX, e.clientY), at: { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY }, t0: performance.now(), slop: moving ? 8 : 4, ready: moving };
         t.pad = p;
         if (!moving) p.t = setTimeout(() => { p.ready = true; popup = null; padOn = true; }, PAD_HOLD_MS);
       }
