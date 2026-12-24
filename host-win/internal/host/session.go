@@ -43,6 +43,7 @@ type SessionDeps struct {
 	OnState          func(*Session)
 	OnAuthenticated  func(*Session, proto.Hello)
 	OnDisplayRequest func(proto.DisplayRequest)
+	OnThumbsRequest  func()
 	OnHostUpdate     func(proto.HostUpdateAction, string) // acción, nombre del dispositivo
 	OnTransport      func(direct bool, mbps float64)
 	OnKeyframe       func()
@@ -475,6 +476,10 @@ func (s *Session) handleControl(msg proto.Message) {
 	case proto.DisplayRequest:
 		if s.Authenticated() && s.d.OnDisplayRequest != nil {
 			s.d.OnDisplayRequest(m)
+		}
+	case proto.DisplayThumbsGet:
+		if s.Authenticated() && s.d.OnThumbsRequest != nil {
+			s.d.OnThumbsRequest()
 		}
 	case proto.VideoTransport:
 		if s.Authenticated() && s.d.OnTransport != nil {

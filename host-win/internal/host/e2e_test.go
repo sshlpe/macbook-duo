@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"net/url"
@@ -100,6 +101,7 @@ func (v *viewer) respond(nonce string) {
 }
 
 func TestEndToEndPairingAndDirectVideo(t *testing.T) {
+	t.Setenv("DUO_DISPLAYS", "2")
 	if _, err := os.Stat("/opt/homebrew/lib/libopenh264.dylib"); err != nil {
 		t.Skip("sin openh264")
 	}
@@ -157,7 +159,15 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 	c.Loop.Post(func() { c.onSignal(proto.Join{ViewerID: "v1"}) })
 
 	deadline := time.After(20 * time.Second)
-	var gotOK, gotState, gotDisplays, gotUpdate, gotKey bool
+	var gotOK, gotState, gotDisplays, gotUpdate, gotKey, asked, gotSecond bool
+	thumbs := map[int]bool{}
+	// Con lo básico listo, el selector de pantallas: miniaturas y cambio al segundo monitor.
+	askSecond := func() {
+		asked = true
+		two := 2
+		v.send(proto.DisplayThumbsGet{})
+		v.send(proto.DisplayRequest{Mode: proto.DisplayRequestModeMirror, Px: proto.Size{W: 800, H: 600}, UiScale: 1, Fps: 60, Target: &two})
+	}
 	finish := func() {
 		c.Disconnect()
 		time.Sleep(200 * time.Millisecond)
@@ -170,7 +180,7 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 	for {
 		select {
 		case <-deadline:
-			t.Fatalf("tiempo agotado: pair.ok=%v display.state=%v display.list=%v host.update.state=%v", gotOK, gotState, gotDisplays, gotUpdate)
+			t.Fatalf("tiempo agotado: pair.ok=%v display.state=%v display.list=%v host.update.state=%v miniaturas=%d segundo=%v", gotOK, gotState, gotDisplays, gotUpdate, len(thumbs), gotSecond)
 		case e := <-v.events:
 			switch m := e.(type) {
 			case proto.PairDenied:
@@ -189,6 +199,17 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 				_ = v.input.SendText(string(b))
 			case proto.DisplayState:
 				gotState = true
+				if asked && m.DisplayID == 2 {
+					if m.Px.W != 750 || m.Px.H != 600 {
+						t.Errorf("segundo monitor: px = %vx%v, se esperaba 750x600", m.Px.W, m.Px.H)
+					}
+					gotSecond = true
+					if len(thumbs) == 2 {
+						finish()
+						return
+					}
+					continue
+				}
 				if m.Px.W != 800 || m.Px.H != 450 {
 					t.Errorf("display.state px = %vx%v, se esperaba 800x450 (1920x1080 dentro de 800x600)", m.Px.W, m.Px.H)
 				}
@@ -199,12 +220,25 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 					}
 					gotUpdate = true
 					if gotKey {
-						finish()
-						return
+						askSecond()
 					}
 				}
 			case proto.DisplayList:
-				gotDisplays = len(m.Displays) == 1
+				gotDisplays = len(m.Displays) == 2
+				if gotDisplays && (m.Displays[1].Frame == nil || m.Displays[1].Frame.X != -1280) {
+					t.Fatalf("frame del segundo monitor = %+v", m.Displays[1].Frame)
+				}
+			case proto.DisplayThumbs:
+				for _, th := range m.Thumbs {
+					if raw, err := base64.StdEncoding.DecodeString(th.Jpeg); err != nil || !bytes.HasPrefix(raw, []byte{0xff, 0xd8}) || th.W != 360 {
+						t.Fatalf("miniatura %d inválida (%d px, %v)", th.ID, th.W, err)
+					}
+					thumbs[th.ID] = true
+				}
+				if gotSecond && len(thumbs) == 2 {
+					finish()
+					return
+				}
 			case []byte:
 				if len(m) < directHeader {
 					t.Fatal("trozo corto")
@@ -233,8 +267,7 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 					t.Logf("keyframe de %d bytes en %d trozos", len(au), total)
 					gotKey, keySeq = true, ^uint32(0)
 					if gotUpdate {
-						finish()
-						return
+						askSecond()
 					}
 				}
 			}

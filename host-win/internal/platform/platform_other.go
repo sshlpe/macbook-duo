@@ -4,6 +4,8 @@ package platform
 
 import (
 	"fmt"
+	"image"
+	"image/color"
 	"os"
 	"os/exec"
 	"sync"
@@ -18,9 +20,25 @@ import (
 // Init no hace nada fuera de Windows.
 func Init() error { return nil }
 
-// Displays: una pantalla de prueba de 1920×1080.
+// Displays: una pantalla de prueba de 1920×1080. Con DUO_DISPLAYS=2, otra a su izquierda.
 func Displays() []Display {
-	return []Display{{ID: 1, Name: "Patrón de prueba", Bounds: input.Rect{W: 1920, H: 1080}, Scale: 1, Primary: true}}
+	out := []Display{{ID: 1, Name: "Patrón de prueba", Bounds: input.Rect{W: 1920, H: 1080}, Scale: 1, Primary: true}}
+	if os.Getenv("DUO_DISPLAYS") == "2" {
+		out = append(out, Display{ID: 2, Name: "Patrón 2", Bounds: input.Rect{X: -1280, W: 1280, H: 1024}, Scale: 1})
+	}
+	return out
+}
+
+// Thumbnail: un color liso por monitor.
+func Thumbnail(d Display, w int) (image.Image, error) {
+	img := image.NewRGBA(image.Rect(0, 0, w, max(w*d.Bounds.H/d.Bounds.W, 1)))
+	c := color.RGBA{uint8(d.ID * 90), 120, 200, 255}
+	for y := range img.Rect.Dy() {
+		for x := range w {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	return img, nil
 }
 
 // OpenCapture: un patrón animado a 30 fps (una barra que se mueve y bloques de "texto").

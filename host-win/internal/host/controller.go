@@ -1,8 +1,11 @@
 package host
 
 import (
+	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"net/url"
 	"reflect"
 	"time"
@@ -48,6 +51,7 @@ type Controller struct {
 	pipeline  *Pipeline
 	displays  []platform.Display
 	current   platform.Display
+	thumbing  bool // hay miniaturas en camino
 	ice       []webrtc.ICEServer
 	code      *store.PairingCode
 	page      *pairingPage
@@ -268,6 +272,7 @@ func (c *Controller) newSession() {
 		},
 		OnAuthenticated:  c.onAuthenticated,
 		OnDisplayRequest: c.onDisplayRequest,
+		OnThumbsRequest:  c.onThumbsRequest,
 		OnHostUpdate: func(action proto.HostUpdateAction, device string) {
 			if s != c.session {
 				return
@@ -342,11 +347,57 @@ func (c *Controller) sendDisplays() {
 		return
 	}
 	list := make([]proto.MacDisplay, 0, len(c.displays))
+	// Lugar en el escritorio: todo con la escala del principal. Con la de cada uno, monitores de distinta escala
+	// quedarían encimados o separados.
+	unit := 1.0
+	if len(c.displays) > 0 {
+		unit = c.displays[0].Scale
+	}
 	for _, d := range c.displays {
+		b := d.Bounds
 		list = append(list, proto.MacDisplay{ID: d.ID, Name: d.Name, Main: d.Primary, Builtin: false,
-			Pt: proto.Size{W: float64(d.Bounds.W) / d.Scale, H: float64(d.Bounds.H) / d.Scale}})
+			Pt:    proto.Size{W: float64(d.Bounds.W) / d.Scale, H: float64(d.Bounds.H) / d.Scale},
+			Frame: &proto.Rect{X: float64(b.X) / unit, Y: float64(b.Y) / unit, W: float64(b.W) / unit, H: float64(b.H) / unit}})
 	}
 	c.session.SendControl(proto.DisplayList{Displays: list})
+}
+
+// onThumbsRequest: el teléfono abrió el selector de pantallas. Un mensaje por monitor (la PWA los va juntando):
+// con varios monitores, uno solo podría pasar los 64 KB que admite el canal.
+func (c *Controller) onThumbsRequest() {
+	s, displays := c.session, c.displays
+	if s == nil || c.thumbing {
+		return
+	}
+	c.thumbing = true
+	go func() { // capturar y comprimir, fuera del loop
+		defer c.Loop.Post(func() { c.thumbing = false })
+		for _, d := range displays {
+			t, err := thumbnail(d)
+			if err != nil {
+				logx.Printf("miniatura de %s: %v", d.Name, err)
+				continue
+			}
+			c.Loop.Post(func() {
+				if s == c.session && s.Authenticated() {
+					s.SendControl(proto.DisplayThumbs{Thumbs: []proto.DisplayThumb{t}})
+				}
+			})
+		}
+	}()
+}
+
+func thumbnail(d platform.Display) (proto.DisplayThumb, error) {
+	img, err := platform.Thumbnail(d, 360)
+	if err != nil {
+		return proto.DisplayThumb{}, err
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 60}); err != nil {
+		return proto.DisplayThumb{}, err
+	}
+	r := img.Bounds()
+	return proto.DisplayThumb{ID: d.ID, Jpeg: base64.StdEncoding.EncodeToString(buf.Bytes()), W: r.Dx(), H: r.Dy()}, nil
 }
 
 // onDisplayRequest: en Windows no hay pantalla virtual (haría falta un driver); "A la medida" transmite el
