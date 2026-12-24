@@ -96,6 +96,15 @@
   $effect(() => localStorage.setItem("deck", deck));
   const kbShown = $derived(deck === "kbpad");
   const showPad = $derived(kbShown);
+  /** Qué hace el dedo sobre la pantalla: "touch" = clic donde toca; "trackpad" = solo mueve el cursor (relativo). */
+  type ScreenInput = "touch" | "trackpad";
+  let screenInput = $state<ScreenInput>(localStorage.getItem("screenInput") === "trackpad" ? "trackpad" : "touch");
+  function setScreenInput(v: ScreenInput) {
+    if (v === screenInput) return;
+    tick();
+    screenInput = v;
+    localStorage.setItem("screenInput", v);
+  }
 
   // ---- pantalla del Mac (E4): virtual a la medida del área de video, o espejo de la real ----
   type DisplayPref = "virtual" | "mirror";
@@ -622,12 +631,15 @@
     };
   });
 
-  // Gestos: la pantalla es táctil (o trackpad en "completa + trackpad"); el área inferior, trackpad.
+  // Gestos: la pantalla es táctil o trackpad (screenInput); el área inferior, siempre trackpad.
   $effect(() => {
     if (phase.kind !== "connected" || !screenEl) return;
     const offs: (() => void)[] = [];
     const swipe3 = (dir: keyof typeof SWIPE3) => (rawOk ? kb.shortcut(SWIPE3_WIN[dir], true) : kb.shortcut(SWIPE3[dir]));
-    offs.push(touchscreen(screenEl, pointer, { ...view, swipe3 }));
+    // Sobre la pantalla el trackpad sí lleva zoom: es la única forma de ampliar la vista en ese modo.
+    offs.push(screenInput === "trackpad"
+      ? trackpad(screenEl, pointer, { swipe3, zoom: zoomer })
+      : touchscreen(screenEl, pointer, { ...view, swipe3 }));
     if (padEl) offs.push(trackpad(padEl, pointer, { swipe3 })); // sin zoom: en el trackpad un pellizco se confundía con el scroll
     // Sin esto iOS puede seleccionar texto o abrir la lupa del sistema al mantener el dedo.
     const noDefault = (e: TouchEvent) => e.preventDefault();
@@ -862,6 +874,9 @@
             <Icon name="monitor" size={14} /><span>{macDisplays.find((d) => d.id === activeMonitor)?.name ?? "Pantalla"}</span>
           </button>
         {/if}
+        <button class="tb-btn icon" class:on={screenInput === "trackpad"} aria-pressed={screenInput === "trackpad"}
+          onclick={() => setScreenInput(screenInput === "trackpad" ? "touch" : "trackpad")}
+          aria-label="Usar la pantalla como trackpad"><Icon name="trackpad" size={14} /></button>
         <!-- Subir ya está junto al trackpad; aquí solo cuando los controles de abajo están escondidos. -->
         {#if deck === "full" || padBeside}
           <button class="tb-btn icon" onclick={pickFiles} aria-label="Subir archivos al {kind}"><Icon name="upload" size={14} /></button>
@@ -879,6 +894,11 @@
     <div class="sheet" class:under={topbar} role="dialog">
       <h2>{displayName(pairing)}</h2>
 
+      <div class="seg-label">Al tocar la pantalla</div>
+      <div class="seg">
+        <button class:on={screenInput === "touch"} onclick={() => setScreenInput("touch")}>Clic donde toco</button>
+        <button class:on={screenInput === "trackpad"} onclick={() => setScreenInput("trackpad")}>Como trackpad</button>
+      </div>
       {#if isWin}
         <div class="seg-label">Teclado</div>
         <div class="seg">
@@ -1196,6 +1216,7 @@
     box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .22), 0 1px 0 rgba(0, 0, 0, .85);
   }
   .tb-btn { flex: 0 0 auto; width: 30px; padding: 0; display: grid; place-items: center; color: #c7c7cc; }
+  .tb-btn.on { color: var(--accent); }
   .tb-btn:active { background-color: #636368; }
   .tb-status {
     min-width: 0; flex: 0 1 auto; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 2px;

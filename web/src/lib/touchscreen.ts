@@ -22,9 +22,9 @@ const HOLD_MS = 350;
 const MULTI_TAP_MS = 300;
 const MULTI_TAP_RADIUS = 22;
 /** px de movimiento (avance del centro o cambio de separación) antes de decidir entre scroll y pellizco. */
-const DECIDE_PX = 12;
+export const DECIDE_PX = 12;
 /** Pellizco si la separación de los dedos cambia al menos esta fracción de lo que avanza su centro. */
-const PINCH_VS_TRAVEL = 0.7;
+export const PINCH_VS_TRAVEL = 0.7;
 const EDGE = 24;              // cerca del borde de la pantalla, iOS tiene sus gestos
 
 export interface TouchscreenView {

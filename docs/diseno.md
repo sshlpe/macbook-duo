@@ -146,6 +146,8 @@ Objetivo: que con el teclado abierto y sin trackpad se pueda hacer **todo** toca
 
 > **Revisado tras probar E4 en el Duo (2026-12-18):** la pantalla es siempre táctil (P2); el modo "trackpad sobre la pantalla" se quitó. En el trackpad (P1) se quitó el zoom (un pellizco se confundía con el scroll) y se agregó **mantener ~0,35 s = botón apretado** (mover arrastra, soltar suelta), además de tap y luego arrastrar con 0,45 s de margen. Cada clic del trackpad dibuja un anillo en el cursor. La forma del cursor (flecha, I-beam, mano) se reconoce por proporciones: en macOS 26 el cursor del sistema viene escalado.
 
+> **Vuelve como opción (2026-12-24):** la pantalla se puede usar como trackpad, como en Remote Desktop (Ajustes → "Al tocar la pantalla", o el botón de la barra superior). El valor por defecto sigue siendo táctil. El dedo mueve el cursor en forma relativa y un tap hace clic donde está el cursor, no donde se toca. Son los gestos de P1, más el pellizco para el zoom local centrado en el cursor; la vista ampliada sigue al cursor y la ganancia se divide por el zoom. El pellizco se distingue del scroll con el criterio de P2. El trackpad de abajo sigue sin zoom.
+
 ~~En el **trackpad** (P1), pellizcar con dos dedos también es zoom local, centrado en el cursor, y la vista ampliada sigue al cursor cuando se acerca al borde (como el Zoom de accesibilidad de macOS).~~
 
 **Reglas para desambiguar:**

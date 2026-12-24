@@ -4,9 +4,10 @@
 //           arrastrando, un segundo dedo puede "remar": el primero sostiene el clic y el otro mueve el cursor
 //           en pasadas cortas (apoyar, deslizar, levantar, repetir); el botón se suelta al levantar todos.
 //   2 dedos: tap = clic secundario · deslizar = scroll con inercia · pellizcar = zoom (si se pasa opts.zoom)
+// Se usa en el área de trackpad (sin zoom) y, si se elige en ajustes, sobre la pantalla misma (con zoom).
 // 3 y 4 dedos son E5.
-import { Momentum, PINCH_RATIO, Velocity, twoFingers, type Pointer, type Zoom } from "./pointer";
-import { swipeDir } from "./touchscreen";
+import { Momentum, Velocity, twoFingers, type Pointer, type Zoom } from "./pointer";
+import { DECIDE_PX, PINCH_VS_TRAVEL, swipeDir } from "./touchscreen";
 import { local, stageSize } from "./coords";
 
 /** Coordenadas del toque en el escenario (que puede estar girado; ver coords.ts). */
@@ -39,6 +40,7 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
   let scrolling = false;
   let twoKind: "scroll" | "pinch" | null = null;
   let d0 = 0, dPrev = 0;
+  let c0 = { x: 0, y: 0 };
 
   const centroid = () => {
     let x = 0, y = 0;
@@ -53,7 +55,8 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
     // ancho del propio trackpad, en horizontal (trackpad angosto al lado del video) la ganancia salía 3–4× mayor.
     const { w, h } = stageSize();
     const base = pointer.pt.w / Math.max(Math.min(w, h), 1) * 0.55; // ~media pantalla por pasada lenta
-    return base * Math.min(1 + speed * 1.6, 4.5);
+    // Con la vista ampliada, el cursor avanza lo mismo en el teléfono: más zoom, más precisión en el Mac.
+    return (base * Math.min(1 + speed * 1.6, 4.5)) / (opts.zoom?.level() ?? 1);
   };
 
   let lastMoveT = 0;
@@ -92,8 +95,8 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
       twoKind = null;
       d0 = dPrev = twoFingers(touches.values()).d;
       vel.reset();
-      const c = centroid();
-      vel.add(c.x, c.y, now);
+      c0 = centroid();
+      vel.add(c0.x, c0.y, now);
     } else if (touches.size === 3 && mode === "two" && !scrolling && twoKind !== "pinch") {
       mode = "three";
 
@@ -115,12 +118,23 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
       vel.add(after.x, after.y, now);
       const { d } = twoFingers(touches.values());
       if (!twoKind) {
-        // Se decide una vez: pellizco si la distancia entre dedos cambia antes de que se deslicen.
-        if (opts.zoom && d0 && Math.abs(d / d0 - 1) > PINCH_RATIO) { twoKind = "pinch"; dPrev = d; return; }
+        if (opts.zoom) {
+          // Con zoom se decide una vez y con el mismo criterio que la pantalla táctil (ver touchscreen.ts).
+          if (touches.size !== 2) return;
+          const tx = after.x - c0.x, ty = after.y - c0.y;
+          const travel = Math.hypot(tx, ty), spread = Math.abs(d - d0);
+          if (Math.max(travel, spread) < DECIDE_PX) return;
+          if (spread >= 8 && spread > travel * PINCH_VS_TRAVEL) { twoKind = "pinch"; dPrev = d; return; }
+          twoKind = "scroll";
+          pointer.scroll(tx * scrollScale, ty * scrollScale, "began"); // incluye lo recorrido mientras se decidía
+          scrolling = true;
+          return;
+        }
         if (moved < 4) return;
         twoKind = "scroll";
       }
       if (twoKind === "pinch") {
+        if (touches.size !== 2) return; // se levantó un dedo: la distancia ya no vale
         if (dPrev) opts.zoom!.pinch(d / dPrev); // centrado en el cursor, como el zoom de macOS
         dPrev = d;
         return;
@@ -232,6 +246,9 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
   return () => {
     momentum.stop();
     clearHold();
+    // Al cambiar de modo o de layout a mitad de un gesto, nada queda apretado en el computador.
+    if (mode === "drag") pointer.button("left", false);
+    if (scrolling) pointer.scroll(0, 0, "ended");
     el.removeEventListener("pointerdown", down);
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);

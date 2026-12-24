@@ -111,9 +111,6 @@ export function twoFingers(pts: Iterable<{ x: number; y: number }>) {
   return { d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
 }
 
-/** Umbral para decidir que dos dedos están pellizcando y no deslizando. */
-export const PINCH_RATIO = 0.08;
-
 export const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
 /** Velocidad de un dedo a partir de las muestras de los últimos ~100 ms (en unidades/ms). */
