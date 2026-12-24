@@ -236,7 +236,7 @@
   let lvhH = $state(0);
   /** Alto de la zona segura de arriba (la barra de estado de iOS), medido con una sonda. */
   let safeTop = $state(0);
-  /** La franja de la barra de estado se usa como barra propia (estado del Mac y botones rápidos) solo si es
+  /** La franja de la barra de estado se usa como barra propia (estado del Mac, sin botones) solo si es
    *  alta (≥ 70 px, como en el Duo, que deja ~82 px con la hora y el wifi a la derecha) y sin giro: en un
    *  iPhone normal (~59 px, hora a la izquierda) chocaría con la hora; ahí sigue la pastilla flotante. */
   const topbar = $derived(rotation === 0 && safeTop >= 70);
@@ -749,6 +749,9 @@
         {#if macDisplays.length > 1}
           <button class="sk icon" onclick={openPicker} aria-label="Cambiar de pantalla"><Icon name="monitor" size={15} /></button>
         {/if}
+        <button class="sk icon" class:on={screenInput === "trackpad"} aria-pressed={screenInput === "trackpad"}
+          onclick={() => setScreenInput(screenInput === "trackpad" ? "touch" : "trackpad")}
+          aria-label="Usar la pantalla como trackpad"><Icon name="trackpad" size={15} /></button>
         <!-- Pantalla completa arriba, lejos de donde se sostiene el teléfono (abajo se tocaba sin querer). -->
         <button class="sk icon" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={15} /></button>
       </div>
@@ -845,42 +848,19 @@
   {/if}
 
   {#if topbar}
-    <!-- Barra propia en la franja de la barra de estado: el video queda sin nada encima. Los botones van
-         pegados al borde de abajo de la franja, lejos del borde de la pantalla que iOS usa para sus gestos. -->
+    <!-- Estado en la franja de la barra de estado de iOS. Solo información: iOS se queda con los toques en esa
+         zona, así que ahí no va ningún botón (los hubo y no respondían). Los controles van en la fila de atajos. -->
     <div class="topbar">
-      <!-- El estado es información, no un botón más: texto como el título de una ventana, sin fondo. -->
-      <button class="tb-status" class:ok={connected} onclick={() => { tick(); sheet = !sheet; }} aria-label="Ajustes y estado">
+      <div class="tb-status" class:ok={connected}>
         <span class="dot {connected ? quality : ''}"></span><span class="tb-name">{connected ? displayName(pairing) : "Sin conexión"}</span>
         {#if connected && stats.rttMs != null}<span class="tb-rtt">{Math.round(stats.rttMs)} ms</span>{/if}
-        <span class="tb-chev"><Icon name="right" size={11} /></span>
-      </button>
+      </div>
       {#if upload}
         <!-- Subidas en la propia barra, no en un aviso encima del video. -->
         <div class="tb-upload" class:error={upload.error} role="status">
           <span>{upload.text}</span>
           {#if upload.pct != null}<div class="bar"><div style:width="{upload.pct}%"></div></div>{/if}
         </div>
-      {:else if connected}
-        <!-- Segmentado: muestra el modo actual sin ambigüedad, y tocar el activo no hace nada (el Mac no
-             reacomoda ventanas por un toque sin querer). Con varios monitores, "Espejo" abre el selector. -->
-        {#if !isWin}
-          <div class="tb-seg" role="group" aria-label="Forma de la pantalla del {kind}">
-            <button class:on={displayPref === "virtual"} onclick={() => chooseMode("virtual")}>Medida</button>
-            <button class:on={displayPref === "mirror"} onclick={() => chooseMode("mirror")}>Tal cual</button>
-          </div>
-        {/if}
-        {#if macDisplays.length > 1}
-          <button class="tb-btn tb-mon" onclick={openPicker} aria-label="Elegir pantalla del {kind}">
-            <Icon name="monitor" size={14} /><span>{macDisplays.find((d) => d.id === activeMonitor)?.name ?? "Pantalla"}</span>
-          </button>
-        {/if}
-        <button class="tb-btn icon" class:on={screenInput === "trackpad"} aria-pressed={screenInput === "trackpad"}
-          onclick={() => setScreenInput(screenInput === "trackpad" ? "touch" : "trackpad")}
-          aria-label="Usar la pantalla como trackpad"><Icon name="trackpad" size={14} /></button>
-        <!-- Subir ya está junto al trackpad; aquí solo cuando los controles de abajo están escondidos. -->
-        {#if deck === "full" || padBeside}
-          <button class="tb-btn icon" onclick={pickFiles} aria-label="Subir archivos al {kind}"><Icon name="upload" size={14} /></button>
-        {/if}
       {/if}
     </div>
   {:else if !padBeside}
@@ -923,13 +903,6 @@
         <button class:on={keyHaptic} onclick={() => { keyHaptic = true; setHaptic(true); haptic(); }}>Sí</button>
         <button class:on={!keyHaptic} onclick={() => { keyHaptic = false; setHaptic(false); }}>No</button>
       </div>
-      {#if directVideoSupported()}
-        <div class="seg-label">Transporte de video</div>
-        <div class="seg">
-          <button class:on={!directOn} onclick={() => setDirect(false)}>WebRTC</button>
-          <button class:on={directOn} onclick={() => setDirect(true)}>Directo</button>
-        </div>
-      {/if}
       {#if !isWin}
         <div class="seg-label">Pantalla del Mac</div>
         <div class="seg">
@@ -993,6 +966,14 @@
           <dt>Envío ({kind})</dt><dd>{stats.tx?.fps != null ? `${Math.round(stats.tx.fps)} fps · encode ${(stats.tx.encodeMs ?? 0).toFixed(1)} ms · ${stats.tx.limitedBy ?? "?"}` : "—"}</dd>
         {/if}
       </dl>
+      <!-- Avanzado: casi nunca se toca, por eso va aquí y no con los ajustes. -->
+      {#if directVideoSupported()}
+        <div class="seg-label">Transporte de video</div>
+        <div class="seg">
+          <button class:on={!directOn} onclick={() => setDirect(false)}>WebRTC</button>
+          <button class:on={directOn} onclick={() => setDirect(true)}>Directo</button>
+        </div>
+      {/if}
       <button class="wide" onclick={runLatency} disabled={!connected || !!(lat && !lat.result && !lat.error)}>Medir latencia</button>
       </details>
       <div class="actions">
@@ -1063,6 +1044,7 @@
   .kbar .sk span { overflow: hidden; text-overflow: ellipsis; }
   .kbar .sk.esc { flex: .7 1 0; font-size: 13px; }
   .kbar .sk.icon { flex: .6 1 0; }
+  .kbar .sk.on { color: var(--accent); }
   .kbar .sk:active { background-color: #636368; color: #fff; transition: none; }
   /* Trackpad con columnas de botones a los lados (subir, pantalla completa, ajustes). */
   .padrow { flex: 1; min-height: 112px; display: flex; gap: 10px; align-items: stretch; }
@@ -1115,8 +1097,6 @@
   .card-where { font-size: 11px; color: var(--text-3); min-height: 13px; }
   .sheet-mon { margin-top: 6px; }
   .sheet-mon button { white-space: normal; text-align: left; }
-  .tb-mon { width: auto; display: flex; gap: 5px; padding: 0 8px; font-size: 12px; max-width: 130px; }
-  .tb-mon span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .clip-h .x { padding: 4px; background: none; color: var(--text-2); }
   .clip-l { font-size: 12px; color: var(--text-3); margin-top: 4px; }
   .clip-t {
@@ -1208,34 +1188,16 @@
     position: absolute; top: 0; left: calc(env(safe-area-inset-left) + 10px); right: 42%; height: env(safe-area-inset-top);
     display: flex; align-items: flex-end; gap: 6px; padding-bottom: 6px; z-index: 5; pointer-events: none;
   }
-  .topbar > * { pointer-events: auto; }
-  /* Mismo lenguaje que la fila de atajos del teclado: teclas con degradado, no pastillas. */
-  .tb-btn, .tb-seg {
-    height: 28px; border-radius: 8px;
-    background-color: #28282b; background-image: linear-gradient(rgba(255, 255, 255, .045), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, .05));
-    box-shadow: inset 0 .5px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .22), 0 1px 0 rgba(0, 0, 0, .85);
-  }
-  .tb-btn { flex: 0 0 auto; width: 30px; padding: 0; display: grid; place-items: center; color: #c7c7cc; }
-  .tb-btn.on { color: var(--accent); }
-  .tb-btn:active { background-color: #636368; }
   .tb-status {
     min-width: 0; flex: 0 1 auto; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 2px;
     background: none; color: var(--text-1); font-size: 13px; font-weight: 600; white-space: nowrap; border-radius: 8px;
   }
-  .tb-status:active { background: #1c1c1e; }
   .tb-name { overflow: hidden; text-overflow: ellipsis; }
   .tb-rtt { color: var(--text-3); font-weight: 500; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .tb-chev { display: grid; color: var(--text-3); transform: rotate(90deg); }
   .tb-status .dot { flex: 0 0 auto; }
   .tb-status.ok .dot.good { background: var(--green); }
   .tb-status.ok .dot.fair { background: var(--yellow); }
   .tb-status.ok .dot.poor { background: #ff9f0a; }
-  .tb-seg { flex: 0 0 auto; display: flex; padding: 2px; gap: 2px; margin-left: auto; }
-  .tb-seg button {
-    height: 24px; padding: 0 9px; border-radius: 6px; background: none; color: var(--text-3);
-    font-size: 12px; font-weight: 500; white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis;
-  }
-  .tb-seg button.on { background: #48484c; color: var(--text-1); }
   .tb-upload { flex: 1 1 0; min-width: 0; height: 28px; display: flex; flex-direction: column; justify-content: center; gap: 4px; font-size: 12px; color: var(--text-2); }
   .tb-upload span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tb-upload.error { color: #ff9f0a; }
@@ -1257,7 +1219,7 @@
   /* Ajustes en el naranja de la app, con brillo: se encuentra sin leer. */
   .kbar .sk.gear, .round.gear { color: var(--accent); }
   .gear :global(svg) { filter: drop-shadow(0 0 5px var(--accent)); }
-  .diag .wide { width: 100%; font-size: 14px; }
+  .diag .wide { width: 100%; margin-top: 10px; font-size: 14px; }
   .lat-big { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .lat-big span { font-size: 13px; font-weight: 400; color: var(--text-2); }
   .seg-label { font-size: 12px; color: var(--text-3); margin: 10px 0 6px; }
