@@ -31,7 +31,8 @@ El DO **no interpreta** SDP ni ICE; solo reenvía mensajes y gestiona la presenc
 
 Reglas:
 - Un solo viewer activo por Room. Un segundo `join` desplaza al anterior, que recibe `bye`. Esto permite pasar de la pestaña de Safari a la PWA sin bloquearse.
-- El host mantiene un heartbeat (ping/pong de WebSocket). Si se cae, el DO marca `host:false`.
+- El host mantiene un heartbeat (ping/pong de WebSocket) y reconecta si un ping no vuelve en 10 s. Si se cae, el DO marca `host:false`.
+- Con la sesión abierta, el latido es `stats` por `control`, cada segundo aunque no salga video. El teléfono reconecta tras 10 s sin él (7 s si no llega ningún paquete, 4 s al volver de segundo plano) y al reconectar manda `client.log` con lo que anotó del corte.
 
 ## 2. Canales WebRTC
 

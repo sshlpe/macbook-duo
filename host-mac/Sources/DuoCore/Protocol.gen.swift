@@ -504,6 +504,16 @@ public struct StreamKeyframe: Codable, Equatable, Sendable {
     }
 }
 
+/// Teléfono → host, tras pair.ok: lo que anotó el teléfono desde la última conexión (cortes, segundo plano, red). El host lo copia a su registro. Opcional: un host que no lo conoce lo ignora, por eso no sube la revisión.
+public struct ClientLog: Codable, Equatable, Sendable {
+    public static let type = "client.log"
+    public var t: String = "client.log"
+    public var events: [String]
+    public init(events: [String]) {
+        self.events = events
+    }
+}
+
 public struct Stats: Codable, Equatable, Sendable {
     public static let type = "stats"
     public var t: String = "stats"
@@ -879,6 +889,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
     case displayThumbsGet(DisplayThumbsGet)
     case displayThumbs(DisplayThumbs)
     case streamKeyframe(StreamKeyframe)
+    case clientLog(ClientLog)
     case stats(Stats)
     case capabilities(Capabilities)
     case screenshotNew(ScreenshotNew)
@@ -914,6 +925,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case "display.thumbs.get": self = .displayThumbsGet(try DisplayThumbsGet(from: decoder))
         case "display.thumbs": self = .displayThumbs(try DisplayThumbs(from: decoder))
         case "stream.keyframe": self = .streamKeyframe(try StreamKeyframe(from: decoder))
+        case "client.log": self = .clientLog(try ClientLog(from: decoder))
         case "stats": self = .stats(try Stats(from: decoder))
         case "capabilities": self = .capabilities(try Capabilities(from: decoder))
         case "screenshot.new": self = .screenshotNew(try ScreenshotNew(from: decoder))
@@ -949,6 +961,7 @@ public enum ControlMessage: Codable, Equatable, Sendable {
         case .displayThumbsGet(let m): try m.encode(to: encoder)
         case .displayThumbs(let m): try m.encode(to: encoder)
         case .streamKeyframe(let m): try m.encode(to: encoder)
+        case .clientLog(let m): try m.encode(to: encoder)
         case .stats(let m): try m.encode(to: encoder)
         case .capabilities(let m): try m.encode(to: encoder)
         case .screenshotNew(let m): try m.encode(to: encoder)

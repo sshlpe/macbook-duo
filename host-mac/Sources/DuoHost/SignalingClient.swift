@@ -1,3 +1,4 @@
+import AppKit
 import DuoCore
 import Foundation
 
@@ -11,6 +12,8 @@ final class SignalingClient: NSObject, URLSessionWebSocketDelegate {
     private var session: URLSession!
     private var task: URLSessionWebSocketTask?
     private var pingTimer: Timer?
+    private var retry: DispatchWorkItem?
+    private var wakeObserver: NSObjectProtocol?
     private var backoff: TimeInterval = 1
     private var stopped = false
     private(set) var connected = false
@@ -20,10 +23,19 @@ final class SignalingClient: NSObject, URLSessionWebSocketDelegate {
         self.identity = identity
         super.init()
         session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+        // Al despertar, la conexión suele estar muerta sin saberlo, o esperando un reintento largo.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, !self.stopped else { return }
+            if self.connected { self.ping(timeout: 5) } else if self.retry != nil { self.backoff = 1; self.connect() }
+        }
     }
+
+    deinit { if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) } }
 
     func connect() {
         stopped = false
+        retry?.cancel()
+        retry = nil
         let ts = Int(Date().timeIntervalSince1970)
         let key = identity.signalKey
         var comps = URLComponents(url: server, resolvingAgainstBaseURL: false)!
@@ -48,6 +60,8 @@ final class SignalingClient: NSObject, URLSessionWebSocketDelegate {
 
     func stop() {
         stopped = true
+        retry?.cancel()
+        retry = nil
         pingTimer?.invalidate()
         task?.cancel(with: .goingAway, reason: nil)
     }
@@ -81,18 +95,34 @@ final class SignalingClient: NSObject, URLSessionWebSocketDelegate {
         setConnected(true)
         pingTimer?.invalidate()
         pingTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            self?.task?.sendPing { _ in }
+            self?.ping(timeout: 10)
+        }
+    }
+
+    /// Si el ping no vuelve, la conexión está muerta aunque TCP no lo sepa todavía: se corta y
+    /// didCompleteWithError reconecta. Sin esto el Mac se creía conectado y el teléfono no lo encontraba.
+    private func ping(timeout: TimeInterval) {
+        guard let t = task else { return }
+        var answered = false // solo se toca en main
+        t.sendPing { err in DispatchQueue.main.async { if err == nil { answered = true } } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+            guard let self, !answered, !self.stopped, self.task === t, self.connected else { return }
+            duoLog("señalización: sin respuesta al ping")
+            t.cancel()
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard task === self.task else { return } // una conexión ya reemplazada
         pingTimer?.invalidate()
         setConnected(false)
         guard !stopped else { return }
         let status = (task.response as? HTTPURLResponse)?.statusCode
         let hint = status == 403 ? ": el servidor pide un código de invitación válido (menú → Cambiar servidor…)" : ""
         duoLog("señalización cerrada\(status.map { " (HTTP \($0))" } ?? "")\(hint); reintento en \(Int(backoff)) s")
-        DispatchQueue.main.asyncAfter(deadline: .now() + backoff) { [weak self] in self?.connect() }
+        let work = DispatchWorkItem { [weak self] in self?.connect() }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + backoff, execute: work)
         backoff = min(backoff * 2, 30)
     }
 }

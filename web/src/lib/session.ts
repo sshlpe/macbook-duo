@@ -8,6 +8,8 @@ import {
 } from "./protocol.gen";
 import { fingerprint, signAuth, signalKey, signalSignature } from "./crypto";
 import { savePairing, type Pairing } from "./pairing";
+import { Diag } from "./diag";
+import { ScreenAwake } from "./awake";
 
 export type Phase =
   | { kind: "idle" }
@@ -82,19 +84,34 @@ export class Session {
   private uploads = new Map<string, { ok: (name: string) => void; fail: (e: Error) => void }>();
   private watchdog: ReturnType<typeof setTimeout> | null = null;
   /**
-   * Latido: el Mac manda stats por control cada segundo. Al volver de segundo plano iOS deja la conexión
-   * muerta pero "connected" hasta ~30 s; sin mensajes en LIVENESS_MS se reconecta enseguida.
+   * Latido: el host manda stats por control cada segundo. Al volver de segundo plano iOS deja la conexión
+   * muerta pero "connected" hasta ~30 s: ahí, sin mensajes en 4 s se reconecta enseguida (`resumed`).
+   * El resto del tiempo se espera más: control comparte la asociación SCTP con el video, y un atasco del wifi
+   * retrasa los dos sin que la conexión esté muerta (cortes del 2026-12-24). Con paquetes llegando, 10 s; sin
+   * nada de nada, 7 s.
    */
   private lastControlAt = 0;
+  private lastNetAt = 0;
+  private prevNet = -1;
+  private resumed = false;
+  private diag: Diag;
+  private awake = new ScreenAwake();
   private graceUntil = 0;
   private hiddenAt = 0;
   private liveness: ReturnType<typeof setInterval> | null = null;
 
   constructor(private pairing: Pairing, private origin = location.origin) {
+    this.diag = new Diag(pairing.macId);
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") { this.hiddenAt = Date.now(); return; }
+      if (document.visibilityState === "hidden") {
+        this.hiddenAt = Date.now();
+        if (!this.stopped) this.diag.add(`a segundo plano o bloqueado (${this.phase.kind})`);
+        return;
+      }
       if (this.stopped) return;
       const away = Date.now() - this.hiddenAt;
+      this.diag.add(`de vuelta tras ${Math.round(away / 1000)} s`);
+      this.resumed = true;
       if (this.phase.kind !== "connected") {
         // Tras un rato suspendido el WebSocket puede seguir "abierto" sin estarlo: se abre uno nuevo.
         this.reconnectNow(away > 3000);
@@ -103,7 +120,8 @@ export class Session {
       }
     });
     this.liveness = setInterval(() => this.checkLiveness(), 500);
-    addEventListener("online", () => { if (!this.stopped) this.reconnectNow(); });
+    addEventListener("online", () => { if (!this.stopped) { this.diag.add("red: volvió"); this.reconnectNow(); } });
+    addEventListener("offline", () => { if (!this.stopped) this.diag.add("red: sin conexión"); });
   }
 
   async start() {
@@ -156,6 +174,7 @@ export class Session {
     ws.onclose = (e) => {
       if (this.ws !== ws) return;
       this.ws = null;
+      if (!this.stopped) this.diag.add(`servidor: conexión cerrada (${e.code})`);
       // 4001: otra pestaña o la PWA tomó el lugar de esta. No hay que pelear por la sala.
       if (e.code === 4001) { this.setPhase({ kind: "error", message: "Se abrió otra sesión con este computador." }); this.stopped = true; return; }
       if (this.phase.kind !== "connected") this.scheduleRetry();
@@ -209,8 +228,10 @@ export class Session {
   private checkLiveness() {
     if (this.stopped || this.phase.kind !== "connected" || document.visibilityState !== "visible") return;
     const now = Date.now();
-    if (now < this.graceUntil || now - this.lastControlAt < 4000) return;
-    console.warn("sin noticias del Mac: reconectando");
+    const silent = now - this.lastControlAt, net = now - this.lastNetAt;
+    const limit = this.resumed ? 4000 : net < 3000 ? 10000 : 7000;
+    if (now < this.graceUntil || silent < limit) return;
+    this.diag.add(`sin noticias del computador hace ${(silent / 1000).toFixed(1)} s, último paquete hace ${(net / 1000).toFixed(1)} s: reconectando`);
     this.closePeer();
     this.setPhase({ kind: "signaling" });
     this.reconnectNow(true);
@@ -238,7 +259,7 @@ export class Session {
     this.video.binaryType = "arraybuffer";
     this.video.onmessage = (e) => this.onVideoChunk(e.data as ArrayBuffer);
     this.control.onopen = () => this.sendHello();
-    this.control.onmessage = (e) => { this.lastControlAt = Date.now(); this.onControl(JSON.parse(e.data)); };
+    this.control.onmessage = (e) => { this.lastControlAt = Date.now(); this.resumed = false; this.onControl(JSON.parse(e.data)); };
 
     pc.ontrack = (e) => {
       // El audio va por su cuenta: con el video directo la pista de video de WebRTC no trae cuadros, y un <video>
@@ -253,6 +274,7 @@ export class Session {
     pc.onicecandidate = (e) => { if (e.candidate) this.send({ t: "ice", candidate: e.candidate.toJSON() as never }); };
     pc.onconnectionstatechange = () => {
       if (this.pc !== pc) return;
+      if (this.phase.kind === "connected" || pc.connectionState === "failed") this.diag.add(`WebRTC: ${pc.connectionState}`);
       if (pc.connectionState === "failed" || pc.connectionState === "closed") {
         this.closePeer();
         // Sin relevo por el tope del mes, en una red que no deja conexión directa: reintentar no sirve.
@@ -317,6 +339,7 @@ export class Session {
         this.onHost(this.host);
         this.setPhase({ kind: "connected", hostName: msg.hostName ?? this.pairing.hostName });
         this.startStats();
+        this.diag.flush((events) => this.sendControl({ t: "client.log", events }));
         if (this.audioWanted) this.sendControl({ t: "audio.set", on: true });
         if (this.videoTransport.mode === "direct") this.sendControl({ t: "video.transport", ...this.videoTransport });
         break;
@@ -454,12 +477,18 @@ export class Session {
     this.prevBytes = null;
     this.prevIn = null;
     this.prevAudio = null;
+    this.prevNet = -1;
+    this.lastNetAt = Date.now();
     this.statsTimer = setInterval(async () => {
       const pc = this.pc;
       if (!pc) return;
       const report = await pc.getStats();
       const s: Stats = {};
+      let net = 0;
       report.forEach((r) => {
+        // Cualquier paquete que llegue cuenta como señal de vida, también los latidos de ICE.
+        if (r.type === "transport") net += r.bytesReceived ?? 0;
+        if (r.type === "candidate-pair") net += (r.bytesReceived ?? 0) + (r.responsesReceived ?? 0) + (r.requestsReceived ?? 0);
         if (r.type === "inbound-rtp" && r.kind === "video") {
           s.fps = r.framesPerSecond; s.width = r.frameWidth; s.height = r.frameHeight;
           if (this.prevBytes != null) s.kbps = ((r.bytesReceived - this.prevBytes) * 8) / 1000;
@@ -502,6 +531,7 @@ export class Session {
             : local.candidateType === "host" ? "red local" : "internet directo";
         }
       });
+      if (net !== this.prevNet) { this.prevNet = net; this.lastNetAt = Date.now(); }
       if (this.directStats) {
         const d = this.directStats();
         Object.assign(s, { fps: d.fps, decodeMs: d.decodeMs, dropped: d.drops + d.keyRequests, jitterMs: 0, codec: "H264 directo" });
@@ -525,6 +555,9 @@ export class Session {
       this.watchdog = setTimeout(() => { if (!this.stopped) { this.closePeer(); this.reconnectNow(); } }, 20000);
     }
     this.phase = p;
+    // La pantalla del teléfono no se bloquea sola durante la sesión ni mientras se reconecta; sin computador, sí.
+    if (p.kind === "connected") this.awake.set(true);
+    else if (["idle", "waiting-host", "denied", "error"].includes(p.kind)) this.awake.set(false);
     this.onPhase(p);
   }
 }

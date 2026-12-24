@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/pion/interceptor"
 	"github.com/pion/rtcp"
@@ -510,6 +511,13 @@ func (s *Session) handleControl(msg proto.Message) {
 		if m.RttMs != nil && *m.RttMs > 150 {
 			logx.Printf("rx: rtt %.0f ms", *m.RttMs)
 		}
+	case proto.ClientLog:
+		// Lo que anotó el teléfono desde la última conexión: por qué se cortó, visto desde su lado.
+		if s.Authenticated() {
+			for _, e := range m.Events[:min(len(m.Events), 60)] {
+				logx.Printf("teléfono: %s", cleanLog(e))
+			}
+		}
 	case proto.LatencyProbe:
 		// La prueba de latencia dibuja un cuadro en la pantalla del Mac; en Windows no está: se contesta igual
 		// para que la PWA mida la ida y vuelta de la red.
@@ -520,6 +528,17 @@ func (s *Session) handleControl(msg proto.Message) {
 }
 
 const maxClipboard = 256 * 1024
+
+// cleanLog deja un texto del teléfono en una sola línea corta, sin caracteres de control.
+func cleanLog(s string) string {
+	r := []rune(s)
+	return strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return -1
+		}
+		return c
+	}, string(r[:min(len(r), 200)]))
+}
 
 func (s *Session) sendChallenge() {
 	s.nonce = dcrypto.B64URL(dcrypto.RandomBytes(32))

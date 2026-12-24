@@ -120,6 +120,18 @@ func (p *Pipeline) run() {
 		default:
 		}
 		c, changed, sink := p.snapshot()
+		// Cada segundo pase lo que pase (red atascada, captura que se reabre): para el teléfono es el latido, y
+		// si falta, da la conexión por muerta.
+		if dt := time.Since(statsAt); dt >= time.Second && sink != nil && p.OnStats != nil {
+			s := dt.Seconds()
+			out := PipelineStats{CapturedFPS: stats.CapturedFPS / s, EncodedFPS: stats.EncodedFPS / s,
+				Kbps: float64(bytes) * 8 / 1000 / s, Waited: stats.Waited, Encoder: "openh264 · " + sink.Name()}
+			if stats.EncodedFPS > 0 {
+				out.EncodeMs = float64(encTotal.Microseconds()) / 1000 / stats.EncodedFPS
+			}
+			p.OnStats(out)
+			stats, encTotal, bytes, statsAt = PipelineStats{}, 0, 0, time.Now()
+		}
 		if sink != lastSink {
 			lastSink = sink
 			p.keyReq.Store(true)
@@ -249,16 +261,6 @@ func (p *Pipeline) run() {
 			sink.Send(au, key, dur)
 			bytes += len(au)
 			stats.EncodedFPS++
-		}
-		if dt := time.Since(statsAt); dt >= time.Second && p.OnStats != nil {
-			s := dt.Seconds()
-			out := PipelineStats{CapturedFPS: stats.CapturedFPS / s, EncodedFPS: stats.EncodedFPS / s,
-				Kbps: float64(bytes) * 8 / 1000 / s, Waited: stats.Waited, Encoder: "openh264 · " + sink.Name()}
-			if stats.EncodedFPS > 0 {
-				out.EncodeMs = float64(encTotal.Microseconds()) / 1000 / stats.EncodedFPS
-			}
-			p.OnStats(out)
-			stats, encTotal, bytes, statsAt = PipelineStats{}, 0, 0, time.Now()
 		}
 	}
 }

@@ -309,6 +309,12 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
             rxStats = m
             logRx(m)
 
+        case .clientLog(let m):
+            guard isAuthenticated else { return }
+            for e in m.events.prefix(60) {
+                duoLog("teléfono: " + String(String.UnicodeScalarView(e.unicodeScalars.prefix(200).filter { !CharacterSet.controlCharacters.contains($0) })))
+            }
+
         case .audioSet(let m):
             guard isAuthenticated else { return }
             onAudio?(m.on)

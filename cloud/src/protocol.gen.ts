@@ -280,6 +280,12 @@ export interface StreamKeyframe {
   t: "stream.keyframe";
 }
 
+/** Teléfono → host, tras pair.ok: lo que anotó el teléfono desde la última conexión (cortes, segundo plano, red). El host lo copia a su registro. Opcional: un host que no lo conoce lo ignora, por eso no sube la revisión. */
+export interface ClientLog {
+  t: "client.log";
+  events: string[];
+}
+
 export interface Stats {
   t: "stats";
   rttMs?: number;
@@ -436,8 +442,8 @@ export interface ReleaseAll {
 
 export type SignalMessage = Presence | Turn | Join | Sdp | Ice | Bye;
 export const SIGNAL_TYPES = ["presence","turn","join","sdp","ice","bye"] as const;
-export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | HostUpdate | HostUpdateState | DisplayRequest | VideoTransport | CaptureDetail | LatencyProbe | LatencyAck | LatencyReport | DisplayList | DisplayState | DisplayThumbsGet | DisplayThumbs | StreamKeyframe | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
-export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","host.update","host.update.state","display.request","video.transport","capture.detail","latency.probe","latency.ack","latency.report","display.list","display.state","display.thumbs.get","display.thumbs","stream.keyframe","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
+export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | HostUpdate | HostUpdateState | DisplayRequest | VideoTransport | CaptureDetail | LatencyProbe | LatencyAck | LatencyReport | DisplayList | DisplayState | DisplayThumbsGet | DisplayThumbs | StreamKeyframe | ClientLog | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
+export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","host.update","host.update.state","display.request","video.transport","capture.detail","latency.probe","latency.ack","latency.report","display.list","display.state","display.thumbs.get","display.thumbs","stream.keyframe","client.log","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
 export type InputMessage = PointerSync | Button | Key | TextInsert | Shortcut | SysKey | Gesture | Action | ReleaseAll;
 export const INPUT_TYPES = ["pointer.sync","button","key","text.insert","shortcut","sysKey","gesture","action","release.all"] as const;
 export type MotionMessage = Move | MoveTo | Scroll;

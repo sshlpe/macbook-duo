@@ -577,6 +577,21 @@ func (m StreamKeyframe) MarshalJSON() ([]byte, error) {
 	}{"stream.keyframe", plain(m)})
 }
 
+// ClientLog: Teléfono → host, tras pair.ok: lo que anotó el teléfono desde la última conexión (cortes, segundo plano, red). El host lo copia a su registro. Opcional: un host que no lo conoce lo ignora, por eso no sube la revisión.
+type ClientLog struct {
+	Events []string `json:"events"`
+}
+
+func (ClientLog) Type() string { return "client.log" }
+
+func (m ClientLog) MarshalJSON() ([]byte, error) {
+	type plain ClientLog
+	return json.Marshal(struct {
+		T string `json:"t"`
+		plain
+	}{"client.log", plain(m)})
+}
+
 type Stats struct {
 	RttMs *float64 `json:"rttMs,omitempty"`
 	Fps *float64 `json:"fps,omitempty"`
@@ -1102,6 +1117,10 @@ func DecodeControl(data []byte) (Message, error) {
 		return m, err
 	case "stream.keyframe":
 		var m StreamKeyframe
+		err := json.Unmarshal(data, &m)
+		return m, err
+	case "client.log":
+		var m ClientLog
 		err := json.Unmarshal(data, &m)
 		return m, err
 	case "stats":

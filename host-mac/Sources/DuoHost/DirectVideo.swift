@@ -151,6 +151,7 @@ final class DirectVideo {
         next = min(max(next, minBps), maxBps)
         if abs(next - targetBps) * 20 > targetBps, let s = session { // cambios de más de 5 %
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: next as CFNumber)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: Self.burstLimit(next))
         }
         if abs(next - targetBps) * 20 > targetBps { targetBps = next }
         tick = (now, enqueued, buf)
@@ -200,6 +201,12 @@ final class DirectVideo {
     /// ExpectedFrameRate (sin él, además, baja a 17–43 fps). No vale la pena.
     static let spec: [CFString: Any] = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true]
 
+    /// Tope de ráfaga: 1,5 veces el objetivo en ventanas de 100 ms (mínimo 64 KB). El encoder no lo cumple exacto,
+    /// pero deja los keyframes en cerca de la mitad (1120 → 624 KB a 11 Mbps con la pantalla llena de texto).
+    private static func burstLimit(_ bps: Int) -> CFArray {
+        [NSNumber(value: max(bps / 80 * 3 / 2, 64 * 1024)), NSNumber(value: 0.1)] as CFArray
+    }
+
     private func makeSession(w: Int, h: Int) -> VTCompressionSession? {
         var s: VTCompressionSession?
         let st = VTCompressionSessionCreate(allocator: nil, width: Int32(w), height: Int32(h), codecType: kCMVideoCodecType_H264,
@@ -216,9 +223,12 @@ final class DirectVideo {
         // cuadros por si hay que reordenar, 320 ms medidos en el banco (2026-12-20).
         set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedHigh_AutoLevel)
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse!)
-        set(kVTCompressionPropertyKey_MaxKeyFrameInterval, 3600)
-        set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, 60)
+        // Sin keyframes periódicos: el canal es confiable, así que solo hacen falta al empezar y cuando el teléfono
+        // los pide. Uno por minuto metía ~300 KB de golpe con la pantalla quieta (cortes del 2026-12-24).
+        // Ojo: con 0 en MaxKeyFrameInterval el encoder elige cuándo; "nunca" es un número enorme.
+        set(kVTCompressionPropertyKey_MaxKeyFrameInterval, Int(Int32.max))
         set(kVTCompressionPropertyKey_AverageBitRate, targetBps)
+        set(kVTCompressionPropertyKey_DataRateLimits, Self.burstLimit(targetBps))
         set(kVTCompressionPropertyKey_ExpectedFrameRate, 60) // necesario para el control de tasa (ver LowLatencyEncoder)
         VTCompressionSessionPrepareToEncodeFrames(s)
         duoLog("video directo: encoder \(w)×\(h)")

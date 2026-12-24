@@ -288,6 +288,13 @@
       "x-channel": "control",
       "type": "object", "properties": {}, "required": []
     },
+    "client.log": {
+      "x-channel": "control",
+      "description": "Teléfono → host, tras pair.ok: lo que anotó el teléfono desde la última conexión (cortes, segundo plano, red). El host lo copia a su registro. Opcional: un host que no lo conoce lo ignora, por eso no sube la revisión.",
+      "type": "object",
+      "properties": { "events": { "type": "array", "items": { "type": "string" } } },
+      "required": ["events"]
+    },
     "stats": {
       "x-channel": "control",
       "type": "object",
