@@ -164,6 +164,9 @@ La lista viva de lo que falta. Las secciones de abajo quedan como historia.
 - [ ] **"A la medida" en Windows:** necesita un driver de pantalla virtual. Mientras tanto, con un PC solo existe "tal cual" y el selector no se muestra.
 - [x] **Nombres propios** (2026-12-21). En ⋯ se le puede cambiar el nombre a cada uno.
 - [ ] **Windows, apariencia:** la configuración y el QR se ven en ventana propia (modo app de Edge; hecho el 2026-12-21, falta verlo en el PC). Falta el ícono incrustado en `Tinybook.exe`.
+- [ ] **Cortes repentinos** (hecho el 2026-12-24, publicado en Mac 0.2.3 sin prueba larga): falta usarlo un buen rato por wifi, con la pantalla quieta y tras dormir y despertar el Mac. Si se corta, buscar `teléfono:` en el registro. La parte de Windows (stats cada segundo) falta publicarla en la **0.1.8**, probándola en el PC.
+- [ ] **Pantalla como trackpad** (2026-12-24, opción en Ajustes y en la fila de atajos): falta afinar la velocidad del cursor en el Duo y probarla en el PC.
+- [ ] **Selector de pantallas en Windows** (publicado en 0.1.7): miniaturas y orden de los monitores; falta verlo en un PC con dos monitores en modo Extender.
 - [ ] Pendientes chicos de antes: gestos de 3 y 4 dedos con los atajos reales del Mac, silenciar los parlantes del Mac mientras suena en el teléfono, bloquear el Mac al desconectar, sesión completa por TURN.
 
 ## Después del MVP (anotado el 2026-12-19, revisado el mismo día)
