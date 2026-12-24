@@ -73,21 +73,18 @@
     padOn = true;
   }
 
-  /** El dedo se movió: mueve el cursor. Si otro dedo está quieto sobre una letra, ese sostiene el clic y este arrastra
-   *  (como en el trackpad). */
+  /** El dedo de la letra se movió: mueve el cursor. */
   function toPad(e: PointerEvent, t: Press) {
-    const holder = padFingers.size ? undefined
-      : [...timers].find(([id, h]) => id !== e.pointerId && h.pad?.ready && performance.now() - h.pad.t0 >= PAD_HOLD_MS);
-    if (holder) {
-      leaveKey(...holder);
-      pad!.down(holder[1].pad!.at, "drag");
-    }
     leaveKey(e.pointerId, t);
-    pad!.down(e, padFingers.size === 1 ? "move" : undefined);
+    pad!.down(e, true);
   }
 
   /** Un toque nuevo: ¿es del trackpad y no de una tecla? */
   function padDown(e: PointerEvent, p: { x: number; y: number }) {
+    // Un dedo lleva rato sobre una letra (teclas apagadas): ya es el trackpad, y este otro toque es un clic.
+    const holder = pad && !padFingers.size
+      ? [...timers].find(([, h]) => h.pad?.ready && performance.now() - h.pad.t0 >= PAD_HOLD_MS) : undefined;
+    if (holder) { leaveKey(...holder); pad!.down(holder[1].pad!.at, true); }
     const near = after && Math.hypot(p.x - after.x, p.y - after.y) < (after.click ? CLICK_NEAR : PAD_NEAR);
     if (!pad || !(padFingers.size || near)) return false;
     e.preventDefault();
@@ -110,7 +107,9 @@
     if (!padFingers.delete(e.pointerId)) return;
     pad?.up(e);
     if (padFingers.size) return;
-    const p = local(e.clientX, e.clientY), click = !padGesture.moved && performance.now() - padGesture.t < 350;
+    const p = local(e.clientX, e.clientY), 
+      // Recién se hizo clic (también con otro dedo): lo siguiente suele ser escribir.
+      click = (!padGesture.moved && performance.now() - padGesture.t < 350) || performance.now() - (pad?.clickedAt ?? 0) < 700;
     after = { ...p, click, timer: setTimeout(endAfter, click ? CLICK_AFTER_MS : PAD_AFTER_MS) };
   }
 
@@ -176,8 +175,7 @@
       const opts = options(k);
       const asPad = !!pad && LETTER.test(k.base ?? "");
       if (asPad) {
-        // Sin esperar si se venía moviendo el cursor, o si otro dedo ya está sosteniendo una letra.
-        const moving = (!!after && !after.click) || [...timers.values()].some((o) => o !== t && o.pad?.ready);
+        const moving = !!after && !after.click; // se venía moviendo el cursor: no hace falta volver a esperar
         const p: NonNullable<Press["pad"]> = { ...local(e.clientX, e.clientY), at: { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY }, t0: performance.now(), slop: moving ? 8 : 4, ready: moving };
         t.pad = p;
         if (!moving) p.t = setTimeout(() => { p.ready = true; popup = null; padOn = true; }, PAD_HOLD_MS);
@@ -223,7 +221,7 @@
     }
     if (t?.pad && !t.flick?.done) {
       const p = local(e.clientX, e.clientY), d = Math.hypot(p.x - t.pad.x, p.y - t.pad.y);
-      if (t.pad.ready) { if (d > t.pad.slop) toPad(e, t); return; }
+      if (t.pad.ready || padFingers.size) { if (d > t.pad.slop) toPad(e, t); return; }
       // Se movió antes de tiempo: es escribir rápido o deslizar para la mayúscula.
       if (d > 10) { clearTimeout(t.pad.t); t.pad = undefined; }
       else return;

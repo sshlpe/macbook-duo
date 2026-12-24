@@ -25,9 +25,8 @@ interface Touch { id: number; x: number; y: number; sx: number; sy: number }
 
 export function trackpad(el: HTMLElement, pointer: Pointer,
   opts: { scrollScale?: number; zoom?: Zoom; swipe3?: (dir: "left" | "right" | "up" | "down") => void;
-    /** Se consulta al apoyar el primer dedo: "move" = ese toque solo mueve el cursor (ni clic ni botón apretado);
-     *  "drag" = ya venía sosteniendo, el botón se aprieta de inmediato. */
-    start?: () => "move" | "drag" | undefined } = {}) {
+    /** Se consulta al apoyar el primer dedo: true = ese toque solo mueve el cursor (ni clic ni botón apretado). */
+    moveOnly?: () => boolean } = {}) {
   const touches = new Map<number, Touch>();
   const vel = new Velocity();
   const momentum = new Momentum();
@@ -83,15 +82,10 @@ export function trackpad(el: HTMLElement, pointer: Pointer,
       moved = 0;
       maxFingers = 1;
       lastMoveT = now;
-      const start = opts.start?.();
-      onlyMove = start === "move";
-      tapDrag = !start && now - lastTap.t < TAP_DRAG_MS;
+      onlyMove = opts.moveOnly?.() ?? false;
+      tapDrag = !onlyMove && now - lastTap.t < TAP_DRAG_MS;
       clearHold();
-      if (start === "drag") {
-        mode = "drag";
-        anchorId = e.pointerId;
-        pointer.button("left", true, 1);
-      } else if (!onlyMove) holdTimer = setTimeout(() => {
+      if (!onlyMove) holdTimer = setTimeout(() => {
         holdTimer = null;
         if (mode === "move" && touches.size === 1 && moved < TAP_SLOP) {
           mode = "drag";
