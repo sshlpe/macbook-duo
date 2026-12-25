@@ -5,6 +5,7 @@ package main
 // (este mismo .exe con -agent) en la sesión que hay que transmitir.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 
 	"github.com/sshlpe/macbook-duo/host-win/internal/logx"
+	"github.com/sshlpe/macbook-duo/host-win/internal/platform"
 	"github.com/sshlpe/macbook-duo/host-win/internal/vps"
 )
 
@@ -25,9 +27,7 @@ import (
 const exitUpdated = 75
 
 var (
-	wtsapi32                        = windows.NewLazySystemDLL("wtsapi32.dll")
-	procWTSQuerySessionInformationW = wtsapi32.NewProc("WTSQuerySessionInformationW")
-	procSendSAS                     = windows.NewLazySystemDLL("sas.dll").NewProc("SendSAS")
+	procSendSAS = windows.NewLazySystemDLL("sas.dll").NewProc("SendSAS")
 )
 
 func runService() {
@@ -48,6 +48,8 @@ type supervisor struct {
 	backoff      time.Duration
 	goneSince    time.Time // desde cuándo está desconectada la sesión que hay que mover
 	moveRetry    time.Time
+	held         uint32 // sesión que no se pudo bloquear: no se lleva a la consola hasta que alguien entre en ella
+	heldAt       time.Time
 }
 
 func (s *supervisor) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
@@ -144,6 +146,13 @@ func (s *supervisor) step() {
 	if !ok {
 		return
 	}
+	if s.held != 0 && plan.Session == s.held {
+		if plan.Move {
+			plan = vps.Plan{Session: console}
+		} else if time.Since(s.heldAt) > 10*time.Second {
+			s.held = 0
+		}
+	}
 	if plan.Move {
 		// Un momento de espera: puede ser un corte de red, y Escritorio remoto se reconecta solo.
 		if s.goneSince.IsZero() {
@@ -161,7 +170,13 @@ func (s *supervisor) step() {
 			logx.Printf("servicio: sesión %d llevada a la consola", plan.Session)
 			if lockOnClose() {
 				if err := lockSession(plan.Session); err != nil {
-					logx.Printf("servicio: no se pudo bloquear: %v", err)
+					// Mejor sin pantalla que abierto: queda la de contraseña, que lleva a la misma sesión.
+					logx.Printf("servicio: no se pudo bloquear, se desconecta: %v", err)
+					s.held, s.heldAt = plan.Session, time.Now()
+					if err := platform.DisconnectSession(plan.Session); err != nil {
+						logx.Printf("servicio: desconectar: %v", err)
+					}
+					return
 				}
 			}
 		}
@@ -264,20 +279,9 @@ func sessions() ([]vps.Session, error) {
 		case windows.WTSDisconnected:
 			st = vps.Disconnected
 		}
-		out = append(out, vps.Session{ID: w.SessionID, State: st, User: sessionUser(w.SessionID)})
+		out = append(out, vps.Session{ID: w.SessionID, State: st, User: platform.SessionUser(w.SessionID)})
 	}
 	return out, nil
-}
-
-func sessionUser(id uint32) string {
-	const wtsUserName = 5
-	var buf *uint16
-	var n uint32
-	if r, _, _ := procWTSQuerySessionInformationW.Call(0, uintptr(id), wtsUserName, uintptr(unsafe.Pointer(&buf)), uintptr(unsafe.Pointer(&n))); r == 0 || buf == nil {
-		return ""
-	}
-	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(buf)))
-	return windows.UTF16PtrToString(buf)
 }
 
 func system32(name string) string {
@@ -297,8 +301,25 @@ func moveToConsole(id uint32) error {
 	return nil
 }
 
-// lockSession bloquea la sesión, como Win+L. Lo tiene que pedir un proceso de quien la inició.
+// lockSession bloquea la sesión, como Win+L, y comprueba que haya quedado así.
 func lockSession(id uint32) error {
+	var err error
+	for range 3 {
+		if err = askLock(id); err == nil {
+			for range 20 {
+				if platform.SessionLocked(id) {
+					return nil
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			err = errors.New("Windows no la bloqueó")
+		}
+	}
+	return err
+}
+
+// askLock: lo tiene que pedir un proceso de quien inició la sesión.
+func askLock(id uint32) error {
 	var tok windows.Token
 	if err := windows.WTSQueryUserToken(id, &tok); err != nil {
 		return fmt.Errorf("WTSQueryUserToken: %w", err)

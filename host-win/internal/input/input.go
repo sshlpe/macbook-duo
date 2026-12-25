@@ -366,7 +366,8 @@ func comboKey(mods []string, code string) string {
 }
 
 func (in *Injector) text(s string, enter bool) {
-	logx.Printf("texto (%d caracteres)%s", len([]rune(s)), map[bool]string{true: " + Enter", false: ""}[enter])
+	// Sin el largo: en el modo VPS puede ser la contraseña de Windows.
+	logx.Printf("texto%s", map[bool]string{true: " + Enter", false: ""}[enter])
 	var chunk []uint16
 	flush := func() {
 		for len(chunk) > 0 {

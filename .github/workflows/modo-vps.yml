@@ -23,7 +23,13 @@ jobs:
         run: |
           go test ./internal/vps ./internal/store ./internal/input ./internal/update
           if ($LASTEXITCODE) { exit 1 }
+          go test -c -o dist/vps.test.exe ./internal/host
+          if ($LASTEXITCODE) { exit 1 }
           go build -ldflags "-H windowsgui -X main.version=0.0.1" -o dist/Tinybook.exe ./cmd/tinybook
           if ($LASTEXITCODE) { exit 1 }
       - name: Instalar, capturar, bloquear y desinstalar
         run: ./scripts/probar-modo-vps.ps1
+      - name: Miniaturas de lo que vio el teléfono
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: pantallas, path: host-win/dist/salida/*.jpg, retention-days: 3 }

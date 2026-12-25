@@ -19,11 +19,11 @@ function Correr($a) {
 
 Paso "Sesiones"; query session; Write-Host "este proceso: sesión $((Get-Process -Id $PID).SessionId)"
 
-Paso "Primera vez: crea la identidad"
-$p = Start-Process $exe -ArgumentList "-server", "https://tinybook.invalid" -PassThru
+Paso "Un teléfono ya emparejado"
 $datos = "$env:APPDATA\Tinybook"
-Revisar "almacén del usuario" (Esperar 40 { Test-Path "$datos\store.bin" })
-Start-Sleep 3; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+$env:TINYBOOK_VPS = "1"; $env:TINYBOOK_VPS_OUT = (New-Item dist/salida -ItemType Directory -Force).FullName
+./dist/vps.test.exe "-test.run" "^TestVPSPrepare$"
+Revisar "almacén del usuario" (Test-Path "$datos\store.bin")
 $antes = (Get-ItemProperty $sas).SoftwareSASGeneration
 
 Paso "Activar"
@@ -55,9 +55,18 @@ foreach ($h in "HKLM", "HKCU") {
 }
 Esperar 20 { Registro | Select-String "autoprueba en la sesión" | Select-Object -Skip 1 } | Out-Null
 $mia = (Get-Process -Id $PID).SessionId
+
+Paso "Teléfono simulado: bloquear, escribir la contraseña, desconectar"
+$env:TINYBOOK_VPS_PASS = "Tb-" + [guid]::NewGuid().ToString("N").Substring(0, 12) + "-Aa1"   # solo vive en esta máquina
+$env:TINYBOOK_VPS_PASS | ForEach-Object { Set-LocalUser $env:USERNAME -Password (ConvertTo-SecureString $_ -AsPlainText -Force) }
+./dist/vps.test.exe "-test.run" "^TestVPSLive$" "-test.v" "-test.timeout" "240s"
+Revisar "teléfono simulado" ($LASTEXITCODE -eq 0)
+
+Paso "Desconectar sin teléfono"
+$movidas = @(Servicio | Select-String "sesión $mia llevada a la consola").Count
 tsdiscon $mia
 1..6 | ForEach-Object { Start-Sleep -Milliseconds 700; query session | Select-String "console|Disc" | Out-String -Stream | Where-Object { $_.Trim() }; "--" }
-Revisar "sesión devuelta a la consola" (Esperar 20 { Servicio | Select-String "sesión $mia llevada a la consola" })
+Revisar "sesión devuelta a la consola" (Esperar 20 { @(Servicio | Select-String "sesión $mia llevada a la consola").Count -gt $movidas })
 Start-Sleep 4; query session; Get-Process LogonUI -ErrorAction SilentlyContinue | Select-Object Id, SessionId | Out-String
 Revisar "la consola es la misma sesión" ((query session | Out-String) -match "console\s+\S+\s+$mia\s+Active")
 Revisar "quedó bloqueada" (Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object SessionId -eq $mia)

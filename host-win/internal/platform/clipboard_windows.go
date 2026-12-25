@@ -35,6 +35,7 @@ var (
 	procGlobalAlloc                = kernel32.NewProc("GlobalAlloc")
 	procGlobalFree                 = kernel32.NewProc("GlobalFree")
 	procGlobalLock                 = kernel32.NewProc("GlobalLock")
+	procGlobalSize                 = kernel32.NewProc("GlobalSize")
 	procGlobalUnlock               = kernel32.NewProc("GlobalUnlock")
 )
 
@@ -157,7 +158,9 @@ func (c *winClipboard) Text() (text string, ok bool) {
 			return
 		}
 		defer procGlobalUnlock.Call(h)
-		text, ok = windows.UTF16PtrToString((*uint16)(unsafe.Pointer(p))), true //nolint:govet // memoria global de Windows
+		// Con el tamaño real: el texto lo puso otro programa y podría no terminar en cero.
+		n, _, _ := procGlobalSize.Call(h)
+		text, ok = windows.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(p)), n/2)), true //nolint:govet // memoria global de Windows
 	})
 	return text, ok
 }
