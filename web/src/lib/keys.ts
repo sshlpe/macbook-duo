@@ -202,6 +202,7 @@ export const COMMANDS_WIN: Command[] = [
   { id: "prefs", title: "Configuración de Windows", label: "Configuración", icon: "gear", keys: ["meta", "KeyI"], hint: "⊞ I", tags: "ajustes" },
   { id: "force-quit", title: "Administrador de tareas", label: "Tareas", icon: "alert", keys: ["ctrl", "shift", "Escape"], hint: "Ctrl Mayús Esc", tags: "colgada forzar" },
   { id: "lock", title: "Bloquear la pantalla", label: "Bloquear", icon: "lock", keys: ["meta", "KeyL"], hint: "⊞ L", tags: "lock" },
+  { id: "sas", title: "Ctrl+Alt+Supr (en modo VPS)", label: "Ctrl Alt Supr", icon: "lock", keys: ["ctrl", "alt", "Delete"], hint: "Ctrl Alt Supr", tags: "contraseña iniciar sesión desbloquear cad" },
 ];
 
 /** Favoritos de la fila Mac (diseno.md § Detalles del teclado). */

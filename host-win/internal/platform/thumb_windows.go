@@ -6,6 +6,7 @@ package platform
 import (
 	"fmt"
 	"image"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -46,6 +47,10 @@ func Thumbnail(d Display, w int) (image.Image, error) {
 		return nil, fmt.Errorf("monitor sin tamaño")
 	}
 	h := max(w*b.H/b.W, 1)
+	if SecureDesktops {
+		runtime.LockOSThread() // sin soltarlo: al terminar la goroutine, Go descarta el hilo
+		AttachInputDesktop()
+	}
 	screen, _, _ := procGetDC.Call(0) // todo el escritorio virtual: el origen puede ser negativo
 	if screen == 0 {
 		return nil, fmt.Errorf("GetDC falló")

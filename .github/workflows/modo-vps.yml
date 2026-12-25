@@ -1,0 +1,29 @@
+# Prueba el modo VPS en un Windows Server de verdad: instala el servicio, revisa que el agente arranque y pueda
+# capturar (también con la pantalla bloqueada), y lo desinstala. No usa claves ni el Worker real.
+name: modo-vps
+on:
+  push:
+    branches: [modo-vps]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: host-win
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: host-win/go.mod, cache-dependency-path: host-win/go.sum }
+      - name: Pruebas y compilación
+        run: |
+          go test ./internal/vps ./internal/store ./internal/input ./internal/update
+          if ($LASTEXITCODE) { exit 1 }
+          go build -ldflags "-H windowsgui -X main.version=0.0.1" -o dist/Tinybook.exe ./cmd/tinybook
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Instalar, capturar, bloquear y desinstalar
+        run: ./scripts/probar-modo-vps.ps1

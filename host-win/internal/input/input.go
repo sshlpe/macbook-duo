@@ -37,6 +37,7 @@ type Backend interface {
 	Key(k Key, down bool)
 	Unicode(units []uint16) // cada unidad UTF-16 como pulsación (abajo y arriba)
 	LockWorkstation()       // ⌃⌘Q o Win+L: Win+L no se puede inyectar
+	SecureAttention()       // Ctrl+Alt+Supr: tampoco se puede inyectar
 	CursorPos() (x, y int, ok bool)
 }
 
@@ -251,6 +252,13 @@ func (in *Injector) key(code string, down bool, mods []string, raw bool) {
 		delete(in.extras, code)
 		return
 	}
+	if code == "Delete" && in.holds("ctrl", mods, raw) && in.holds("alt", mods, raw) {
+		if !in.translated[code] {
+			in.translated[code] = true
+			in.b.SecureAttention()
+		}
+		return
+	}
 	// Un atajo de Mac con equivalente propio en Windows (⌘⇥ → Alt+Tab, ⌘Q → Alt+F4…).
 	if len(mods) > 0 {
 		if target, ok := translate(mods, code, raw); ok {
@@ -282,6 +290,19 @@ func (in *Injector) key(code string, down bool, mods []string, raw bool) {
 		in.down[code] = k
 	}
 	in.b.Key(k, true) // repetido: autorepeat, como un teclado real
+}
+
+// holds: el modificador de Windows está apretado, o viene con la tecla.
+func (in *Injector) holds(wm string, mods []string, raw bool) bool {
+	if in.mods[wm] {
+		return true
+	}
+	for _, m := range mods {
+		if winMod(m, raw) == wm {
+			return true
+		}
+	}
+	return false
 }
 
 // translate: el atajo de Windows que corresponde a uno de Mac. En raw no hay nada que traducir, salvo bloquear.

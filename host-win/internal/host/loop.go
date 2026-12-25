@@ -5,7 +5,10 @@
 // corre en su propia goroutine y se comunica por métodos con candado.
 package host
 
-import "time"
+import (
+	"runtime"
+	"time"
+)
 
 // Loop ejecuta funciones en orden, en una sola goroutine.
 type Loop struct{ ch chan func() }
@@ -23,6 +26,7 @@ func (l *Loop) After(d time.Duration, f func()) *time.Timer {
 
 // Run procesa hasta que se cierre el loop.
 func (l *Loop) Run() {
+	runtime.LockOSThread() // el input depende del escritorio de Windows al que está unido el hilo
 	for f := range l.ch {
 		f()
 	}

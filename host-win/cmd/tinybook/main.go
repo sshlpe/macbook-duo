@@ -32,6 +32,9 @@ func main() {
 	updated := flag.String("updated", "", "uso interno: la versión que se acaba de instalar")
 	restarted := flag.Bool("restarted", false, "uso interno: reinicio tras cambiar el servidor")
 	flag.Parse()
+	if special() { // modo VPS
+		return
+	}
 
 	dataDir := store.Dir()
 	if err := logx.Init(dataDir, consoleLog()); err != nil {

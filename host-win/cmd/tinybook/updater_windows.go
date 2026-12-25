@@ -29,6 +29,7 @@ type updater struct {
 	mu        sync.Mutex
 	busy      bool
 	available *update.Release
+	relaunch  func() // cómo se abre la versión nueva (nil: esta misma app; el agente del modo VPS se lo deja al servicio)
 }
 
 const checkEvery = 24 * time.Hour
@@ -198,6 +199,10 @@ func (u *updater) perform(r *update.Release, report func(proto.HostUpdateState))
 	logx.Printf("actualización: %s verificada e instalada; reiniciando", r.Version)
 	report(proto.HostUpdateState{State: proto.HostUpdateStateStateInstalling, Version: &v})
 	time.Sleep(400 * time.Millisecond) // que "installing" alcance a salir antes de cortar la sesión
+	if u.relaunch != nil {
+		u.relaunch()
+		return nil
+	}
 	if err := exec.Command(exePath, "-updated", r.Version).Start(); err != nil {
 		// El exe nuevo ya está en su lugar: se abrirá la próxima vez. Se avisa en vez de deshacer.
 		logx.Printf("actualización: no se pudo abrir la versión nueva: %v", err)

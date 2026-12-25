@@ -6,11 +6,16 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// DPAPI con alcance de usuario: el archivo solo se descifra con la sesión de Windows que lo escribió.
-func protect(plain []byte) ([]byte, error) {
+// DPAPI con alcance de usuario: el archivo solo se descifra con la sesión de Windows que lo escribió. Con machine
+// (modo VPS) lo descifra cualquier cuenta de este equipo: lo protegen los permisos de su carpeta.
+func protect(plain []byte, machine bool) ([]byte, error) {
+	flags := uint32(windows.CRYPTPROTECT_UI_FORBIDDEN)
+	if machine {
+		flags |= windows.CRYPTPROTECT_LOCAL_MACHINE
+	}
 	in := blob(plain)
 	var out windows.DataBlob
-	if err := windows.CryptProtectData(&in, nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out); err != nil {
+	if err := windows.CryptProtectData(&in, nil, nil, 0, nil, flags, &out); err != nil {
 		return nil, err
 	}
 	return take(&out), nil

@@ -72,13 +72,51 @@ func Dir() string {
 	return filepath.Join(base, "Tinybook")
 }
 
+const fileName = "store.bin"
+
+// Machine: el almacén es el del servicio del modo VPS, no el de un usuario.
+var Machine bool
+
+// Exists: si dir ya tiene un almacén.
+func Exists(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, fileName))
+	return err == nil
+}
+
+// Remove borra el almacén de dir.
+func Remove(dir string) error { return os.Remove(filepath.Join(dir, fileName)) }
+
+// Copy lleva el almacén de una carpeta a otra (al activar o desactivar el modo VPS), cifrado para su nuevo dueño.
+func Copy(from, to string, machine bool) error {
+	raw, err := os.ReadFile(filepath.Join(from, fileName))
+	if err != nil {
+		return err
+	}
+	plain, err := unprotect(raw)
+	if err != nil {
+		return err
+	}
+	if !json.Valid(plain) {
+		return fmt.Errorf("el almacén de %s está dañado", from)
+	}
+	enc, err := protect(plain, machine)
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(to, fileName)
+	if err := os.WriteFile(dst+".tmp", enc, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(dst+".tmp", dst)
+}
+
 // Open lee el almacén o crea una identidad nueva.
 func Open() (*Store, error) {
 	dir := Dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{path: filepath.Join(dir, "store.bin")}
+	s := &Store{path: filepath.Join(dir, fileName)}
 	raw, err := os.ReadFile(s.path)
 	switch {
 	case err == nil:
@@ -105,7 +143,7 @@ func (s *Store) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	enc, err := protect(plain)
+	enc, err := protect(plain, Machine)
 	if err != nil {
 		return err
 	}

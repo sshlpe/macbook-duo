@@ -2,6 +2,7 @@ package host
 
 import (
 	"errors"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -93,6 +94,7 @@ func (p *Pipeline) snapshot() (PipelineConfig, bool, Sink) {
 }
 
 func (p *Pipeline) run() {
+	runtime.LockOSThread() // la captura depende del escritorio de Windows al que está unido el hilo
 	defer close(p.done)
 	var (
 		capt     platform.Capturer
@@ -155,6 +157,7 @@ func (p *Pipeline) run() {
 			}
 			cfg = c
 			var err error
+			platform.AttachInputDesktop()
 			if capt, err = platform.OpenCapture(cfg.Display); err != nil {
 				if fail.err == nil {
 					fail.since = time.Now()

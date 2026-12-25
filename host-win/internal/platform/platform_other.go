@@ -20,6 +20,9 @@ import (
 // Init no hace nada fuera de Windows.
 func Init() error { return nil }
 
+// AttachInputDesktop no hace nada fuera de Windows.
+func AttachInputDesktop() {}
+
 // Displays: una pantalla de prueba de 1920×1080. Con DUO_DISPLAYS=2, otra a su izquierda. Para probar lo que pasa
 // en una VPS: none (ningún monitor), ghost (el ficticio que queda al cerrar Escritorio remoto, no se puede
 // capturar), locked (pantalla de bloqueo) y console (otro monitor, de otro tamaño).
@@ -112,6 +115,7 @@ func (b *logBackend) Key(k input.Key, d bool) {
 	logx.Printf("[dev] tecla %#x ext=%v %v", k.Scan, k.Ext, d)
 }
 func (b *logBackend) Unicode(u []uint16)          { logx.Printf("[dev] texto %d unidades", len(u)) }
+func (b *logBackend) SecureAttention()            { logx.Printf("[dev] Ctrl+Alt+Supr") }
 func (b *logBackend) LockWorkstation()            { logx.Printf("[dev] bloquear") }
 func (b *logBackend) CursorPos() (int, int, bool) { return b.x, b.y, true }
 

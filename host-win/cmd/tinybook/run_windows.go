@@ -39,6 +39,7 @@ func onReady(c *host.Controller, pair bool, logPath string) {
 	mStart := systray.AddMenuItemCheckbox("Abrir al iniciar Windows", "", autostartEnabled())
 	mServer := systray.AddMenuItem("Cambiar servidor…", c.Server.Host)
 	mUpdate := systray.AddMenuItem("Buscar actualizaciones", "")
+	mVPS := systray.AddMenuItem("Activar el modo VPS…", "Para equipos sin monitor a los que se entra por Escritorio remoto")
 	mLog := systray.AddMenuItem("Abrir el registro (log)", "Para enviarlo si algo falla")
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("Salir", "")
@@ -104,6 +105,8 @@ func onReady(c *host.Controller, pair bool, logPath string) {
 				}
 			case <-mServer.ClickedCh:
 				go changeServer(c)
+			case <-mVPS.ClickedCh:
+				go enableVPS(c)
 			case <-mLog.ClickedCh:
 				_ = exec.Command("notepad.exe", logPath).Start()
 			case <-mQuit.ClickedCh:

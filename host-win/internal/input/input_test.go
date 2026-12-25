@@ -13,14 +13,20 @@ type fake struct {
 	cx, cy int
 }
 
-func (f *fake) MoveTo(x, y int)                 { f.cx, f.cy = x, y; f.log = append(f.log, fmt.Sprintf("move %d,%d", x, y)) }
-func (f *fake) Button(b proto.ButtonB, d bool)  { f.log = append(f.log, fmt.Sprintf("btn %s %v", b, d)) }
-func (f *fake) Wheel(v, h int)                  { f.log = append(f.log, fmt.Sprintf("wheel %d %d", v, h)) }
-func (f *fake) Key(k Key, d bool)               { f.log = append(f.log, fmt.Sprintf("key %x%s %v", k.Scan, map[bool]string{true: "e"}[k.Ext], d)) }
-func (f *fake) Unicode(u []uint16)              { f.log = append(f.log, fmt.Sprintf("uni %d", len(u))) }
-func (f *fake) LockWorkstation()                { f.log = append(f.log, "lock") }
-func (f *fake) CursorPos() (int, int, bool)     { return f.cx, f.cy, true }
-func (f *fake) take() string                    { s := strings.Join(f.log, "; "); f.log = nil; return s }
+func (f *fake) MoveTo(x, y int) {
+	f.cx, f.cy = x, y
+	f.log = append(f.log, fmt.Sprintf("move %d,%d", x, y))
+}
+func (f *fake) Button(b proto.ButtonB, d bool) { f.log = append(f.log, fmt.Sprintf("btn %s %v", b, d)) }
+func (f *fake) Wheel(v, h int)                 { f.log = append(f.log, fmt.Sprintf("wheel %d %d", v, h)) }
+func (f *fake) Key(k Key, d bool) {
+	f.log = append(f.log, fmt.Sprintf("key %x%s %v", k.Scan, map[bool]string{true: "e"}[k.Ext], d))
+}
+func (f *fake) Unicode(u []uint16)          { f.log = append(f.log, fmt.Sprintf("uni %d", len(u))) }
+func (f *fake) SecureAttention()            { f.log = append(f.log, "sas") }
+func (f *fake) LockWorkstation()            { f.log = append(f.log, "lock") }
+func (f *fake) CursorPos() (int, int, bool) { return f.cx, f.cy, true }
+func (f *fake) take() string                { s := strings.Join(f.log, "; "); f.log = nil; return s }
 
 func TestCopyIsCtrlC(t *testing.T) {
 	f := &fake{}
@@ -87,6 +93,21 @@ func TestTextEmojiAndEnter(t *testing.T) {
 	enter := proto.TextInsertThenEnter
 	in.Handle(proto.TextInsert{Text: "ñ🙂\nb", Then: &enter})
 	if got := f.take(); got != "uni 3; key 1c true; key 1c false; uni 1; key 1c true; key 1c false" {
+		t.Fatal(got)
+	}
+}
+
+// Ctrl+Alt+Supr no se puede inyectar: lo pide aparte, una sola vez, y sin dejar teclas apretadas.
+func TestSecureAttention(t *testing.T) {
+	raw := true
+	f := &fake{}
+	in := New(f, Rect{0, 0, 100, 100}, 1)
+	in.Handle(proto.Shortcut{Keys: []string{"ctrl", "alt", "Delete"}, Raw: &raw})
+	if got := f.take(); got != "sas" {
+		t.Fatal(got)
+	}
+	in.Handle(proto.Shortcut{Keys: []string{"ctrl", "Delete"}, Raw: &raw})
+	if got := f.take(); strings.Contains(got, "sas") {
 		t.Fatal(got)
 	}
 }

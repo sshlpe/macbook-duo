@@ -1,0 +1,62 @@
+# Lo llama .github/workflows/modo-vps.yml. Cambia el equipo donde corre (instala un servicio y bloquea la sesión):
+# solo para una máquina desechable.
+if (-not $env:CI) { throw "solo para la máquina de pruebas de GitHub" }
+$exe = (Resolve-Path dist/Tinybook.exe).Path
+$dir = Join-Path $env:ProgramFiles "Tinybook"
+$key = "HKLM:\Software\Tinybook\VPS"
+$sas = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+$fallas = 0
+function Paso($t) { Write-Host "`n=== $t ===" }
+function Revisar($que, $ok) { if ($ok) { Write-Host "ok     $que" } else { Write-Host "FALLA  $que"; $script:fallas++ } }
+function Registro { Get-Content "$dir\log\host.log" -Encoding utf8 -ErrorAction SilentlyContinue }
+function Esperar($seg, $f) { $fin = (Get-Date).AddSeconds($seg); while ((Get-Date) -lt $fin) { if (& $f) { return $true }; Start-Sleep -Milliseconds 500 }; return $false }
+function Correr($a) {
+  $p = Start-Process $exe -ArgumentList $a -PassThru
+  if (-not $p.WaitForExit(60000)) { $p.Kill(); return -1 }   # una ventana de error abierta
+  return $p.ExitCode
+}
+
+Paso "Sesiones"; query session; Write-Host "este proceso: sesión $((Get-Process -Id $PID).SessionId)"
+
+Paso "Primera vez: crea la identidad"
+$p = Start-Process $exe -ArgumentList "-server", "https://tinybook.invalid" -PassThru
+$datos = "$env:APPDATA\Tinybook"
+Revisar "almacén del usuario" (Esperar 40 { Test-Path "$datos\store.bin" })
+Start-Sleep 3; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+$antes = (Get-ItemProperty $sas).SoftwareSASGeneration
+
+Paso "Activar"
+New-Item $key -Force | Out-Null; Set-ItemProperty $key SelfTest "1"
+Revisar "instalador" ((Correr "-vps-install", "-vps-lock=true") -eq 0)
+Revisar "servicio corriendo" (Esperar 20 { (Get-Service TinybookVPS -ErrorAction SilentlyContinue).Status -eq "Running" })
+Revisar "agente abierto" (Esperar 20 { Registro | Select-String "agente .* en la sesión" })
+Revisar "autoprueba terminó" (Esperar 20 { Registro | Select-String "autoprueba en la sesión" })
+Revisar "captura" (Registro | Select-String "autoprueba en la sesión \d+: true")
+Revisar "permiso para Ctrl+Alt+Supr" ((Get-ItemProperty $sas).SoftwareSASGeneration -band 1)
+icacls "$dir\datos"
+Get-CimInstance Win32_Process -Filter "Name='Tinybook.exe'" | ForEach-Object { "$($_.ProcessId) sesión $($_.SessionId) $((Invoke-CimMethod $_ GetOwner).User): $($_.CommandLine)" }
+
+Paso "El agente muere: el servicio lo abre de nuevo"
+$n = @(Registro | Select-String "agente .* en la sesión").Count
+Get-CimInstance Win32_Process -Filter "Name='Tinybook.exe'" | Where-Object CommandLine -Match "-agent" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Revisar "volvió" (Esperar 20 { @(Registro | Select-String "agente .* en la sesión").Count -gt $n })
+
+Paso "Pantalla bloqueada"
+rundll32.exe user32.dll,LockWorkStation; Start-Sleep 4; query session
+$n = @(Registro | Select-String "autoprueba en la sesión").Count
+Restart-Service TinybookVPS
+Revisar "autoprueba con la sesión bloqueada" (Esperar 30 { @(Registro | Select-String "autoprueba en la sesión").Count -gt $n })
+Registro | Select-String "autoprueba en la sesión|escritorio:" | Select-Object -Last 4
+
+Paso "Desactivar"
+Revisar "desinstalador" ((Correr "-vps-uninstall") -eq 0)
+Revisar "servicio quitado" (-not (Get-Service TinybookVPS -ErrorAction SilentlyContinue))
+Revisar "sin procesos" (Esperar 10 { -not (Get-Process Tinybook -ErrorAction SilentlyContinue) })
+Revisar "almacén devuelto" ((Test-Path "$datos\store.bin") -and -not (Test-Path "$dir\datos\store.bin"))
+Revisar "política como estaba" ((Get-ItemProperty $sas).SoftwareSASGeneration -eq $antes)
+
+Paso "Registros"
+Registro
+Get-Content "$dir\log\servicio\host.log" -Encoding utf8 -ErrorAction SilentlyContinue
+Get-Content "$datos\vps\host.log" -Encoding utf8 -ErrorAction SilentlyContinue
+Write-Host "`n$fallas fallas"; exit [int]($fallas -gt 0)

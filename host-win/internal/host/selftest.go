@@ -2,6 +2,7 @@ package host
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 // SelfTest prueba lo que no se puede probar desde el Mac: monitores, captura DXGI, conversión y encoder en
 // este PC. Repite el encode del primer cuadro para medir el costo con la resolución típica del teléfono.
 func SelfTest() (bool, string) {
+	runtime.LockOSThread() // ver Pipeline.run; quien llama le da su propia goroutine si va a seguir
+	platform.AttachInputDesktop()
 	var b strings.Builder
 	ds := platform.Displays()
 	fmt.Fprintf(&b, "%d monitores:", len(ds))

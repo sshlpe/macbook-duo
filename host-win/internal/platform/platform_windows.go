@@ -171,6 +171,10 @@ func send(evts ...rawInput) {
 		return
 	}
 	n, _, err := procSendInput.Call(uintptr(len(evts)), uintptr(unsafe.Pointer(&evts[0])), unsafe.Sizeof(rawInput{}))
+	if n == 0 && SecureDesktops { // acaba de aparecer la pantalla de contraseña, o de irse
+		AttachInputDesktop()
+		n, _, err = procSendInput.Call(uintptr(len(evts)), uintptr(unsafe.Pointer(&evts[0])), unsafe.Sizeof(rawInput{}))
+	}
 	if int(n) != len(evts) {
 		// Bloqueado por UIPI (ventana de administrador en primer plano) o escritorio seguro.
 		logInputBlocked(err)
@@ -250,7 +254,19 @@ func (sendInputBackend) Unicode(units []uint16) {
 
 func (sendInputBackend) LockWorkstation() { procLockWorkStation.Call() }
 
+// SecureAttention: Ctrl+Alt+Supr no se puede inyectar; en el modo VPS lo manda el servicio.
+func (sendInputBackend) SecureAttention() {
+	if SASEvent == 0 {
+		logx.Printf("Ctrl+Alt+Supr: solo se puede en el modo VPS")
+		return
+	}
+	if err := windows.SetEvent(SASEvent); err != nil {
+		logx.Printf("Ctrl+Alt+Supr: %v", err)
+	}
+}
+
 func (sendInputBackend) CursorPos() (int, int, bool) {
+	AttachInputDesktop() // se llama 20 veces por segundo desde el loop: sigue al escritorio visible
 	var p struct{ X, Y int32 }
 	r, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
 	return int(p.X), int(p.Y), r != 0
@@ -298,6 +314,10 @@ var (
 
 // KeepAwake: mientras hay sesión, ni el PC se duerme ni la pantalla se apaga (si no, el video se corta).
 func KeepAwake(on bool) {
+	if on && SecureDesktops { // en la pantalla de contraseña el monitor se apaga al minuto: un movimiento lo enciende
+		AttachInputDesktop()
+		send(mouseEvt(mouseInput{Dx: 1, Flags: mouseMove}), mouseEvt(mouseInput{Dx: -1, Flags: mouseMove}))
+	}
 	powerMu.Lock()
 	defer powerMu.Unlock()
 	if powerReq == 0 {
