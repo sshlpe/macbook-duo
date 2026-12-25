@@ -44,11 +44,21 @@ Revisar "volvió" (Esperar 20 { @(Registro | Select-String "agente .* en la sesi
 
 function Servicio { Get-Content "$dir\log\servicio\host.log" -Encoding utf8 -ErrorAction SilentlyContinue }
 Paso "Se desconecta la sesión (lo que pasa al cerrar Escritorio remoto)"
+# La máquina de GitHub inicia sesión sola: volvería a la consola antes que el servicio. Una VPS no hace eso.
+$wl = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+"AutoAdminLogon=$((Get-ItemProperty $wl).AutoAdminLogon) ForceAutoLogon=$((Get-ItemProperty $wl).ForceAutoLogon) AutoLogonCount=$((Get-ItemProperty $wl).AutoLogonCount)"
+Set-ItemProperty $wl AutoAdminLogon "0"; Remove-ItemProperty $wl ForceAutoLogon -ErrorAction SilentlyContinue
+foreach ($h in "HKLM", "HKCU") {
+  $pol = "${h}:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+  "$h DisableLockWorkstation=$((Get-ItemProperty $pol -ErrorAction SilentlyContinue).DisableLockWorkstation)"
+  Remove-ItemProperty $pol DisableLockWorkstation -ErrorAction SilentlyContinue
+}
+Esperar 20 { Registro | Select-String "autoprueba en la sesión" | Select-Object -Skip 1 } | Out-Null
 $mia = (Get-Process -Id $PID).SessionId
 tsdiscon $mia
-Start-Sleep 1; query session
+1..6 | ForEach-Object { Start-Sleep -Milliseconds 700; query session | Select-String "console|Disc" | Out-String -Stream | Where-Object { $_.Trim() }; "--" }
 Revisar "sesión devuelta a la consola" (Esperar 20 { Servicio | Select-String "sesión $mia llevada a la consola" })
-Start-Sleep 4; query session
+Start-Sleep 4; query session; Get-Process LogonUI -ErrorAction SilentlyContinue | Select-Object Id, SessionId | Out-String
 Revisar "la consola es la misma sesión" ((query session | Out-String) -match "console\s+\S+\s+$mia\s+Active")
 Revisar "quedó bloqueada" (Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object SessionId -eq $mia)
 
@@ -58,7 +68,7 @@ Restart-Service TinybookVPS
 Revisar "autoprueba terminó" (Esperar 30 { @(Registro | Select-String "autoprueba en la sesión").Count -gt $n })
 Revisar "captura de la pantalla de contraseña" ((Registro | Select-String "autoprueba en la sesión" | Select-Object -Last 1) -match ": true")
 Revisar "era el escritorio protegido" (Registro | Select-String "escritorio: Winlogon")
-Registro | Select-String "autoprueba en la sesión|escritorio:" | Select-Object -Last 4
+Registro | Select-String "autoprueba en la sesión|escritorio:" | Select-Object -Last 4 | ForEach-Object Line
 
 Paso "Desactivar"
 Revisar "desinstalador" ((Correr "-vps-uninstall") -eq 0)

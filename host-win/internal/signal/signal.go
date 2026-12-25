@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -18,6 +19,9 @@ import (
 	"github.com/sshlpe/macbook-duo/host-win/internal/proto"
 	"github.com/sshlpe/macbook-duo/host-win/internal/store"
 )
+
+// signedQuery: la URL lleva la firma de la conexión; en el registro no hace falta.
+var signedQuery = regexp.MustCompile(`\?[^"\s]*`)
 
 // Client mantiene la conexión. OnMessage y OnConnected se llaman desde la goroutine de lectura.
 type Client struct {
@@ -103,7 +107,7 @@ func (c *Client) loop(ctx context.Context) {
 					status += ": el servidor pide un código de invitación válido (menú → Cambiar servidor…)"
 				}
 			}
-			logx.Printf("señalización: no conecta%s: %v; reintento en %v", status, err, backoff)
+			logx.Printf("señalización: no conecta%s: %s; reintento en %v", status, signedQuery.ReplaceAllString(err.Error(), "?…"), backoff)
 			select {
 			case <-ctx.Done():
 				return
