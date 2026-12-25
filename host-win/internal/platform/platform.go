@@ -23,6 +23,13 @@ type Display struct {
 // ErrAccessLost: la captura se perdió (cambio de modo, UAC, pantalla bloqueada); hay que reabrirla.
 var ErrAccessLost = errors.New("captura perdida")
 
+// ErrNoDisplay: Windows no tiene una pantalla que capturar. Pasa al desconectarse Escritorio remoto: la sesión
+// queda con un monitor ficticio, sin salida de video.
+var ErrNoDisplay = errors.New("sin pantalla activa")
+
+// ErrBlocked: Windows no deja capturar lo que se ve (pantalla de bloqueo, UAC).
+var ErrBlocked = errors.New("pantalla protegida por Windows")
+
 // Capturer entrega los cuadros de un monitor.
 type Capturer interface {
 	// Next espera hasta timeout un cuadro nuevo y llama a fn con él (el buffer solo vale durante fn).

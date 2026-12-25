@@ -4,7 +4,7 @@ import { BENCH, BENCH_PX } from "./bench";
 import {
   CHANNELS, PROTOCOL_REVISION, PROTOCOL_VERSION,
   type ClientInfo, type HostInfo, type HostUpdateState, type ControlMessage, type Cursor, type DisplayState, type DisplayThumb, type MacDisplay, type InputMessage, type MotionMessage,
-  type PairDeniedReason, type SignalMessage,
+  type PairDeniedReason, type SignalMessage, type Stats as StatsMsg,
 } from "./protocol.gen";
 import { fingerprint, signAuth, signalKey, signalSignature } from "./crypto";
 import { savePairing, type Pairing } from "./pairing";
@@ -29,7 +29,7 @@ export interface Stats {
   /** Receptor, por intervalo: espera en el jitter buffer y decode por cuadro (ms), cuadros descartados. */
   jitterMs?: number; decodeMs?: number; dropped?: number;
   /** Emisor (lo reporta el Mac): fps enviados, encode por cuadro, motivo de la limitación. */
-  tx?: { fps?: number; encodeMs?: number; limitedBy?: string; encoder?: string };
+  tx?: { fps?: number; encodeMs?: number; limitedBy?: string; encoder?: string; problem?: StatsMsg["problem"] };
 }
 
 export class Session {
@@ -371,7 +371,7 @@ export class Session {
         this.uploads.get(msg.id)?.fail(new Error(msg.reason));
         break;
       case "stats":
-        this.lastTx = { fps: msg.fps, encodeMs: msg.encodeMs, limitedBy: msg.limitedBy, encoder: msg.encoder };
+        this.lastTx = { fps: msg.fps, encodeMs: msg.encodeMs, limitedBy: msg.limitedBy, encoder: msg.encoder, problem: msg.problem };
         break;
       case "pair.denied":
         this.stopped = true;
@@ -478,6 +478,7 @@ export class Session {
     this.prevIn = null;
     this.prevAudio = null;
     this.prevNet = -1;
+    this.lastTx = undefined;
     this.lastNetAt = Date.now();
     this.statsTimer = setInterval(async () => {
       const pc = this.pc;

@@ -50,8 +50,9 @@ type Controller struct {
 	session   *Session
 	pipeline  *Pipeline
 	displays  []platform.Display
-	current   platform.Display
-	thumbing  bool // hay miniaturas en camino
+	target    *int           // el monitor que eligió el teléfono (nil: el principal)
+	cfg       PipelineConfig // lo último que se le pidió al pipeline
+	thumbing  bool           // hay miniaturas en camino
 	ice       []webrtc.ICEServer
 	code      *store.PairingCode
 	page      *pairingPage
@@ -315,31 +316,48 @@ func (c *Controller) newSession() {
 func (c *Controller) onAuthenticated(s *Session, hello proto.Hello) {
 	platform.KeepAwake(true)
 	platform.Notify("Tinybook", s.DeviceName+" se conectó")
-	c.displays = platform.Displays()
-	if len(c.displays) == 0 {
-		logx.Printf("no se encontró ningún monitor")
-		return
-	}
-	c.current = c.displays[0]
+	c.displays, c.target = platform.Displays(), nil
 	c.sendDisplays()
-	cfg := PipelineConfig{Display: c.current, MaxW: s.ViewportW, MaxH: s.ViewportH, FPS: 60}
-	c.pipeline = NewPipeline(cfg,
+	// También sin monitores: el pipeline manda el latido con el motivo, y toma la pantalla cuando aparezca.
+	c.cfg = PipelineConfig{Display: c.pick(), MaxW: s.ViewportW, MaxH: s.ViewportH, FPS: 60}
+	c.pipeline = NewPipeline(c.cfg,
 		func(cfg PipelineConfig, w, h int) { c.Loop.Post(func() { c.onSize(s, cfg, w, h) }) },
 		func(st PipelineStats) { c.Loop.Post(func() { c.onStats(s, st) }) })
 	c.pipeline.SetSink(NewTrackSink(s.Track, s.RelayCap)) // hasta que el teléfono pida el video directo
-	// Monitores que se conectan o desconectan durante la sesión.
+	// Monitores que se conectan, se desconectan o cambian de tamaño durante la sesión. Abrir o cerrar Escritorio
+	// remoto también cambia el monitor: el video tiene que seguir al nuevo.
 	var watch func()
 	watch = func() {
-		if s.State == StateClosed {
+		if s.State == StateClosed || s != c.session {
 			return
 		}
 		if d := platform.Displays(); !reflect.DeepEqual(d, c.displays) {
 			c.displays = d
 			c.sendDisplays()
+			if next := c.pick(); next != c.cfg.Display && c.pipeline != nil {
+				logx.Printf("cambió la pantalla: %s → %s %dx%d", c.cfg.Display.Name, next.Name, next.Bounds.W, next.Bounds.H)
+				c.cfg.Display = next
+				c.pipeline.Configure(c.cfg)
+			}
 		}
-		c.Loop.After(3*time.Second, watch)
+		c.Loop.After(time.Second, watch)
 	}
-	c.Loop.After(3*time.Second, watch)
+	c.Loop.After(time.Second, watch)
+}
+
+// pick: el monitor que eligió el teléfono si sigue conectado; si no, el principal.
+func (c *Controller) pick() platform.Display {
+	if c.target != nil {
+		for _, d := range c.displays {
+			if d.ID == *c.target {
+				return d
+			}
+		}
+	}
+	if len(c.displays) > 0 {
+		return c.displays[0]
+	}
+	return platform.Display{Name: "(ningún monitor)", Scale: 1}
 }
 
 func (c *Controller) sendDisplays() {
@@ -406,24 +424,15 @@ func (c *Controller) onDisplayRequest(m proto.DisplayRequest) {
 	if c.pipeline == nil {
 		return
 	}
-	d := c.current
-	if len(c.displays) > 0 {
-		d = c.displays[0]
-	}
-	if m.Target != nil {
-		for _, x := range c.displays {
-			if x.ID == *m.Target {
-				d = x
-			}
-		}
-	}
-	c.current = d
+	c.target = m.Target
+	d := c.pick()
 	fps := m.Fps
 	if fps <= 0 {
 		fps = 60
 	}
 	logx.Printf("pantalla pedida: %s %.0f×%.0f px → %s", m.Mode, m.Px.W, m.Px.H, d.Name)
-	c.pipeline.Configure(PipelineConfig{Display: d, MaxW: int(m.Px.W), MaxH: int(m.Px.H), FPS: fps})
+	c.cfg = PipelineConfig{Display: d, MaxW: int(m.Px.W), MaxH: int(m.Px.H), FPS: fps}
+	c.pipeline.Configure(c.cfg)
 }
 
 func (c *Controller) onSize(s *Session, cfg PipelineConfig, w, h int) {
@@ -444,13 +453,29 @@ func (c *Controller) onStats(s *Session, st PipelineStats) {
 	if st.Waited > 0 {
 		limited = "bandwidth"
 	}
-	s.SendControl(proto.Stats{Fps: &st.EncodedFPS, Kbps: &st.Kbps, Encoder: &st.Encoder, EncodeMs: &st.EncodeMs, LimitedBy: &limited})
+	s.SendControl(proto.Stats{Fps: &st.EncodedFPS, Kbps: &st.Kbps, Encoder: &st.Encoder, EncodeMs: &st.EncodeMs, LimitedBy: &limited,
+		Problem: problemOf(st.Problem)})
 	// Al log: cada 5 s si hay movimiento, para ver de una mirada dónde se va el tiempo.
 	if st.CapturedFPS >= 5 && time.Since(c.lastLog) >= 5*time.Second {
 		c.lastLog = time.Now()
 		logx.Printf("%s", fmt.Sprintf("cap %.0f fps · tx %.0f fps · encode %.1f ms · %.1f Mbps · %d esperas por red · %s",
 			st.CapturedFPS, st.EncodedFPS, st.EncodeMs, st.Kbps/1000, st.Waited, st.Encoder))
 	}
+}
+
+// problemOf: el error de captura, como lo entiende el teléfono.
+func problemOf(err error) *proto.StatsProblem {
+	if err == nil {
+		return nil
+	}
+	p := proto.StatsProblemCapture
+	switch {
+	case errors.Is(err, platform.ErrNoDisplay):
+		p = proto.StatsProblemNoDisplay
+	case errors.Is(err, platform.ErrBlocked):
+		p = proto.StatsProblemBlocked
+	}
+	return &p
 }
 
 func (c *Controller) stopPipeline() {

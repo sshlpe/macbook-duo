@@ -80,7 +80,7 @@ Reglas:
 // Calidad
 { "t": "stream.keyframe" }                                  // Viewer → Host
 { "t": "stats", "rttMs": 12, "fps": 60, "kbps": 8000, "jitterMs": 30, "decodeMs": 6, "dropped": 0 }  // Viewer → Host, cada 1 s (el Host lo registra)
-{ "t": "stats", "fps": 60, "encodeMs": 12, "limitedBy": "none", "encoder": "…" }  // Host → Viewer, cada 1 s
+{ "t": "stats", "fps": 60, "encodeMs": 12, "limitedBy": "none", "encoder": "…" }  // Host → Viewer, cada 1 s. Sin imagen lleva "problem": "no-display" | "blocked" | "capture" y el teléfono lo explica
 
 // Capacidades: el Host informa qué acciones o gestos están disponibles (según symbolic hotkeys y soporte N3)
 { "t": "capabilities", "actions": ["missionControl", ...], "gestures": { "continuous": false } }

@@ -514,6 +514,12 @@ public struct ClientLog: Codable, Equatable, Sendable {
     }
 }
 
+public enum StatsProblem: String, Codable, Equatable, Sendable {
+    case noDisplay = "no-display"
+    case blocked = "blocked"
+    case capture = "capture"
+}
+
 public struct Stats: Codable, Equatable, Sendable {
     public static let type = "stats"
     public var t: String = "stats"
@@ -523,6 +529,7 @@ public struct Stats: Codable, Equatable, Sendable {
     public var encoder: String?
     public var encodeMs: Double?
     public var limitedBy: String?
+    public var problem: StatsProblem?
     public var jitterMs: Double?
     public var decodeMs: Double?
     public var dropped: Double?
@@ -530,13 +537,14 @@ public struct Stats: Codable, Equatable, Sendable {
     public var audioConcealPct: Double?
     public var audioStretchPct: Double?
     public var audioLost: Double?
-    public init(rttMs: Double? = nil, fps: Double? = nil, kbps: Double? = nil, encoder: String? = nil, encodeMs: Double? = nil, limitedBy: String? = nil, jitterMs: Double? = nil, decodeMs: Double? = nil, dropped: Double? = nil, audioBufferMs: Double? = nil, audioConcealPct: Double? = nil, audioStretchPct: Double? = nil, audioLost: Double? = nil) {
+    public init(rttMs: Double? = nil, fps: Double? = nil, kbps: Double? = nil, encoder: String? = nil, encodeMs: Double? = nil, limitedBy: String? = nil, problem: StatsProblem? = nil, jitterMs: Double? = nil, decodeMs: Double? = nil, dropped: Double? = nil, audioBufferMs: Double? = nil, audioConcealPct: Double? = nil, audioStretchPct: Double? = nil, audioLost: Double? = nil) {
         self.rttMs = rttMs
         self.fps = fps
         self.kbps = kbps
         self.encoder = encoder
         self.encodeMs = encodeMs
         self.limitedBy = limitedBy
+        self.problem = problem
         self.jitterMs = jitterMs
         self.decodeMs = decodeMs
         self.dropped = dropped

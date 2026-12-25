@@ -663,16 +663,17 @@
   // Gestos: la pantalla es táctil o trackpad (screenInput); el área inferior, siempre trackpad.
   $effect(() => {
     if (phase.kind !== "connected" || !screenEl) return;
+    const scr = problem ? null : screenEl; // con el aviso encima, los toques son para sus botones
     const offs: (() => void)[] = [];
     // Sobre la pantalla el trackpad sí lleva zoom: es la única forma de ampliar la vista en ese modo.
-    offs.push(screenInput === "trackpad"
-      ? trackpad(screenEl, pointer, { swipe3, zoom: zoomer })
-      : touchscreen(screenEl, pointer, { ...view, swipe3 }));
+    if (scr) offs.push(screenInput === "trackpad"
+      ? trackpad(scr, pointer, { swipe3, zoom: zoomer })
+      : touchscreen(scr, pointer, { ...view, swipe3 }));
     if (padEl) offs.push(trackpad(padEl, pointer, { swipe3 })); // sin zoom: en el trackpad un pellizco se confundía con el scroll
     // Sin esto iOS puede seleccionar texto o abrir la lupa del sistema al mantener el dedo.
     const noDefault = (e: TouchEvent) => e.preventDefault();
-    for (const el of [screenEl, padEl]) el?.addEventListener("touchstart", noDefault, { passive: false });
-    offs.push(() => { for (const el of [screenEl, padEl]) el?.removeEventListener("touchstart", noDefault); });
+    for (const el of [scr, padEl]) el?.addEventListener("touchstart", noDefault, { passive: false });
+    offs.push(() => { for (const el of [scr, padEl]) el?.removeEventListener("touchstart", noDefault); });
     return () => offs.forEach((f) => f());
   });
 
@@ -703,6 +704,16 @@
     : phase.kind === "error" ? phase.message
     : labels[phase.kind] ?? "",
   );
+  // El PC sigue conectado pero no tiene imagen que mandar (host.stats.problem): se explica en vez de quedar en negro.
+  const TSCON = 'powershell -Command "tscon (Get-Process -Id $PID).SessionId /dest:console"';
+  const problem = $derived(connected ? stats.tx?.problem : undefined);
+  let tsconMsg = $state("Copiar el comando");
+  let tsconShown = $state(false); // si no se pudo copiar, se muestra para copiarlo a mano
+  async function copyTscon() {
+    try { await navigator.clipboard.writeText(TSCON); tsconMsg = "Copiado"; }
+    catch { tsconShown = true; return; }
+    setTimeout(() => (tsconMsg = "Copiar el comando"), 2000);
+  }
 </script>
 
 {#snippet displayOptions()}
@@ -741,6 +752,25 @@
     <canvas bind:this={loupeEl} class="loupe" class:on={loupeAt} width={LOUPE * 3} height={LOUPE * 3}
       style:left="{(loupeAt?.x ?? 0) - LOUPE / 2}px" style:top="{Math.max((loupeAt?.y ?? 0) - LOUPE - 36, 4)}px"></canvas>
 
+    {#if problem}
+      <div class="status problem">
+        {#if problem === "no-display"}
+          <p><strong>Este {kind} no tiene una pantalla activa</strong></p>
+          <p>Suele pasar al cerrar Windows App. Entra con ella y, en vez de cerrarla, ejecuta el comando como administrador. Ojo: el escritorio queda sin bloquear.</p>
+          {#if tsconShown}<code>{TSCON}</code>{/if}
+        {:else if problem === "blocked"}
+          <p><strong>Windows no deja mostrar esta pantalla</strong></p>
+          <p>El {kind} está bloqueado o pide permiso de administrador. Hay que responder en el {kind} mismo o por Escritorio remoto.</p>
+        {:else}
+          <p><strong>El {kind} no logra capturar su pantalla</strong></p>
+          <p>Sigue intentando. Si no vuelve, el motivo está en el registro de Tinybook en el {kind}.</p>
+        {/if}
+        <div class="acts">
+          {#if problem === "no-display" && !tsconShown}<button class="primary" onclick={copyTscon}>{tsconMsg}</button>{/if}
+          {#if onBack}<button onclick={() => onBack?.()}>Tus computadores</button>{/if}
+        </div>
+      </div>
+    {/if}
     {#if !connected}
       <div class="status">
         {#if phase.kind !== "denied" && phase.kind !== "error" && phase.kind !== "idle"}<div class="spinner"></div>{/if}
@@ -1204,6 +1234,11 @@
     gap: 6px; padding: 24px; text-align: center;
   }
   .status p { margin: 0; color: var(--text-2); max-width: 420px; line-height: 1.4; }
+  .status.problem { background: rgba(0, 0, 0, .88); z-index: 4; overflow-y: auto; justify-content: safe center; padding: 12px 16px; font-size: 14px; }
+  .status.problem .acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+  .status.problem .acts button { padding: 9px 14px; font-size: 14px; }
+  .status.problem strong { color: var(--text-1); }
+  .status.problem code { max-width: 420px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, .1); font-size: 12px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   .status .host { color: var(--text-3); font-size: 13px; margin-bottom: 10px; }
   .spinner {
     width: 26px; height: 26px; border-radius: 50%; margin-bottom: 10px;

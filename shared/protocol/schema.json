@@ -301,6 +301,7 @@
       "properties": {
         "rttMs": { "type": "number" }, "fps": { "type": "number" }, "kbps": { "type": "number" },
         "encoder": { "type": "string" }, "encodeMs": { "type": "number" }, "limitedBy": { "type": "string" },
+        "problem": { "enum": ["no-display", "blocked", "capture"], "description": "host → teléfono: por qué no hay imagen (falta: todo bien). no-display: el PC no tiene pantalla activa (p. ej. se cerró Escritorio remoto). blocked: pantalla de bloqueo o permiso de administrador. capture: otro error. Opcional: no sube la revisión." },
         "jitterMs": { "type": "number" }, "decodeMs": { "type": "number" }, "dropped": { "type": "number" },
         "audioBufferMs": { "type": "number", "description": "audio: espera media en el jitter buffer (NetEq) del último segundo" },
         "audioConcealPct": { "type": "number", "description": "audio: % de muestras inventadas por faltar paquetes (cortes, ruido)" },

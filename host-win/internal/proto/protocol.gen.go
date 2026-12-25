@@ -592,6 +592,14 @@ func (m ClientLog) MarshalJSON() ([]byte, error) {
 	}{"client.log", plain(m)})
 }
 
+type StatsProblem string
+
+const (
+	StatsProblemNoDisplay StatsProblem = "no-display"
+	StatsProblemBlocked StatsProblem = "blocked"
+	StatsProblemCapture StatsProblem = "capture"
+)
+
 type Stats struct {
 	RttMs *float64 `json:"rttMs,omitempty"`
 	Fps *float64 `json:"fps,omitempty"`
@@ -599,6 +607,7 @@ type Stats struct {
 	Encoder *string `json:"encoder,omitempty"`
 	EncodeMs *float64 `json:"encodeMs,omitempty"`
 	LimitedBy *string `json:"limitedBy,omitempty"`
+	Problem *StatsProblem `json:"problem,omitempty"`
 	JitterMs *float64 `json:"jitterMs,omitempty"`
 	DecodeMs *float64 `json:"decodeMs,omitempty"`
 	Dropped *float64 `json:"dropped,omitempty"`

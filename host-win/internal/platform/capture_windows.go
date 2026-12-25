@@ -55,6 +55,8 @@ const (
 	dxgiErrorNotFound    = 0x887A0002
 	dxgiErrorWaitTimeout = 0x887A0027
 	dxgiErrorAccessLost  = 0x887A0026
+	dxgiErrorSessionGone = 0x887A0028 // DXGI_ERROR_SESSION_DISCONNECTED
+	eAccessDenied        = 0x80070005
 	d3dDriverTypeUnknown = 0
 	d3d11SDKVersion      = 7
 	d3d11BGRASupport     = 0x20
@@ -118,6 +120,7 @@ type dxgiCapture struct {
 	staging              uintptr
 	stagingW, stagingH   uint32
 	name                 string
+	presented            bool // ya llegó un cuadro con imagen nueva
 }
 
 // findOutput busca la salida DXGI (y su adaptador) del monitor con esas coordenadas de escritorio.
@@ -147,7 +150,7 @@ func findOutput(bounds windows.Rect) (adapter, output uintptr, desc outputDesc, 
 		}
 		release(a)
 	}
-	return 0, 0, desc, fmt.Errorf("no hay salida DXGI para el monitor %v", bounds)
+	return 0, 0, desc, fmt.Errorf("%w: no hay salida DXGI para el monitor %v", ErrNoDisplay, bounds)
 }
 
 // OpenCapture abre la duplicación del monitor.
@@ -175,7 +178,13 @@ func OpenCapture(d Display) (Capturer, error) {
 	defer release(out1)
 	if hr := comCall(out1, vtDuplicateOutput, c.device, uintptr(unsafe.Pointer(&c.dup))); failed(hr) {
 		c.Close()
-		// E_ACCESSDENIED: escritorio seguro (UAC, pantalla de bloqueo). DXGI_ERROR_UNSUPPORTED: GPU equivocada.
+		switch uint32(hr) {
+		case eAccessDenied: // escritorio seguro: UAC, pantalla de bloqueo
+			return nil, fmt.Errorf("%w: DuplicateOutput %s: %#x", ErrBlocked, c.name, uint32(hr))
+		case dxgiErrorSessionGone:
+			return nil, fmt.Errorf("%w: DuplicateOutput %s: %#x", ErrNoDisplay, c.name, uint32(hr))
+		}
+		// DXGI_ERROR_UNSUPPORTED: GPU equivocada.
 		return nil, fmt.Errorf("DuplicateOutput %s: %#x", c.name, uint32(hr))
 	}
 	return c, nil
@@ -194,8 +203,11 @@ func (c *dxgiCapture) Next(timeout time.Duration, fn func(yuv.BGRA)) (bool, erro
 	if failed(hr) {
 		return false, fmt.Errorf("%w: AcquireNextFrame %#x", ErrAccessLost, uint32(hr))
 	}
-	// Solo se movió el mouse: no hay imagen nueva.
-	if info.LastPresentTime == 0 {
+	// Solo se movió el mouse: no hay imagen nueva. Al abrir sí se usa: con la pantalla quieta, el primer cuadro
+	// puede venir así y no habría otro hasta que algo cambie.
+	if info.LastPresentTime != 0 {
+		c.presented = true
+	} else if c.presented {
 		release(res)
 		comCall(c.dup, vtReleaseFrame)
 		return false, nil

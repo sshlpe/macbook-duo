@@ -20,8 +20,18 @@ import (
 // Init no hace nada fuera de Windows.
 func Init() error { return nil }
 
-// Displays: una pantalla de prueba de 1920×1080. Con DUO_DISPLAYS=2, otra a su izquierda.
+// Displays: una pantalla de prueba de 1920×1080. Con DUO_DISPLAYS=2, otra a su izquierda. Para probar lo que pasa
+// en una VPS: none (ningún monitor), ghost (el ficticio que queda al cerrar Escritorio remoto, no se puede
+// capturar), locked (pantalla de bloqueo) y console (otro monitor, de otro tamaño).
 func Displays() []Display {
+	switch os.Getenv("DUO_DISPLAYS") {
+	case "none":
+		return nil
+	case "ghost":
+		return []Display{{ID: 0, Name: "Pantalla 0", Bounds: input.Rect{W: 1920, H: 1080}, Scale: 1, Primary: true}}
+	case "console":
+		return []Display{{ID: 5, Name: "Consola", Bounds: input.Rect{W: 1024, H: 768}, Scale: 1, Primary: true}}
+	}
 	out := []Display{{ID: 1, Name: "Patrón de prueba", Bounds: input.Rect{W: 1920, H: 1080}, Scale: 1, Primary: true}}
 	if os.Getenv("DUO_DISPLAYS") == "2" {
 		out = append(out, Display{ID: 2, Name: "Patrón 2", Bounds: input.Rect{X: -1280, W: 1280, H: 1024}, Scale: 1})
@@ -43,6 +53,12 @@ func Thumbnail(d Display, w int) (image.Image, error) {
 
 // OpenCapture: un patrón animado a 30 fps (una barra que se mueve y bloques de "texto").
 func OpenCapture(d Display) (Capturer, error) {
+	if d.ID == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrNoDisplay, d.Name)
+	}
+	if os.Getenv("DUO_DISPLAYS") == "locked" {
+		return nil, fmt.Errorf("%w: %s", ErrBlocked, d.Name)
+	}
 	w, h := d.Bounds.W, d.Bounds.H
 	return &testPattern{f: yuv.BGRA{Pix: make([]byte, w*h*4), W: w, H: h, Stride: w * 4}, next: time.Now()}, nil
 }

@@ -286,6 +286,7 @@ export interface ClientLog {
   events: string[];
 }
 
+export type StatsProblem = "no-display" | "blocked" | "capture";
 export interface Stats {
   t: "stats";
   rttMs?: number;
@@ -294,6 +295,7 @@ export interface Stats {
   encoder?: string;
   encodeMs?: number;
   limitedBy?: string;
+  problem?: StatsProblem;
   jitterMs?: number;
   decodeMs?: number;
   dropped?: number;

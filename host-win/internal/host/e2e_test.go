@@ -100,8 +100,9 @@ func (v *viewer) respond(nonce string) {
 	v.send(proto.PairResponse{DeviceID: v.deviceID, Sig: dcrypto.B64URL(sig)})
 }
 
-func TestEndToEndPairingAndDirectVideo(t *testing.T) {
-	t.Setenv("DUO_DISPLAYS", "2")
+// connect: el host completo contra un viewer nuevo, con un "Durable Object" en memoria entre los dos.
+func connect(t *testing.T, fu *fakeUpdater) (*Controller, *store.Store, *viewer) {
+	t.Helper()
 	if _, err := os.Stat("/opt/homebrew/lib/libopenh264.dylib"); err != nil {
 		t.Skip("sin openh264")
 	}
@@ -116,7 +117,6 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 	server, _ := url.Parse("https://ejemplo.workers.dev")
 	c := NewController(server, st)
 	c.Version = "0.1.0"
-	fu := &fakeUpdater{}
 	c.Updater = fu
 	sig := &fakeSignal{toViewer: make(chan proto.Message, 256)}
 	c.sig = sig
@@ -157,6 +157,13 @@ func TestEndToEndPairingAndDirectVideo(t *testing.T) {
 		}
 	}()
 	c.Loop.Post(func() { c.onSignal(proto.Join{ViewerID: "v1"}) })
+	return c, st, v
+}
+
+func TestEndToEndPairingAndDirectVideo(t *testing.T) {
+	t.Setenv("DUO_DISPLAYS", "2")
+	fu := &fakeUpdater{}
+	c, st, v := connect(t, fu)
 
 	deadline := time.After(20 * time.Second)
 	var gotOK, gotState, gotDisplays, gotUpdate, gotKey, asked, gotSecond bool
@@ -283,4 +290,73 @@ func (f *fakeUpdater) Remote(a proto.HostUpdateAction, device string, report fun
 	report(proto.HostUpdateState{State: proto.HostUpdateStateStateChecking})
 	v := "0.2.0"
 	report(proto.HostUpdateState{State: proto.HostUpdateStateStateAvailable, Version: &v})
+}
+
+// Lo que pasa en una VPS: se cierra Escritorio remoto (queda un monitor que no se puede capturar), el escritorio
+// vuelve a la consola y después se bloquea. La sesión no se corta: el latido sigue y dice por qué no hay imagen.
+func TestDisplayLostAndBack(t *testing.T) {
+	t.Setenv("DUO_DISPLAYS", "none")
+	c, _, v := connect(t, &fakeUpdater{})
+	defer c.Disconnect()
+
+	// waitFor lee mensajes hasta que ok acepte uno; entre latidos no puede pasar más de lo que espera el teléfono.
+	waitFor := func(what string, ok func(any) bool) {
+		t.Helper()
+		deadline, beat := time.After(20*time.Second), time.Now()
+		for {
+			select {
+			case <-deadline:
+				t.Fatalf("no llegó: %s", what)
+			case e := <-v.events:
+				if _, is := e.(proto.Stats); is {
+					if gap := time.Since(beat); gap > 4*time.Second {
+						t.Fatalf("%s: %v sin latido", what, gap)
+					}
+					beat = time.Now()
+				}
+				if ok(e) {
+					return
+				}
+			}
+		}
+	}
+	problem := func(want proto.StatsProblem) func(any) bool {
+		return func(e any) bool {
+			st, is := e.(proto.Stats)
+			return is && st.Problem != nil && *st.Problem == want
+		}
+	}
+	state := func(id int, w float64) func(any) bool {
+		return func(e any) bool {
+			d, is := e.(proto.DisplayState)
+			return is && d.DisplayID == id && d.Pt.W == w
+		}
+	}
+	healthy := func(e any) bool {
+		st, is := e.(proto.Stats)
+		return is && st.Problem == nil && st.Fps != nil && *st.Fps > 0
+	}
+
+	waitFor("pair.ok", func(e any) bool { _, is := e.(proto.PairOk); return is })
+	mbps := 10.0
+	v.send(proto.VideoTransport{Mode: proto.VideoTransportModeDirect, Mbps: &mbps})
+	v.send(proto.DisplayRequest{Mode: proto.DisplayRequestModeMirror, Px: proto.Size{W: 800, H: 600}, UiScale: 1, Fps: 60})
+	waitFor("sin monitores: aviso", problem(proto.StatsProblemNoDisplay))
+
+	os.Setenv("DUO_DISPLAYS", "1") // entra por Escritorio remoto
+	waitFor("aparece un monitor", state(1, 1920))
+	waitFor("video", healthy)
+
+	os.Setenv("DUO_DISPLAYS", "ghost") // cierra Escritorio remoto
+	waitFor("monitor ficticio: aviso", problem(proto.StatsProblemNoDisplay))
+
+	os.Setenv("DUO_DISPLAYS", "console") // tscon
+	waitFor("la consola", state(5, 1024))
+	waitFor("video de la consola", healthy)
+
+	os.Setenv("DUO_DISPLAYS", "2") // vuelve a cambiar, y a la vez...
+	waitFor("otro monitor", state(1, 1920))
+	os.Setenv("DUO_DISPLAYS", "locked") // ...se bloquea
+	c.Loop.Post(func() { c.pipeline.Configure(c.cfg) })
+	waitFor("bloqueado: aviso", problem(proto.StatsProblemBlocked))
 }

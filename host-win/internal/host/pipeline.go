@@ -25,7 +25,12 @@ type PipelineStats struct {
 	Kbps, EncodeMs          float64
 	Waited                  int // cuadros que esperaron por contrapresión
 	Encoder                 string
+	Problem                 error // la captura lleva un rato sin abrir (nil: todo bien)
 }
+
+// problemAfter: cuánto tiene que fallar la captura para avisarle al teléfono. Un cambio de resolución o de
+// monitor también la corta, pero se recupera antes.
+const problemAfter = 2500 * time.Millisecond
 
 // Pipeline: captura → I420 (escalado) → openh264 → Sink, en su propia goroutine.
 //
@@ -99,6 +104,10 @@ func (p *Pipeline) run() {
 		sizeSent bool
 		last     struct{ frame, encode time.Time }
 		repeats  int
+		fail     struct { // la captura no abre
+			since time.Time
+			err   error
+		}
 		// estadísticas
 		stats    PipelineStats
 		statsAt  = time.Now()
@@ -129,6 +138,9 @@ func (p *Pipeline) run() {
 			if stats.EncodedFPS > 0 {
 				out.EncodeMs = float64(encTotal.Microseconds()) / 1000 / stats.EncodedFPS
 			}
+			if fail.err != nil && time.Since(fail.since) >= problemAfter {
+				out.Problem = fail.err
+			}
 			p.OnStats(out)
 			stats, encTotal, bytes, statsAt = PipelineStats{}, 0, 0, time.Now()
 		}
@@ -144,7 +156,13 @@ func (p *Pipeline) run() {
 			cfg = c
 			var err error
 			if capt, err = platform.OpenCapture(cfg.Display); err != nil {
-				logx.Printf("captura de %s: %v; reintento en 1 s", cfg.Display.Name, err)
+				if fail.err == nil {
+					fail.since = time.Now()
+				}
+				if fail.err == nil || fail.err.Error() != err.Error() { // una vez, no cada segundo
+					logx.Printf("captura de %s: %v; se reintenta cada segundo", cfg.Display.Name, err)
+				}
+				fail.err = err
 				capt = nil
 				p.markChanged()
 				if p.sleep(time.Second) {
@@ -153,6 +171,7 @@ func (p *Pipeline) run() {
 				continue
 			}
 			logx.Printf("captura: %s %dx%d, tope %dx%d a %d fps", cfg.Display.Name, cfg.Display.Bounds.W, cfg.Display.Bounds.H, cfg.MaxW, cfg.MaxH, cfg.FPS)
+			fail.err = nil
 			pending, sizeSent = false, false
 		}
 		interval := time.Second / time.Duration(max(cfg.FPS, 1))
