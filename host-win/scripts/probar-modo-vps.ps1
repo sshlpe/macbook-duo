@@ -61,6 +61,8 @@ $env:TINYBOOK_VPS_PASS = "Tb-" + [guid]::NewGuid().ToString("N").Substring(0, 12
 $env:TINYBOOK_VPS_PASS | ForEach-Object { Set-LocalUser $env:USERNAME -Password (ConvertTo-SecureString $_ -AsPlainText -Force) }
 ./dist/vps.test.exe "-test.run" "^TestVPSLive$" "-test.v" "-test.timeout" "240s"
 Revisar "teléfono simulado" ($LASTEXITCODE -eq 0)
+Revisar "abierta, la contraseña no se escribe" (@(Registro | Select-String "desbloquear: no está en la pantalla de contraseña").Count -eq 2)
+Revisar "la contraseña no queda en el registro" (-not (Registro | Select-String -SimpleMatch $env:TINYBOOK_VPS_PASS, "no-es-esta", "no-debe-escribirse"))
 
 function Bloqueada { [bool](Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object SessionId -eq $mia) }
 Paso "Bloquear sin uso"

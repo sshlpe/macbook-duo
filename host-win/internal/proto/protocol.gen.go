@@ -608,6 +608,7 @@ type Stats struct {
 	EncodeMs *float64 `json:"encodeMs,omitempty"`
 	LimitedBy *string `json:"limitedBy,omitempty"`
 	Problem *StatsProblem `json:"problem,omitempty"`
+	Locked *bool `json:"locked,omitempty"`
 	JitterMs *float64 `json:"jitterMs,omitempty"`
 	DecodeMs *float64 `json:"decodeMs,omitempty"`
 	Dropped *float64 `json:"dropped,omitempty"`
@@ -902,6 +903,21 @@ func (m TextInsert) MarshalJSON() ([]byte, error) {
 		T string `json:"t"`
 		plain
 	}{"text.insert", plain(m)})
+}
+
+// Unlock: Desbloquear Windows (modo VPS). El host lo ignora si no está en la pantalla de contraseña: así la contraseña no termina escrita en otra ventana. Solo se manda si stats.locked.
+type Unlock struct {
+	Password string `json:"password"`
+}
+
+func (Unlock) Type() string { return "unlock" }
+
+func (m Unlock) MarshalJSON() ([]byte, error) {
+	type plain Unlock
+	return json.Marshal(struct {
+		T string `json:"t"`
+		plain
+	}{"unlock", plain(m)})
 }
 
 type Shortcut struct {
@@ -1199,6 +1215,10 @@ func DecodeInput(data []byte) (Message, error) {
 		return m, err
 	case "text.insert":
 		var m TextInsert
+		err := json.Unmarshal(data, &m)
+		return m, err
+	case "unlock":
+		var m Unlock
 		err := json.Unmarshal(data, &m)
 		return m, err
 	case "shortcut":

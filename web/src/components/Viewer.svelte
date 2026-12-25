@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { unlock as askUser } from "../lib/lock";
+  import { offerToSave, passUser, savedPassword } from "../lib/winpass";
   import { onDestroy, onMount } from "svelte";
   import { Session, type Phase, type Stats } from "../lib/session";
   import { displayName, savePairing, type Pairing } from "../lib/pairing";
@@ -707,6 +709,50 @@
   // El PC sigue conectado pero no tiene imagen que mandar (host.stats.problem): se explica en vez de quedar en negro.
   const TSCON = 'powershell -Command "tscon (Get-Process -Id $PID).SessionId /dest:console"';
   const problem = $derived(connected ? stats.tx?.problem : undefined);
+  // Desbloquear Windows (modo VPS): el host avisa que está en la pantalla de contraseña y solo ahí la escribe.
+  const winLocked = $derived(connected && !!stats.tx?.locked);
+  let passOpen = $state(false), passMsg = $state(""), passText = $state("");
+  let unlocking = $state(false);
+  let unlockT: ReturnType<typeof setTimeout> | undefined;
+  let typed: string | null = null; // escrita a mano: se ofrece guardarla cuando se sabe que es la correcta
+  async function unlockWin() {
+    tick();
+    passMsg = "";
+    let pw: string | null = null;
+    try { if (await askUser()) pw = await savedPassword(pairing); else return; } catch { return; }
+    if (!winLocked) return;
+    if (pw) sendPassword(pw); else passOpen = true;
+  }
+  function submitPassword(e: SubmitEvent) {
+    e.preventDefault();
+    if (!passText) return;
+    typed = passText;
+    passText = "";
+    passOpen = false;
+    sendPassword(typed);
+  }
+  function sendPassword(password: string) {
+    unlocking = true;
+    session.sendInput({ t: "unlock", password });
+    clearTimeout(unlockT);
+    unlockT = setTimeout(() => {
+      unlocking = false;
+      typed = null;
+      if (winLocked) { passMsg = "No se desbloqueó. Revisa la contraseña antes de reintentar: Windows puede bloquear la cuenta tras varios intentos."; passOpen = true; }
+    }, 12000);
+  }
+  $effect(() => {
+    if (winLocked) return;
+    passOpen = false;
+    passText = "";
+    if (!unlocking) return;
+    unlocking = false;
+    clearTimeout(unlockT);
+    if (typed && connected) void offerToSave(pairing, typed);
+    typed = null;
+  });
+  $effect(() => () => clearTimeout(unlockT));
+
   let tsconMsg = $state("Copiar el comando");
   let tsconShown = $state(false); // si no se pudo copiar, se muestra para copiarlo a mano
   async function copyTscon() {
@@ -786,6 +832,9 @@
       </div>
     {/if}
   </div>
+  {#if winLocked && !problem && !passOpen}
+    <button class="unlock" disabled={unlocking} onclick={unlockWin}><Icon name="lock" size={16} />{unlocking ? "Desbloqueando…" : "Desbloquear"}</button>
+  {/if}
   {#if connected && padBeside}<div class="pad pad-beside" bind:this={padEl} style:flex={padW != null ? `0 0 ${padW}px` : null}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>{/if}
   </div>
 
@@ -831,6 +880,15 @@
     </div>
   {:else if connected}
     <button class="kb-fab" onclick={() => { tick(); setDeck("kbpad"); }} aria-label="Mostrar teclado y trackpad"><Icon name="kbpad" size={22} /></button>
+  {/if}
+  {#if passOpen}
+    <form class="clip" aria-label="Contraseña de Windows" onsubmit={submitPassword}>
+      <div class="clip-h">Contraseña de Windows <button type="button" class="x" onclick={() => { passOpen = false; passText = ""; }} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
+      <input class="pass" type="text" name="username" autocomplete="username" value={passUser(pairing)} readonly aria-label="Computador" />
+      <input class="pass" type="password" name="password" autocomplete="current-password" bind:value={passText} placeholder="Contraseña" aria-label="Contraseña" />
+      <button class="wide" disabled={!passText}>Desbloquear</button>
+      <div class="clip-l">{passMsg || "Tu teléfono puede guardarla. Tinybook no la guarda, y viaja cifrada hasta el computador."}</div>
+    </form>
   {/if}
   {#if clipOpen}
     <div class="clip" role="dialog" aria-label="Portapapeles">
@@ -1058,7 +1116,7 @@
   .stage.rot-cw { padding: env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) env(safe-area-inset-top); }
   .stage.rot-ccw { padding: env(safe-area-inset-left) env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom); }
   /* La columna de la pantalla (con el trackpad debajo en horizontal); su base la fija screenBasis. */
-  .main { flex: 0 0 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .main { position: relative; flex: 0 0 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   /* Con el trackpad debajo, la pantalla toma la proporción del Mac (sin bordes) y el trackpad el resto. */
   /* Horizontal con teclado Mac: el teclado (y su barra) a su alto; la pantalla, lo que sobra. */
   .kb-land .main { flex-grow: 1; }
@@ -1191,6 +1249,13 @@
   .upload.error { color: #ff9f0a; }
   .upload .bar { margin-top: 8px; height: 4px; border-radius: 2px; background: #3a3a3c; overflow: hidden; }
   .upload .bar div { height: 100%; background: #0a84ff; transition: width .2s; }
+  .unlock {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 8px;
+    padding: 11px 18px; border-radius: 999px; font-size: 15px; font-weight: 600; color: var(--text-1);
+    background: rgba(30, 30, 32, .85); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  }
+  .pass { width: 100%; box-sizing: border-box; padding: 11px 12px; border: 0; border-radius: 10px; font-size: 16px; color: var(--text-1); background: rgba(255, 255, 255, .1); }
+  .pass[readonly] { color: var(--text-3); }
   .kb-fab {
     position: absolute; right: calc(env(safe-area-inset-right) + 12px); bottom: calc(env(safe-area-inset-bottom) + 12px); z-index: 5;
     display: grid; place-items: center; width: 50px; height: 50px; padding: 0; border-radius: 50%; color: var(--text-1); opacity: .85;

@@ -18,7 +18,7 @@ Desde el ícono se puede: emparejar otro teléfono, desconectar, cambiar el serv
 Para equipos sin monitor a los que se entra por Escritorio remoto (Windows App). Sin él, al cerrar Escritorio remoto el equipo queda sin pantalla que mostrar.
 
 1. Con el teléfono ya emparejado: ícono → **Activar el modo VPS…** y elige si bloquear el equipo al cerrar Escritorio remoto y a los 5 minutos sin uso (recomendado; tus programas siguen funcionando). Las dos opciones se cambian después en el ícono. Pide permiso de administrador.
-2. Cierra Escritorio remoto normalmente. En el teléfono aparece la pantalla de bloqueo: **Más → Ctrl+Alt+Supr**, escribe la contraseña y listo. También sirve después de reiniciar.
+2. Cierra Escritorio remoto normalmente. En el teléfono aparece la pantalla de bloqueo: **Desbloquear** (o **Más → Ctrl+Alt+Supr** y escribe la contraseña). También sirve después de reiniciar.
 
 Tinybook queda como servicio de Windows, en `C:\Program Files\Tinybook`. **Los teléfonos emparejados pueden ver y controlar el equipo siempre**, también antes de iniciar sesión: si pierdes uno, ícono → **Olvidar un teléfono…**. Para emparejar otro hay que desactivar el modo, emparejarlo y activarlo de nuevo.
 

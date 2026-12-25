@@ -181,3 +181,6 @@ func OpenH264Path(string) (string, error) {
 	}
 	return "", fmt.Errorf("falta openh264: brew install openh264")
 }
+
+// AtLogon: solo en Windows.
+func AtLogon() bool { return false }

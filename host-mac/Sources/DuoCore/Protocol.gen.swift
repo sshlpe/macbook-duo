@@ -530,6 +530,7 @@ public struct Stats: Codable, Equatable, Sendable {
     public var encodeMs: Double?
     public var limitedBy: String?
     public var problem: StatsProblem?
+    public var locked: Bool?
     public var jitterMs: Double?
     public var decodeMs: Double?
     public var dropped: Double?
@@ -537,7 +538,7 @@ public struct Stats: Codable, Equatable, Sendable {
     public var audioConcealPct: Double?
     public var audioStretchPct: Double?
     public var audioLost: Double?
-    public init(rttMs: Double? = nil, fps: Double? = nil, kbps: Double? = nil, encoder: String? = nil, encodeMs: Double? = nil, limitedBy: String? = nil, problem: StatsProblem? = nil, jitterMs: Double? = nil, decodeMs: Double? = nil, dropped: Double? = nil, audioBufferMs: Double? = nil, audioConcealPct: Double? = nil, audioStretchPct: Double? = nil, audioLost: Double? = nil) {
+    public init(rttMs: Double? = nil, fps: Double? = nil, kbps: Double? = nil, encoder: String? = nil, encodeMs: Double? = nil, limitedBy: String? = nil, problem: StatsProblem? = nil, locked: Bool? = nil, jitterMs: Double? = nil, decodeMs: Double? = nil, dropped: Double? = nil, audioBufferMs: Double? = nil, audioConcealPct: Double? = nil, audioStretchPct: Double? = nil, audioLost: Double? = nil) {
         self.rttMs = rttMs
         self.fps = fps
         self.kbps = kbps
@@ -545,6 +546,7 @@ public struct Stats: Codable, Equatable, Sendable {
         self.encodeMs = encodeMs
         self.limitedBy = limitedBy
         self.problem = problem
+        self.locked = locked
         self.jitterMs = jitterMs
         self.decodeMs = decodeMs
         self.dropped = dropped
@@ -760,6 +762,16 @@ public struct TextInsert: Codable, Equatable, Sendable {
     public init(text: String, then: TextInsertThen? = nil) {
         self.text = text
         self.then = then
+    }
+}
+
+/// Desbloquear Windows (modo VPS). El host lo ignora si no está en la pantalla de contraseña: así la contraseña no termina escrita en otra ventana. Solo se manda si stats.locked.
+public struct Unlock: Codable, Equatable, Sendable {
+    public static let type = "unlock"
+    public var t: String = "unlock"
+    public var password: String
+    public init(password: String) {
+        self.password = password
     }
 }
 
@@ -992,6 +1004,7 @@ public enum InputMessage: Codable, Equatable, Sendable {
     case button(Button)
     case key(Key)
     case textInsert(TextInsert)
+    case unlock(Unlock)
     case shortcut(Shortcut)
     case sysKey(SysKey)
     case gesture(Gesture)
@@ -1007,6 +1020,7 @@ public enum InputMessage: Codable, Equatable, Sendable {
         case "button": self = .button(try Button(from: decoder))
         case "key": self = .key(try Key(from: decoder))
         case "text.insert": self = .textInsert(try TextInsert(from: decoder))
+        case "unlock": self = .unlock(try Unlock(from: decoder))
         case "shortcut": self = .shortcut(try Shortcut(from: decoder))
         case "sysKey": self = .sysKey(try SysKey(from: decoder))
         case "gesture": self = .gesture(try Gesture(from: decoder))
@@ -1022,6 +1036,7 @@ public enum InputMessage: Codable, Equatable, Sendable {
         case .button(let m): try m.encode(to: encoder)
         case .key(let m): try m.encode(to: encoder)
         case .textInsert(let m): try m.encode(to: encoder)
+        case .unlock(let m): try m.encode(to: encoder)
         case .shortcut(let m): try m.encode(to: encoder)
         case .sysKey(let m): try m.encode(to: encoder)
         case .gesture(let m): try m.encode(to: encoder)

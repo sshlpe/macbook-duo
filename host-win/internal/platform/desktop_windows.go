@@ -85,3 +85,22 @@ func logDesktop(s string) {
 		logx.Printf("%s", s)
 	}
 }
+
+// AtLogon: se está mostrando la pantalla de contraseña de Windows y este proceso puede escribir en ella. Un permiso
+// de administrador usa el mismo escritorio, pero con la sesión abierta: ahí es false.
+func AtLogon() bool {
+	if !SecureDesktops {
+		return false
+	}
+	h, _, _ := procOpenInputDesktop.Call(0, 0, 0x0001) // DESKTOP_READOBJECTS
+	if h == 0 {
+		return false
+	}
+	name := desktopName(h)
+	procCloseDesktop.Call(h)
+	var id uint32
+	if name != "Winlogon" || windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &id) != nil {
+		return false
+	}
+	return SessionLocked(id) || SessionUser(id) == ""
+}

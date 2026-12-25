@@ -47,6 +47,7 @@ El agente corre como SYSTEM para poder mostrar la pantalla de contraseña, así 
 - El agente no empareja teléfonos ni abre ventanas. Olvidar un teléfono pide permiso de administrador.
 - Si no puede bloquear la sesión que lleva a la consola, la desconecta.
 - Opcional: bloquea la sesión tras 5 minutos sin teléfono y sin mouse ni teclado (nunca con Escritorio remoto abierto).
+- Botón **Desbloquear**: el teléfono pide la huella o el PIN y manda la contraseña por el canal cifrado (`unlock`). El agente solo la escribe si está en la pantalla de contraseña (no en un permiso de administrador ni en una ventana), un intento por toque. La guarda el administrador de contraseñas del teléfono, no Tinybook.
 - El registro no guarda lo escrito ni su largo.
 - Cambia la política `SoftwareSASGeneration` y la restaura al desactivarse.
 

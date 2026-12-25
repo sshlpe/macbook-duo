@@ -80,6 +80,7 @@ type Session struct {
 	clipSeq   uint32
 	relayed   atomic.Bool
 	backend   input.Backend
+	unlocking bool
 	ViewportW int
 	ViewportH int
 }
@@ -358,10 +359,36 @@ func (s *Session) onChannelMessage(label string, data []byte) {
 		} else {
 			m, err = proto.DecodeInput(data)
 		}
-		if err == nil && m != nil {
+		if u, ok := m.(proto.Unlock); ok && err == nil {
+			s.unlock(u.Password)
+		} else if err == nil && m != nil {
 			s.Injector.Handle(m)
 		}
 	}
+}
+
+// unlock escribe la contraseña de Windows. Se comprueba dos veces que esté en la pantalla de contraseña, la última
+// justo antes de escribir. Un solo intento por mensaje: Windows bloquea la cuenta tras varios fallidos.
+func (s *Session) unlock(password string) {
+	if s.unlocking || password == "" || len(password) > 512 {
+		return
+	}
+	if !platform.AtLogon() {
+		logx.Printf("desbloquear: no está en la pantalla de contraseña")
+		return
+	}
+	s.unlocking = true
+	s.Injector.ReleaseAll()
+	s.backend.SecureAttention()
+	s.d.Loop.After(2500*time.Millisecond, func() { // lo que tarda en aparecer el campo
+		s.unlocking = false
+		if !s.Authenticated() || !platform.AtLogon() {
+			logx.Printf("desbloquear: ya no está en la pantalla de contraseña")
+			return
+		}
+		enter := proto.TextInsertThenEnter
+		s.Injector.Handle(proto.TextInsert{Text: password, Then: &enter})
+	})
 }
 
 // --- autenticación (canal control) ---

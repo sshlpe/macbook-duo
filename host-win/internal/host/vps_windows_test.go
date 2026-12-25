@@ -216,14 +216,22 @@ func TestVPSLive(t *testing.T) {
 		b, _ := json.Marshal(m)
 		_ = v.input.SendText(string(b))
 	}
+	isLocked := func(want bool) bool {
+		return until(6*time.Second, func(e any) bool {
+			s, is := e.(proto.Stats)
+			return is && (s.Locked != nil && *s.Locked) == want
+		})
+	}
 	unlock := func(name string) {
-		raw, enter := true, proto.TextInsertThenEnter
-		send(proto.Shortcut{Keys: []string{"ctrl", "alt", "Delete"}, Raw: &raw})
-		until(3*time.Second, nil)
-		shot(name + "-contrasena")
-		send(proto.TextInsert{Text: os.Getenv("TINYBOOK_VPS_PASS"), Then: &enter})
-		step(name+": la contraseña escrita desde el teléfono desbloquea", locked(false, 15*time.Second))
+		step(name+": el teléfono sabe que está bloqueada", isLocked(true))
+		send(proto.Unlock{Password: "no-es-esta"})
+		step(name+": con otra contraseña sigue bloqueada", !locked(false, 7*time.Second))
+		shot(name + "-equivocada")
+		send(proto.Unlock{Password: os.Getenv("TINYBOOK_VPS_PASS")})
+		step(name+": la contraseña correcta desbloquea", locked(false, 15*time.Second))
 		image(name + ": imagen después de desbloquear")
+		step(name+": el teléfono sabe que está abierta", isLocked(false))
+		send(proto.Unlock{Password: "no-debe-escribirse"}) // el host la ignora: lo revisa el script en el registro
 		shot(name + "-abierto")
 	}
 

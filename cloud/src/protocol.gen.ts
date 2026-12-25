@@ -296,6 +296,7 @@ export interface Stats {
   encodeMs?: number;
   limitedBy?: string;
   problem?: StatsProblem;
+  locked?: boolean;
   jitterMs?: number;
   decodeMs?: number;
   dropped?: number;
@@ -409,6 +410,12 @@ export interface TextInsert {
   then?: TextInsertThen;
 }
 
+/** Desbloquear Windows (modo VPS). El host lo ignora si no está en la pantalla de contraseña: así la contraseña no termina escrita en otra ventana. Solo se manda si stats.locked. */
+export interface Unlock {
+  t: "unlock";
+  password: string;
+}
+
 export interface Shortcut {
   t: "shortcut";
   keys: string[];
@@ -446,7 +453,7 @@ export type SignalMessage = Presence | Turn | Join | Sdp | Ice | Bye;
 export const SIGNAL_TYPES = ["presence","turn","join","sdp","ice","bye"] as const;
 export type ControlMessage = Hello | PairRegister | PairChallenge | PairResponse | PairOk | PairDenied | HostUpdate | HostUpdateState | DisplayRequest | VideoTransport | CaptureDetail | LatencyProbe | LatencyAck | LatencyReport | DisplayList | DisplayState | DisplayThumbsGet | DisplayThumbs | StreamKeyframe | ClientLog | Stats | Capabilities | ScreenshotNew | ScreenshotGet | AudioSet | FileSaved | FileError | ClipboardChanged | ClipboardSet | Cursor;
 export const CONTROL_TYPES = ["hello","pair.register","pair.challenge","pair.response","pair.ok","pair.denied","host.update","host.update.state","display.request","video.transport","capture.detail","latency.probe","latency.ack","latency.report","display.list","display.state","display.thumbs.get","display.thumbs","stream.keyframe","client.log","stats","capabilities","screenshot.new","screenshot.get","audio.set","file.saved","file.error","clipboard.changed","clipboard.set","cursor"] as const;
-export type InputMessage = PointerSync | Button | Key | TextInsert | Shortcut | SysKey | Gesture | Action | ReleaseAll;
-export const INPUT_TYPES = ["pointer.sync","button","key","text.insert","shortcut","sysKey","gesture","action","release.all"] as const;
+export type InputMessage = PointerSync | Button | Key | TextInsert | Unlock | Shortcut | SysKey | Gesture | Action | ReleaseAll;
+export const INPUT_TYPES = ["pointer.sync","button","key","text.insert","unlock","shortcut","sysKey","gesture","action","release.all"] as const;
 export type MotionMessage = Move | MoveTo | Scroll;
 export const MOTION_TYPES = ["move","moveTo","scroll"] as const;

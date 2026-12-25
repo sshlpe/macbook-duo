@@ -453,8 +453,13 @@ func (c *Controller) onStats(s *Session, st PipelineStats) {
 	if st.Waited > 0 {
 		limited = "bandwidth"
 	}
+	var locked *bool
+	if platform.AtLogon() {
+		yes := true
+		locked = &yes
+	}
 	s.SendControl(proto.Stats{Fps: &st.EncodedFPS, Kbps: &st.Kbps, Encoder: &st.Encoder, EncodeMs: &st.EncodeMs, LimitedBy: &limited,
-		Problem: problemOf(st.Problem)})
+		Problem: problemOf(st.Problem), Locked: locked})
 	// Al log: cada 5 s si hay movimiento, para ver de una mirada dónde se va el tiempo.
 	if st.CapturedFPS >= 5 && time.Since(c.lastLog) >= 5*time.Second {
 		c.lastLog = time.Now()

@@ -29,7 +29,7 @@ export interface Stats {
   /** Receptor, por intervalo: espera en el jitter buffer y decode por cuadro (ms), cuadros descartados. */
   jitterMs?: number; decodeMs?: number; dropped?: number;
   /** Emisor (lo reporta el Mac): fps enviados, encode por cuadro, motivo de la limitación. */
-  tx?: { fps?: number; encodeMs?: number; limitedBy?: string; encoder?: string; problem?: StatsMsg["problem"] };
+  tx?: { fps?: number; encodeMs?: number; limitedBy?: string; encoder?: string; problem?: StatsMsg["problem"]; locked?: boolean };
 }
 
 export class Session {
@@ -371,7 +371,7 @@ export class Session {
         this.uploads.get(msg.id)?.fail(new Error(msg.reason));
         break;
       case "stats":
-        this.lastTx = { fps: msg.fps, encodeMs: msg.encodeMs, limitedBy: msg.limitedBy, encoder: msg.encoder, problem: msg.problem };
+        this.lastTx = { fps: msg.fps, encodeMs: msg.encodeMs, limitedBy: msg.limitedBy, encoder: msg.encoder, problem: msg.problem, locked: msg.locked };
         break;
       case "pair.denied":
         this.stopped = true;
