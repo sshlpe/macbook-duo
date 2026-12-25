@@ -62,6 +62,17 @@ $env:TINYBOOK_VPS_PASS | ForEach-Object { Set-LocalUser $env:USERNAME -Password 
 ./dist/vps.test.exe "-test.run" "^TestVPSLive$" "-test.v" "-test.timeout" "240s"
 Revisar "teléfono simulado" ($LASTEXITCODE -eq 0)
 
+function Bloqueada { [bool](Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object SessionId -eq $mia) }
+Paso "Bloquear sin uso"
+Set-ItemProperty $key IdleSeconds 6 -Type DWord
+Revisar "apagar la opción" ((Correr "-vps-set", "LockOnIdle=0") -eq 0)
+Start-Sleep 14
+Revisar "apagada: sigue abierta" (-not (Bloqueada))
+Revisar "encender la opción" ((Correr "-vps-set", "LockOnIdle=1") -eq 0)
+Revisar "encendida: se bloquea" (Esperar 20 { Bloqueada })
+Revisar "lo hizo el agente" (Registro | Select-String "bloqueada: nadie la usa")
+Correr "-vps-set", "LockOnIdle=0" | Out-Null
+
 Paso "Desconectar sin teléfono"
 $movidas = @(Servicio | Select-String "sesión $mia llevada a la consola").Count
 tsdiscon $mia

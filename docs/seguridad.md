@@ -46,6 +46,7 @@ El agente corre como SYSTEM para poder mostrar la pantalla de contraseña, así 
 - El servicio no habla con la red. Entre él y el agente solo hay un evento sin nombre, heredado, para Ctrl+Alt+Supr.
 - El agente no empareja teléfonos ni abre ventanas. Olvidar un teléfono pide permiso de administrador.
 - Si no puede bloquear la sesión que lleva a la consola, la desconecta.
+- Opcional: bloquea la sesión tras 5 minutos sin teléfono y sin mouse ni teclado (nunca con Escritorio remoto abierto).
 - El registro no guarda lo escrito ni su largo.
 - Cambia la política `SoftwareSASGeneration` y la restaura al desactivarse.
 

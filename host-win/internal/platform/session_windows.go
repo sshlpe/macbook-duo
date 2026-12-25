@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -9,6 +10,8 @@ import (
 var (
 	wtsapi32                        = windows.NewLazySystemDLL("wtsapi32.dll")
 	procWTSQuerySessionInformationW = wtsapi32.NewProc("WTSQuerySessionInformationW")
+	procGetLastInputInfo            = user32.NewProc("GetLastInputInfo")
+	procGetTickCount                = kernel32.NewProc("GetTickCount")
 	procWTSDisconnectSession        = wtsapi32.NewProc("WTSDisconnectSession")
 )
 
@@ -42,6 +45,16 @@ func SessionLocked(id uint32) (locked bool) {
 		}
 	})
 	return locked
+}
+
+// InputIdle: cuánto hace que nadie usa el mouse ni el teclado en esta sesión (lo del teléfono también cuenta).
+func InputIdle() time.Duration {
+	li := struct{ Size, Time uint32 }{Size: 8}
+	if r, _, _ := procGetLastInputInfo.Call(uintptr(unsafe.Pointer(&li))); r == 0 {
+		return 0
+	}
+	now, _, _ := procGetTickCount.Call()
+	return time.Duration(uint32(now)-li.Time) * time.Millisecond // en 32 bits: da la vuelta cada 49 días
 }
 
 // DisconnectSession desconecta una sesión de su pantalla, sin cerrar sus programas.

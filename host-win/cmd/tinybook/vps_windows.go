@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/systray"
@@ -27,6 +29,7 @@ import (
 	"github.com/sshlpe/macbook-duo/host-win/internal/platform"
 	"github.com/sshlpe/macbook-duo/host-win/internal/store"
 	"github.com/sshlpe/macbook-duo/host-win/internal/update"
+	"github.com/sshlpe/macbook-duo/host-win/internal/vps"
 )
 
 const (
@@ -44,6 +47,7 @@ var (
 	fUninstall = flag.Bool("vps-uninstall", false, "desactivar el modo VPS (como administrador)")
 	fDevices   = flag.Bool("vps-devices", false, "modo VPS: elegir qué teléfonos olvidar (como administrador)")
 	fForget    = flag.String("vps-forget", "", "modo VPS: olvidar el teléfono con ese id (como administrador)")
+	fSet       = flag.String("vps-set", "", "modo VPS: cambiar una opción, LockOnClose=0 o LockOnIdle=1 (como administrador)")
 	fLock      = flag.Bool("vps-lock", false, "con -vps-install: bloquear al cerrar Escritorio remoto")
 	fUserDir   = flag.String("vps-userdir", "", "uso interno: carpeta de datos de quien activa el modo VPS")
 	fUserExe   = flag.String("vps-userexe", "", "uso interno: el .exe desde donde se activa el modo VPS")
@@ -56,7 +60,7 @@ func special() bool {
 		runService()
 	case *fAgent:
 		runAgent()
-	case *fInstall, *fUninstall, *fDevices, *fForget != "":
+	case *fInstall, *fUninstall, *fDevices, *fForget != "", *fSet != "":
 		initLog(filepath.Join(store.Dir(), "vps"))
 		what, err := "activar", error(nil)
 		switch {
@@ -64,6 +68,8 @@ func special() bool {
 			err = vpsInstall(*fUserDir, *fUserExe, *fLock)
 		case *fUninstall:
 			what, err = "desactivar", vpsUninstall()
+		case *fSet != "":
+			what, err = "cambiar", vpsSet(*fSet)
 		default:
 			what, err = "cambiar los teléfonos en", vpsForget(*fForget)
 		}
@@ -146,9 +152,53 @@ func runAgent() {
 	if u, ok := c.Updater.(*updater); ok {
 		u.relaunch = func() { c.Stop(); os.Exit(exitUpdated) } // el servicio lo abre de nuevo
 	}
+	var gone atomic.Int64 // cuándo se fue el teléfono (UnixNano); 0: está conectado
+	gone.Store(time.Now().UnixNano())
+	c.OnStatus = func(s host.Status) {
+		if s.Device != "" {
+			gone.Store(0)
+		} else {
+			gone.CompareAndSwap(0, time.Now().UnixNano())
+		}
+	}
 	go c.Loop.Run()
 	c.Start()
-	select {}
+	lockWhenIdle(session, &gone)
+}
+
+// lockWhenIdle bloquea la sesión si quedó abierta y nadie la usa (opción LockOnIdle). No termina.
+func lockWhenIdle(session uint32, gone *atomic.Int64) {
+	for ; ; time.Sleep(2 * time.Second) {
+		if !vpsFlag("LockOnIdle", false) {
+			continue
+		}
+		since := gone.Load()
+		i := vps.Idle{
+			Phone: since == 0, PhoneGone: time.Since(time.Unix(0, since)), Input: platform.InputIdle(),
+			Console: windows.WTSGetActiveConsoleSessionId() == session,
+			User:    platform.SessionUser(session) != "", Locked: platform.SessionLocked(session),
+		}
+		if !i.ShouldLock(idleMargin()) {
+			continue
+		}
+		if err := lockSession(session); err != nil {
+			logx.Printf("no se pudo bloquear por inactividad: %v", err)
+			time.Sleep(time.Minute)
+			continue
+		}
+		logx.Printf("bloqueada: nadie la usa")
+	}
+}
+
+// idleMargin: 5 minutos (IdleSeconds lo cambia en las pruebas).
+func idleMargin() time.Duration {
+	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, vpsKey, registry.QUERY_VALUE); err == nil {
+		defer k.Close()
+		if v, _, err := k.GetIntegerValue("IdleSeconds"); err == nil && v >= 5 && v <= 86400 {
+			return time.Duration(v) * time.Second
+		}
+	}
+	return 5 * time.Minute
 }
 
 func newController(server *url.URL, st *store.Store) *host.Controller {
@@ -180,14 +230,37 @@ func serviceState() svc.State {
 	return svc.State(st.CurrentState)
 }
 
-func lockOnClose() bool {
+func lockOnClose() bool { return vpsFlag("LockOnClose", true) }
+
+// vpsFlag lee una opción del modo VPS; def si no está.
+func vpsFlag(name string, def bool) bool {
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, vpsKey, registry.QUERY_VALUE)
 	if err != nil {
-		return true
+		return def
 	}
 	defer k.Close()
-	v, _, err := k.GetIntegerValue("LockOnClose")
-	return err != nil || v != 0
+	v, _, err := k.GetIntegerValue(name)
+	if err != nil {
+		return def
+	}
+	return v != 0
+}
+
+// vpsSet cambia una opción. El servicio y el agente la leen cada vez: no hay que reiniciarlos.
+func vpsSet(s string) error {
+	name, v, _ := strings.Cut(s, "=")
+	if (name != "LockOnClose" && name != "LockOnIdle") || (v != "0" && v != "1") {
+		return errors.New("opción desconocida: " + s)
+	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return errors.New("hace falta permiso de administrador")
+	}
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, vpsKey, registry.SET_VALUE)
+	if err != nil {
+		return errors.New("el modo VPS no está activo")
+	}
+	defer k.Close()
+	return k.SetDWordValue(name, uint32(v[0]-'0'))
 }
 
 func vpsString(name string) string {
@@ -429,7 +502,7 @@ func saveSettings(userDir, userExe string, lock bool) error {
 	if lock {
 		n = 1
 	}
-	if err := errors.Join(k.SetDWordValue("LockOnClose", n), k.SetStringValue("UserDir", userDir)); err != nil {
+	if err := errors.Join(k.SetDWordValue("LockOnClose", n), k.SetDWordValue("LockOnIdle", n), k.SetStringValue("UserDir", userDir)); err != nil {
 		return err
 	}
 	if !samePath(userExe, vpsExe()) { // al reinstalar desde la bandeja se conserva el original
@@ -524,7 +597,7 @@ func enableVPS(c *host.Controller) {
 		"• Al cerrar Escritorio remoto, la pantalla sigue en tu teléfono.\n"+
 		"• Después de reiniciar, puedes iniciar sesión desde el teléfono.\n"+
 		"• Tus teléfonos emparejados podrán ver y controlar este equipo siempre, también en la pantalla de contraseña.\n\n"+
-		"¿Bloquear el equipo cada vez que cierres Escritorio remoto? Es lo más seguro: escribes tu contraseña desde el teléfono.\n\n"+
+		"¿Bloquear el equipo al cerrar Escritorio remoto, y a los 5 minutos de que nadie lo use? Es lo más seguro: escribes tu contraseña desde el teléfono. Tus programas siguen funcionando. Después puedes cambiarlo en el ícono.\n\n"+
 		"Sí: activar y bloquear · No: activar sin bloquear · Cancelar", windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION)
 	if r != 6 && r != 7 {
 		return
@@ -567,11 +640,28 @@ func runCompanion() {
 		status := systray.AddMenuItem("Modo VPS", "")
 		status.Disable()
 		systray.AddSeparator()
+		mClose := systray.AddMenuItemCheckbox("Bloquear al cerrar Escritorio remoto", "", lockOnClose())
+		mIdle := systray.AddMenuItemCheckbox("Bloquear a los 5 minutos sin uso", "Sin teléfono conectado y sin mouse ni teclado", vpsFlag("LockOnIdle", false))
+		check := func(m *systray.MenuItem, on bool) {
+			if on && !m.Checked() {
+				m.Check()
+			} else if !on && m.Checked() {
+				m.Uncheck()
+			}
+		}
+		toggle := func(name string, on bool) { // la marca cambia sola cuando el cambio se guardó
+			if err := elevate("-vps-set", name+"="+map[bool]string{true: "1", false: "0"}[on]); err != nil {
+				logx.Printf("modo VPS: %v", err)
+			}
+		}
+		systray.AddSeparator()
 		mDev := systray.AddMenuItem("Olvidar un teléfono…", "Si lo perdiste o ya no lo usas")
 		mOff := systray.AddMenuItem("Desactivar el modo VPS…", "Vuelve a la app normal")
 		mLog := systray.AddMenuItem("Abrir el registro (log)", "Para enviarlo si algo falla")
 		mQuit := systray.AddMenuItem("Ocultar este ícono", "El servicio sigue funcionando")
 		show := func() {
+			check(mClose, lockOnClose())
+			check(mIdle, vpsFlag("LockOnIdle", false))
 			if serviceState() == svc.Running {
 				status.SetTitle("Modo VPS activo")
 				systray.SetTooltip("Tinybook: modo VPS activo")
@@ -589,6 +679,10 @@ func runCompanion() {
 				select {
 				case <-tick.C:
 					show()
+				case <-mClose.ClickedCh:
+					toggle("LockOnClose", !lockOnClose())
+				case <-mIdle.ClickedCh:
+					toggle("LockOnIdle", !vpsFlag("LockOnIdle", false))
 				case <-mDev.ClickedCh:
 					if err := elevate("-vps-devices"); err != nil {
 						logx.Printf("modo VPS: %v", err)
