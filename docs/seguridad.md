@@ -39,6 +39,16 @@ El Mac Host **da control total del Mac** a quien conecte, así que la seguridad 
 - No se guarda nada del video ni del input. Los logs no incluyen el contenido de `text.insert` ni del portapapeles.
 - Opcional: modo "solo ver", que no inyecta input.
 
+## Modo VPS (Windows)
+
+El agente corre como SYSTEM para poder mostrar la pantalla de contraseña, así que una falla suya compromete el equipo entero. Por eso es opcional, y:
+- El `.exe` y los datos están en `%ProgramFiles%\Tinybook`; los datos (secreto y teléfonos) solo los leen SYSTEM y los administradores.
+- El servicio no habla con la red. Entre él y el agente solo hay un evento sin nombre, heredado, para Ctrl+Alt+Supr.
+- El agente no empareja teléfonos ni abre ventanas. Olvidar un teléfono pide permiso de administrador.
+- Si no puede bloquear la sesión que lleva a la consola, la desconecta.
+- El registro no guarda lo escrito ni su largo.
+- Cambia la política `SoftwareSASGeneration` y la restaura al desactivarse.
+
 ## Cloudflare
 
 - `/signal` exige `sig = HMAC-SHA256(signalKey, "macId|role|ts")` con una ventana de ±60 s, donde `signalKey = HKDF-SHA256(roomSecret, salt vacío, info "duo-signal-v1")`. El DO la recibe del Host en su primer registro por la cabecera `X-Duo-Signal-Key` (TOFU) y nunca ve `roomSecret`. Un host que después presente otra clave recibe 409: para cambiar de clave, el Mac regenera su identidad (`macId` nuevo).

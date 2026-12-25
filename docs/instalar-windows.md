@@ -13,6 +13,15 @@ Desde el ícono se puede: emparejar otro teléfono, desconectar, cambiar el serv
 
 **Actualizaciones:** Tinybook revisa una vez al día y pregunta antes de actualizar (nunca con el teléfono conectado). También se puede revisar desde el ícono → *Buscar actualizaciones*. Para que pueda reemplazarse solo, el .exe tiene que estar en una carpeta tuya, como `Documentos\Tinybook`, no en `Archivos de programa`.
 
+## Modo VPS (opcional)
+
+Para equipos sin monitor a los que se entra por Escritorio remoto (Windows App). Sin él, al cerrar Escritorio remoto el equipo queda sin pantalla que mostrar.
+
+1. Con el teléfono ya emparejado: ícono → **Activar el modo VPS…** y elige si bloquear el equipo al cerrar Escritorio remoto (recomendado). Pide permiso de administrador.
+2. Cierra Escritorio remoto normalmente. En el teléfono aparece la pantalla de bloqueo: **Más → Ctrl+Alt+Supr**, escribe la contraseña y listo. También sirve después de reiniciar.
+
+Tinybook queda como servicio de Windows, en `C:\Program Files\Tinybook`. **Los teléfonos emparejados pueden ver y controlar el equipo siempre**, también antes de iniciar sesión: si pierdes uno, ícono → **Olvidar un teléfono…**. Para emparejar otro hay que desactivar el modo, emparejarlo y activarlo de nuevo.
+
 ## Si algo falla
 
 - **Mándame el registro:** ícono → *Abrir el registro (log)*. Está en `%AppData%\Tinybook\host.log`.
@@ -30,4 +39,4 @@ Desde el ícono se puede: emparejar otro teléfono, desconectar, cambiar el serv
 
 Atajos del Mac traducidos: ⌘⇥ → Alt+Tab · ⌘Q → Alt+F4 · ⌘Espacio → buscar · ⌘⇧4 / ⌘⇧5 → Recortes · ⌃↑ → Vista de tareas · ⌃← / ⌃→ → cambiar de escritorio · ⌃⌘Q → bloquear · ⌘[ / ⌘] → atrás y adelante.
 
-Límite de Windows: si la ventana en primer plano es de administrador, o aparece el aviso de UAC, el teléfono puede verla pero no controlarla.
+Límite de Windows (salvo en el modo VPS): si la ventana en primer plano es de administrador, o aparece el aviso de UAC, el teléfono puede verla pero no controlarla.
