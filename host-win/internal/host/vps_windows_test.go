@@ -59,6 +59,18 @@ func TestVPSPrepare(t *testing.T) {
 	}
 }
 
+// TestVPSForgotten: después de olvidarlo y desactivar, el teléfono tampoco vuelve a la app del usuario.
+func TestVPSForgotten(t *testing.T) {
+	vpsOnly(t)
+	st, err := store.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(st.Devices()); n != 0 || st.Server() != "http://"+vpsAddr {
+		t.Fatalf("quedaron %d teléfonos, servidor %q", n, st.Server())
+	}
+}
+
 func TestVPSLive(t *testing.T) {
 	out := vpsOnly(t)
 	der, err := os.ReadFile(filepath.Join(out, "telefono.key"))

@@ -42,6 +42,8 @@ var (
 	fSAS       = flag.Uint64("sas", 0, "uso interno: evento para Ctrl+Alt+Supr")
 	fInstall   = flag.Bool("vps-install", false, "activar el modo VPS (como administrador)")
 	fUninstall = flag.Bool("vps-uninstall", false, "desactivar el modo VPS (como administrador)")
+	fDevices   = flag.Bool("vps-devices", false, "modo VPS: elegir qué teléfonos olvidar (como administrador)")
+	fForget    = flag.String("vps-forget", "", "modo VPS: olvidar el teléfono con ese id (como administrador)")
 	fLock      = flag.Bool("vps-lock", false, "con -vps-install: bloquear al cerrar Escritorio remoto")
 	fUserDir   = flag.String("vps-userdir", "", "uso interno: carpeta de datos de quien activa el modo VPS")
 	fUserExe   = flag.String("vps-userexe", "", "uso interno: el .exe desde donde se activa el modo VPS")
@@ -54,13 +56,16 @@ func special() bool {
 		runService()
 	case *fAgent:
 		runAgent()
-	case *fInstall, *fUninstall:
+	case *fInstall, *fUninstall, *fDevices, *fForget != "":
 		initLog(filepath.Join(store.Dir(), "vps"))
 		what, err := "activar", error(nil)
-		if *fInstall {
+		switch {
+		case *fInstall:
 			err = vpsInstall(*fUserDir, *fUserExe, *fLock)
-		} else {
+		case *fUninstall:
 			what, err = "desactivar", vpsUninstall()
+		default:
+			what, err = "cambiar los teléfonos en", vpsForget(*fForget)
 		}
 		if err != nil {
 			logx.Printf("modo VPS: %s: %v", what, err)
@@ -318,13 +323,7 @@ func removeService() error {
 		}
 		return err
 	}
-	_, _ = s.Control(svc.Stop)
-	for range 40 {
-		if st, err := s.Query(); err != nil || st.State == svc.Stopped {
-			break
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
+	stopService(s)
 	err = s.Delete()
 	s.Close()
 	if err != nil && !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
@@ -339,6 +338,72 @@ func removeService() error {
 		time.Sleep(250 * time.Millisecond)
 	}
 	return errors.New("Windows todavía no termina de quitar el servicio anterior; prueba de nuevo en un minuto")
+}
+
+func stopService(s *mgr.Service) {
+	_, _ = s.Control(svc.Stop)
+	for range 40 {
+		if st, err := s.Query(); err != nil || st.State == svc.Stopped {
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// vpsForget quita teléfonos del servicio (p. ej. uno perdido) sin desactivar el modo VPS. Sin id, pregunta por cada
+// uno. El servicio se detiene mientras tanto: así se corta la sesión abierta y no pisa el cambio.
+func vpsForget(id string) error {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return errors.New("hace falta permiso de administrador")
+	}
+	if !store.Exists(vpsData()) {
+		return errors.New("el modo VPS no está activo")
+	}
+	os.Setenv("DUO_STORE_DIR", vpsData())
+	store.Machine = true
+	st, err := store.Open()
+	if err != nil {
+		return err
+	}
+	var out []string
+	for _, d := range st.Devices() {
+		if id != "" {
+			if d.DeviceID == id {
+				out = append(out, d.DeviceID)
+			}
+			continue
+		}
+		r := messageBox("¿Olvidar «"+d.Name+"»?\n\nYa no podrá ver ni controlar este equipo. Para volver a usarlo habrá que emparejarlo de nuevo.", windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION|windows.MB_DEFBUTTON2)
+		if r == 6 {
+			out = append(out, d.DeviceID)
+		} else if r != 7 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		if id != "" {
+			return errors.New("ese teléfono no está emparejado")
+		}
+		return nil
+	}
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(serviceName)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	stopService(s)
+	if st, err = store.Open(); err == nil { // de nuevo: el agente pudo escribir antes de detenerse
+		for _, d := range out {
+			err = errors.Join(err, st.Revoke(d))
+		}
+	}
+	logx.Printf("modo VPS: %d teléfonos olvidados", len(out))
+	return errors.Join(err, s.Start())
 }
 
 func restrict(dir string) error {
@@ -502,6 +567,7 @@ func runCompanion() {
 		status := systray.AddMenuItem("Modo VPS", "")
 		status.Disable()
 		systray.AddSeparator()
+		mDev := systray.AddMenuItem("Olvidar un teléfono…", "Si lo perdiste o ya no lo usas")
 		mOff := systray.AddMenuItem("Desactivar el modo VPS…", "Vuelve a la app normal")
 		mLog := systray.AddMenuItem("Abrir el registro (log)", "Para enviarlo si algo falla")
 		mQuit := systray.AddMenuItem("Ocultar este ícono", "El servicio sigue funcionando")
@@ -523,6 +589,10 @@ func runCompanion() {
 				select {
 				case <-tick.C:
 					show()
+				case <-mDev.ClickedCh:
+					if err := elevate("-vps-devices"); err != nil {
+						logx.Printf("modo VPS: %v", err)
+					}
 				case <-mLog.ClickedCh:
 					_ = exec.Command("notepad.exe", filepath.Join(vpsDir(), "log", "host.log")).Start()
 				case <-mQuit.ClickedCh:

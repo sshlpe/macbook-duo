@@ -79,11 +79,17 @@ Revisar "captura de la pantalla de contraseña" ((Registro | Select-String "auto
 Revisar "era el escritorio protegido" (Registro | Select-String "escritorio: Winlogon")
 Registro | Select-String "autoprueba en la sesión|escritorio:" | Select-Object -Last 4 | ForEach-Object Line
 
+Paso "Olvidar un teléfono"
+Revisar "olvidado" ((Correr "-vps-forget", "11111111-2222-3333-4444-555555555555") -eq 0)
+Revisar "el servicio sigue" (Esperar 20 { (Get-Service TinybookVPS).Status -eq "Running" })
+
 Paso "Desactivar"
 Revisar "desinstalador" ((Correr "-vps-uninstall") -eq 0)
 Revisar "servicio quitado" (-not (Get-Service TinybookVPS -ErrorAction SilentlyContinue))
 Revisar "sin procesos" (Esperar 10 { -not (Get-Process Tinybook -ErrorAction SilentlyContinue) })
 Revisar "almacén devuelto" ((Test-Path "$datos\store.bin") -and -not (Test-Path "$dir\datos\store.bin"))
+./dist/vps.test.exe "-test.run" "^TestVPSForgotten$"
+Revisar "vuelve sin el teléfono olvidado" ($LASTEXITCODE -eq 0)
 Revisar "política como estaba" ((Get-ItemProperty $sas).SoftwareSASGeneration -eq $antes)
 
 Paso "Registros"
