@@ -6,6 +6,7 @@ $dir = Join-Path $env:ProgramFiles "Tinybook"
 $key = "HKLM:\Software\Tinybook\VPS"
 $sas = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
 $fallas = 0
+$ErrorActionPreference = "Continue"   # GitHub lo pone en Stop: un diagnóstico que falla cortaba la prueba
 function Paso($t) { Write-Host "`n=== $t ===" }
 function Revisar($que, $ok) { if ($ok) { Write-Host "ok     $que" } else { Write-Host "FALLA  $que"; $script:fallas++ } }
 function Registro { Get-Content "$dir\log\host.log" -Encoding utf8 -ErrorAction SilentlyContinue }
@@ -34,18 +35,29 @@ Revisar "autoprueba terminó" (Esperar 20 { Registro | Select-String "autoprueba
 Revisar "captura" (Registro | Select-String "autoprueba en la sesión \d+: true")
 Revisar "permiso para Ctrl+Alt+Supr" ((Get-ItemProperty $sas).SoftwareSASGeneration -band 1)
 icacls "$dir\datos"
-Get-CimInstance Win32_Process -Filter "Name='Tinybook.exe'" | ForEach-Object { "$($_.ProcessId) sesión $($_.SessionId) $((Invoke-CimMethod $_ GetOwner).User): $($_.CommandLine)" }
+Get-CimInstance Win32_Process -Filter "Name='Tinybook.exe'" | ForEach-Object { "$($_.ProcessId) sesión $($_.SessionId) $((Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User): $($_.CommandLine)" }
 
 Paso "El agente muere: el servicio lo abre de nuevo"
 $n = @(Registro | Select-String "agente .* en la sesión").Count
 Get-CimInstance Win32_Process -Filter "Name='Tinybook.exe'" | Where-Object CommandLine -Match "-agent" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Revisar "volvió" (Esperar 20 { @(Registro | Select-String "agente .* en la sesión").Count -gt $n })
 
-Paso "Pantalla bloqueada"
-rundll32.exe user32.dll,LockWorkStation; Start-Sleep 4; query session
+function Servicio { Get-Content "$dir\log\servicio\host.log" -Encoding utf8 -ErrorAction SilentlyContinue }
+Paso "Se desconecta la sesión (lo que pasa al cerrar Escritorio remoto)"
+$mia = (Get-Process -Id $PID).SessionId
+tsdiscon $mia
+Start-Sleep 1; query session
+Revisar "sesión devuelta a la consola" (Esperar 20 { Servicio | Select-String "sesión $mia llevada a la consola" })
+Start-Sleep 4; query session
+Revisar "la consola es la misma sesión" ((query session | Out-String) -match "console\s+\S+\s+$mia\s+Active")
+Revisar "quedó bloqueada" (Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object SessionId -eq $mia)
+
+Paso "Captura con la pantalla bloqueada"
 $n = @(Registro | Select-String "autoprueba en la sesión").Count
 Restart-Service TinybookVPS
-Revisar "autoprueba con la sesión bloqueada" (Esperar 30 { @(Registro | Select-String "autoprueba en la sesión").Count -gt $n })
+Revisar "autoprueba terminó" (Esperar 30 { @(Registro | Select-String "autoprueba en la sesión").Count -gt $n })
+Revisar "captura de la pantalla de contraseña" ((Registro | Select-String "autoprueba en la sesión" | Select-Object -Last 1) -match ": true")
+Revisar "era el escritorio protegido" (Registro | Select-String "escritorio: Winlogon")
 Registro | Select-String "autoprueba en la sesión|escritorio:" | Select-Object -Last 4
 
 Paso "Desactivar"
