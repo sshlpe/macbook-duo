@@ -50,6 +50,7 @@ El agente corre como SYSTEM para poder mostrar la pantalla de contraseña, así 
 - Botón **Desbloquear**: el teléfono manda la contraseña por el canal cifrado (`unlock`). El agente solo la escribe si está en la pantalla de contraseña (no en un permiso de administrador ni en una ventana), un intento por toque. Cómo se guarda: ver *Desbloquear el Mac*.
 - El registro no guarda lo escrito ni su largo.
 - Cambia la política `SoftwareSASGeneration` y la restaura al desactivarse.
+- **Reparar Tinybook** es un script en `%ProgramFiles%\Tinybook`, donde solo escriben los administradores. Corre solo cuando alguien lo abre. Instala únicamente un archivo con el mismo SHA-256 que la copia que lo escribió. Solo si Windows Defender bloquea esa copia, y después de preguntar (la respuesta por defecto es No), excluye ese archivo, no la carpeta: Defender deja de revisarlo, también tras las actualizaciones, que verifica la firma Ed25519. El permiso se retira al desactivar el modo VPS.
 
 ## Desbloquear el Mac
 

@@ -22,6 +22,8 @@ Para equipos sin monitor a los que se entra por Escritorio remoto (Windows App).
 
 Tinybook queda como servicio de Windows, en `C:\Program Files\Tinybook`. **Los teléfonos emparejados pueden ver y controlar el equipo siempre**, también antes de iniciar sesión: si pierdes uno, ícono → **Olvidar un teléfono…**. Para emparejar otro hay que desactivar el modo, emparejarlo y activarlo de nuevo.
 
+**Si el antivirus borra Tinybook:** abre **Reparar Tinybook** en el escritorio y acepta el permiso de administrador. Baja la misma versión que tenías, comprueba que sea idéntica y enciende el servicio. Tus teléfonos siguen emparejados. Si Windows Defender la vuelve a bloquear, te pregunta si permitir solo ese archivo. Como Tinybook no está funcionando, ábrelo con Escritorio remoto.
+
 ## Si algo falla
 
 - **Mándame el registro:** ícono → *Abrir el registro (log)*. Está en `%AppData%\Tinybook\host.log`.
