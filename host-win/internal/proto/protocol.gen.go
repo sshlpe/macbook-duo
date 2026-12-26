@@ -905,7 +905,7 @@ func (m TextInsert) MarshalJSON() ([]byte, error) {
 	}{"text.insert", plain(m)})
 }
 
-// Unlock: Desbloquear Windows (modo VPS). El host lo ignora si no está en la pantalla de contraseña: así la contraseña no termina escrita en otra ventana. Solo se manda si stats.locked.
+// Unlock: Desbloquear el computador. El host lo ignora si no está en la pantalla de contraseña: así la contraseña no termina escrita en otra ventana. Solo se manda si stats.locked.
 type Unlock struct {
 	Password string `json:"password"`
 }

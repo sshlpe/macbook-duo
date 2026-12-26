@@ -410,7 +410,7 @@ export interface TextInsert {
   then?: TextInsertThen;
 }
 
-/** Desbloquear Windows (modo VPS). El host lo ignora si no está en la pantalla de contraseña: así la contraseña no termina escrita en otra ventana. Solo se manda si stats.locked. */
+/** Desbloquear el computador. El host lo ignora si no está en la pantalla de contraseña: así la contraseña no termina escrita en otra ventana. Solo se manda si stats.locked. */
 export interface Unlock {
   t: "unlock";
   password: string;

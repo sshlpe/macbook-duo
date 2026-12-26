@@ -416,7 +416,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
                 let keys = Int(cur.key - p.key)
                 let capFps = Double(cur.cap - p.cap) / dt
                 let qp = frames > 0 ? (cur.qp - p.qp) / frames : 0
-                self.sendControl(.stats(Stats(fps: fps, kbps: mbps * 1000, encoder: encoder, encodeMs: encodeMs, limitedBy: limited)))
+                self.sendControl(.stats(Stats(fps: fps, kbps: mbps * 1000, encoder: encoder, encodeMs: encodeMs, limitedBy: limited, locked: MacLock.isLocked ? true : nil)))
                 guard fps >= 5 || huge > 0 || keys > 0 else { return } // pantalla quieta: nada que registrar
                 let rx = self.rxStats
                 func f(_ v: Double?, _ d: Int = 0) -> String { v.map { String(format: "%.\(d)f", $0) } ?? "–" }
@@ -595,6 +595,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
                         switch msg {
                         case .key, .textInsert, .shortcut: self.keys.handle(msg)
                         case .releaseAll: injector.handle(msg); self.keys.handle(msg)
+                        case .unlock(let u): MacLock.unlock(u.password, with: self.keys) { [weak self] in self?.isAuthenticated == true }
                         default: injector.handle(msg)
                         }
                     }

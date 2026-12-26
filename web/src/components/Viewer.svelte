@@ -1,6 +1,6 @@
 <script lang="ts">
   import { unlock as askUser } from "../lib/lock";
-  import { offerToSave, passUser, savedPassword } from "../lib/winpass";
+  import { canReadSaved, offerToSave, passUser, savedPassword } from "../lib/unlockpass";
   import { onDestroy, onMount } from "svelte";
   import { Session, type Phase, type Stats } from "../lib/session";
   import { displayName, savePairing, type Pairing } from "../lib/pairing";
@@ -709,7 +709,7 @@
   // El PC sigue conectado pero no tiene imagen que mandar (host.stats.problem): se explica en vez de quedar en negro.
   const TSCON = 'powershell -Command "tscon (Get-Process -Id $PID).SessionId /dest:console"';
   const problem = $derived(connected ? stats.tx?.problem : undefined);
-  // Desbloquear Windows (modo VPS): el host avisa que está en la pantalla de contraseña y solo ahí la escribe.
+  // Desbloquear el computador (Mac, o Windows en modo VPS): el host avisa que está en la pantalla de contraseña y solo ahí la escribe.
   const winLocked = $derived(connected && !!stats.tx?.locked);
   let passOpen = $state(false), passMsg = $state(""), passText = $state("");
   let unlocking = $state(false);
@@ -718,11 +718,15 @@
   async function unlockWin() {
     tick();
     passMsg = "";
+    // Sin la API (iPhone), el autocompletado pide Face ID por su cuenta. Abrir el campo en el mismo toque permite
+    // que iOS ofrezca la contraseña enseguida.
+    if (!canReadSaved()) { passOpen = true; return; }
     let pw: string | null = null;
     try { if (await askUser()) pw = await savedPassword(pairing); else return; } catch { return; }
     if (!winLocked) return;
     if (pw) sendPassword(pw); else passOpen = true;
   }
+  const focusNow = (el: HTMLInputElement) => el.focus();
   function submitPassword(e: SubmitEvent) {
     e.preventDefault();
     if (!passText) return;
@@ -738,7 +742,7 @@
     unlockT = setTimeout(() => {
       unlocking = false;
       typed = null;
-      if (winLocked) { passMsg = "No se desbloqueó. Revisa la contraseña antes de reintentar: Windows puede bloquear la cuenta tras varios intentos."; passOpen = true; }
+      if (winLocked) { passMsg = "No se desbloqueó. Revisa la contraseña antes de reintentar: tras varios intentos fallidos, el computador puede hacerte esperar o bloquear la cuenta."; passOpen = true; }
     }, 12000);
   }
   $effect(() => {
@@ -882,10 +886,10 @@
     <button class="kb-fab" onclick={() => { tick(); setDeck("kbpad"); }} aria-label="Mostrar teclado y trackpad"><Icon name="kbpad" size={22} /></button>
   {/if}
   {#if passOpen}
-    <form class="clip" aria-label="Contraseña de Windows" onsubmit={submitPassword}>
-      <div class="clip-h">Contraseña de Windows <button type="button" class="x" onclick={() => { passOpen = false; passText = ""; }} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
+    <form class="clip" aria-label="Contraseña del {kind}" onsubmit={submitPassword}>
+      <div class="clip-h">Contraseña del {kind} <button type="button" class="x" onclick={() => { passOpen = false; passText = ""; }} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
       <input class="pass" type="text" name="username" autocomplete="username" value={passUser(pairing)} readonly aria-label="Computador" />
-      <input class="pass" type="password" name="password" autocomplete="current-password" bind:value={passText} placeholder="Contraseña" aria-label="Contraseña" />
+      <input class="pass" type="password" name="password" autocomplete="current-password" bind:value={passText} placeholder="Contraseña" aria-label="Contraseña" use:focusNow />
       <button class="wide" disabled={!passText}>Desbloquear</button>
       <div class="clip-l">{passMsg || "Tu teléfono puede guardarla. Tinybook no la guarda, y viaja cifrada hasta el computador."}</div>
     </form>

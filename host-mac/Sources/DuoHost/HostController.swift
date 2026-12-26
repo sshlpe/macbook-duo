@@ -56,6 +56,8 @@ final class HostController: NSObject, NSMenuDelegate {
     private var carrying: CGDirectDisplayID?
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let updater = Updater()
+    private var lockWork: DispatchWorkItem?
+    private var hadSession = false
 
     init(server: URL) {
         self.server = server
@@ -186,6 +188,9 @@ final class HostController: NSObject, NSMenuDelegate {
         switch state {
         case .authenticated(let name):
             if pairingCode?.used == true { pairingWindow?.finish(device: name) }
+            lockWork?.cancel()
+            lockWork = nil
+            hadSession = true
             startCapture()
             notify("\(name) se conectó a este Mac")
         case .closed:
@@ -193,10 +198,34 @@ final class HostController: NSObject, NSMenuDelegate {
             detailFull = false
             dockSize.sessionEnded()
             stopCapture()
+            lockAfterSession()
         default:
             break
         }
         updateIcon()
+    }
+
+    // MARK: Bloquear al terminar (opcional)
+
+    private static let lockKey = "lockAfterSession"
+    private static let lockDelay: TimeInterval = 60
+
+    /// El minuto de espera evita que un corte de red, o cambiar de app en el teléfono, bloquee el Mac.
+    private func lockAfterSession() {
+        guard hadSession else { return } // una conexión que no llegó a entrar no bloquea nada
+        hadSession = false
+        guard UserDefaults.standard.bool(forKey: Self.lockKey) else { return }
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.session?.isAuthenticated != true, UserDefaults.standard.bool(forKey: Self.lockKey) else { return }
+            MacLock.lock()
+        }
+        lockWork?.cancel()
+        lockWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lockDelay, execute: w)
+    }
+
+    @objc private func toggleLockAfter() {
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: Self.lockKey), forKey: Self.lockKey)
     }
 
     /// Al autenticar, el viewer manda enseguida su `display.request`. Se le da un momento para no capturar
@@ -531,6 +560,9 @@ final class HostController: NSObject, NSMenuDelegate {
         let login = item("Abrir al iniciar sesión", #selector(toggleLoginItem))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
+        let lock = item("Bloquear el Mac un minuto después de desconectar", #selector(toggleLockAfter))
+        lock.state = UserDefaults.standard.bool(forKey: Self.lockKey) ? .on : .off
+        menu.addItem(lock)
         menu.addItem(item("Instalar en otro computador…", #selector(openDownloads)))
         menu.addItem(item("Cambiar servidor…", #selector(changeServer)))
         menu.addItem(.separator())

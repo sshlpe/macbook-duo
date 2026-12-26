@@ -95,7 +95,8 @@ final class KeyInjector {
     }
 
     private func insert(_ text: String, enter: Bool) {
-        duoLog("texto (\(text.count) caracteres)\(enter ? " + Enter" : "")")
+        // Sin el largo: puede ser la contraseña del Mac.
+        duoLog("texto\(enter ? " + Enter" : "")")
         // Saltos de línea y tabulaciones van como teclas (Return/Tab), no como texto.
         var chunk: [UniChar] = []
         func flush() {

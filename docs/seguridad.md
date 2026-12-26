@@ -51,6 +51,12 @@ El agente corre como SYSTEM para poder mostrar la pantalla de contraseña, así 
 - El registro no guarda lo escrito ni su largo.
 - Cambia la política `SoftwareSASGeneration` y la restaura al desactivarse.
 
+## Desbloquear el Mac
+
+- El teléfono manda la contraseña por el canal cifrado (`unlock`). El Mac solo la escribe si está bloqueado y es la sesión visible; lo comprueba otra vez justo antes. No la guarda ni la registra (tampoco su largo).
+- La contraseña queda en el administrador del teléfono (Llavero en iPhone), no en Tinybook.
+- Desbloqueado a distancia, el Mac queda abierto para quien esté al lado. Menú → *Bloquear el Mac un minuto después de desconectar* (apagado por defecto).
+
 ## Cloudflare
 
 - `/signal` exige `sig = HMAC-SHA256(signalKey, "macId|role|ts")` con una ventana de ±60 s, donde `signalKey = HKDF-SHA256(roomSecret, salt vacío, info "duo-signal-v1")`. El DO la recibe del Host en su primer registro por la cabecera `X-Duo-Signal-Key` (TOFU) y nunca ve `roomSecret`. Un host que después presente otra clave recibe 409: para cambiar de clave, el Mac regenera su identidad (`macId` nuevo).
