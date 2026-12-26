@@ -16,7 +16,7 @@ cp "$BIN/DuoHost" "$APP/Contents/MacOS/DuoHost"
 ditto "$BIN/WebRTC.framework" "$APP/Contents/Frameworks/WebRTC.framework"
 cp Resources/AppIcon.icns Resources/MenuIcon.png "$APP/Contents/Resources/"   # salen de design/icon/generar.sh
 
-VERSION="${DUO_VERSION:-0.2.4}"
+VERSION="${DUO_VERSION:-0.2.5}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 # De qué commit sale y si había cambios sin commit en host-mac/: make publish solo publica una app instalada que salió
 # de un commit limpio que ya está en GitHub.

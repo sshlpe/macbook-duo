@@ -1,5 +1,5 @@
 .PHONY: build app run install check-ahead release publish test-update latency clean
-DUO_VERSION ?= 0.2.4
+DUO_VERSION ?= 0.2.5
 export DUO_VERSION
 build:
 	swift build -c release
