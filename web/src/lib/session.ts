@@ -39,6 +39,8 @@ export class Session {
   /** El sonido del Mac, aparte del video: se reproduce en su propio <audio> (ver Viewer, sonido del Mac). */
   onAudio: (s: MediaStream | null) => void = () => {};
   onStats: (s: Stats) => void = () => {};
+  /** Cada mensaje de teclado que se manda (para reconocer la contraseña escrita, lib/unlockpass.ts). */
+  onInput: (m: InputMessage) => void = () => {};
   onDisplay: (d: DisplayState) => void = () => {};
   /** Monitores del Mac (al conectar y cuando se conecta o desconecta uno). */
   onDisplays: (d: MacDisplay[]) => void = () => {};
@@ -143,7 +145,7 @@ export class Session {
 
   /** input: confiable y ordenado (botones, sync). Solo después de pair.ok; el Host igual lo descartaría antes. */
   sendInput(msg: InputMessage) {
-    if (this.phase.kind === "connected" && this.input?.readyState === "open") this.input.send(JSON.stringify(msg));
+    if (this.phase.kind === "connected" && this.input?.readyState === "open") { this.onInput(msg); this.input.send(JSON.stringify(msg)); }
   }
 
   /** motion: no confiable y sin orden (movimientos y scroll). Si se pierde uno, el siguiente pointer.sync corrige. */

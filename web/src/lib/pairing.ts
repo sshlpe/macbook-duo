@@ -3,6 +3,7 @@
 // El enlace es https://<origen>/#pair=<base64url(JSON {v, m, s, c, n})>. Va en el fragmento para que
 // nunca llegue al servidor. En iOS la app instalada no comparte almacenamiento con Safari, así que el
 // QR se escanea desde dentro de la app (ver docs/seguridad.md).
+import type { SavedPass } from "./unlockpass";
 import { exportPublicKey, fromB64url, generateDeviceKey } from "./crypto";
 
 export interface PairingLink {
@@ -28,6 +29,10 @@ export interface Pairing {
   alias?: string;
   /** Teclado para un PC con Windows (sin él, el de Windows). */
   keyboard?: "mac" | "windows";
+  /** Contraseña guardada para desbloquearlo al entrar (lib/unlockpass.ts). */
+  pass?: SavedPass;
+  /** Se eligió no volver a preguntar si guardarla. */
+  noPass?: boolean;
   /** Última vez que se eligió. */
   usedAt?: number;
   /** Cuándo se emparejó: el orden de la lista, que así no cambia con el uso. */

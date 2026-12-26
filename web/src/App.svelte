@@ -9,7 +9,7 @@
   import Computers from "./components/Computers.svelte";
   import Viewer from "./components/Viewer.svelte";
   import Lock from "./components/Lock.svelte";
-  import { disableLock, lockPref, lockSupported, RELOCK_MS, unlock } from "./lib/lock";
+  import { clearPassKey, disableLock, lockPref, lockSupported, RELOCK_MS, unlock } from "./lib/lock";
 
   // Al abrir: la lista de computadores (con cuál está prendido). Face ID se pide al elegir uno, y otra vez al
   // volver a la app tras RELOCK_MS fuera. Mientras está bloqueada no se monta el visor: no hay conexión.
@@ -32,6 +32,7 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
     if (pairing && !locked && hiddenAt && Date.now() - hiddenAt > RELOCK_MS && needLock && lockPref() === "on") {
+      clearPassKey();
       lockAuto = true;
       locked = true;
     }
@@ -58,7 +59,7 @@
     await refresh();
   }
 
-  function back() { pairing = null; locked = false; refresh(); }
+  function back() { clearPassKey(); pairing = null; locked = false; refresh(); }
 
   async function adopt(text: string): Promise<boolean> {
     const link = parsePairingLink(text);

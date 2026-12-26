@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { unlock as askUser } from "../lib/lock";
-  import { canReadSaved, offerToSave, passUser, savedPassword } from "../lib/unlockpass";
-  import { onDestroy, onMount } from "svelte";
+  import { dropPassword, recallPassword, rememberPassword, TypedPassword } from "../lib/unlockpass";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { Session, type Phase, type Stats } from "../lib/session";
   import { displayName, savePairing, type Pairing } from "../lib/pairing";
   import type { MacDisplay } from "../lib/protocol.gen";
@@ -415,6 +414,7 @@
     session.onHost = (h) => { hostInfo = h; hostKnown = true; hostUpd = null; };
     session.onHostUpdate = (s) => (hostUpd = s);
     session.onStats = (s) => (stats = s);
+    session.onInput = (m) => typing.feed(m, locked);
     session.onDisplay = (d) => { pointer.display(d); displayState = { mode: d.mode, w: d.pt.w, h: d.pt.h, id: d.displayId, replaces: d.replaces }; };
     session.onDisplays = (d) => (macDisplays = d);
     session.onThumbs = (t) => (thumbs = { ...thumbs, ...Object.fromEntries(t.map((x) => [x.id, `data:image/jpeg;base64,${x.jpeg}`])) });
@@ -709,22 +709,32 @@
   // El PC sigue conectado pero no tiene imagen que mandar (host.stats.problem): se explica en vez de quedar en negro.
   const TSCON = 'powershell -Command "tscon (Get-Process -Id $PID).SessionId /dest:console"';
   const problem = $derived(connected ? stats.tx?.problem : undefined);
-  // Desbloquear el computador (Mac, o Windows en modo VPS): el host avisa que está en la pantalla de contraseña y solo ahí la escribe.
-  const winLocked = $derived(connected && !!stats.tx?.locked);
+  // Desbloquear el computador (Mac, o Windows en modo VPS). El host avisa que está en la pantalla de contraseña y solo
+  // ahí la escribe. Con la contraseña guardada se hace solo, una vez por entrada: la huella ya se puso al elegirlo.
+  const lockState = $derived(connected && stats.tx ? !!stats.tx.locked : undefined); // undefined: todavía no se sabe
+  const locked = $derived(lockState === true);
   let passOpen = $state(false), passMsg = $state(""), passText = $state("");
   let unlocking = $state(false);
+  let hasPass = $state(!!pairing.pass);
+  let offer = $state<string | null>(null); // la contraseña que acaba de funcionar, mientras se pregunta si guardarla
   let unlockT: ReturnType<typeof setTimeout> | undefined;
-  let typed: string | null = null; // escrita a mano: se ofrece guardarla cuando se sabe que es la correcta
-  async function unlockWin() {
+  let typed: string | null = null; // escrita en el formulario
+  let unreadable = false;
+  let wasLocked: boolean | undefined;
+  const typing = new TypedPassword();
+
+  async function useSaved(): Promise<boolean> {
+    const pw = await recallPassword(pairing);
+    unreadable = !!pairing.pass && !pw;
+    if (!pw || !locked) return false;
+    sendPassword(pw, true);
+    return true;
+  }
+  async function unlockNow() {
     tick();
     passMsg = "";
-    // Sin la API (iPhone), el autocompletado pide Face ID por su cuenta. Abrir el campo en el mismo toque permite
-    // que iOS ofrezca la contraseña enseguida.
-    if (!canReadSaved()) { passOpen = true; return; }
-    let pw: string | null = null;
-    try { if (await askUser()) pw = await savedPassword(pairing); else return; } catch { return; }
-    if (!winLocked) return;
-    if (pw) sendPassword(pw); else passOpen = true;
+    if (!hasPass || unreadable) { passOpen = true; return; } // en el mismo toque, para que salga el teclado
+    if (!(await useSaved()) && locked) passOpen = true;
   }
   const focusNow = (el: HTMLInputElement) => el.focus();
   function submitPassword(e: SubmitEvent) {
@@ -733,29 +743,51 @@
     typed = passText;
     passText = "";
     passOpen = false;
-    sendPassword(typed);
+    sendPassword(typed, false);
   }
-  function sendPassword(password: string) {
+  function sendPassword(password: string, saved: boolean) {
     unlocking = true;
     session.sendInput({ t: "unlock", password });
     clearTimeout(unlockT);
     unlockT = setTimeout(() => {
       unlocking = false;
       typed = null;
-      if (winLocked) { passMsg = "No se desbloqueó. Revisa la contraseña antes de reintentar: tras varios intentos fallidos, el computador puede hacerte esperar o bloquear la cuenta."; passOpen = true; }
+      if (!locked) return;
+      // Una guardada que falla se borra: reintentarla en cada entrada podría bloquear la cuenta.
+      if (saved) { hasPass = false; void dropPassword(pairing); }
+      passMsg = saved ? "La contraseña guardada no funcionó, así que la borré. Escríbela de nuevo."
+        : "No se desbloqueó. Revisa la contraseña antes de reintentar: tras varios intentos fallidos, el computador puede hacerte esperar o bloquear la cuenta.";
+      passOpen = true;
     }, 12000);
   }
-  $effect(() => {
-    if (winLocked) return;
+  function lockChanged(now: boolean) {
+    const before = wasLocked;
+    wasLocked = now;
+    if (now) {
+      typing.begin();
+      // Solo si ya estaba bloqueado al entrar: si se bloquea después, fue a propósito.
+      if (before === undefined && pairing.pass) void useSaved();
+      return;
+    }
     passOpen = false;
     passText = "";
-    if (!unlocking) return;
     unlocking = false;
     clearTimeout(unlockT);
-    if (typed && connected) void offerToSave(pairing, typed);
+    const good = typing.take() ?? typed;
     typed = null;
-  });
+    if (before && good && !pairing.noPass && (!pairing.pass || unreadable)) offer = good;
+  }
+  $effect(() => { const l = lockState; if (l !== undefined) untrack(() => { if (l !== wasLocked) lockChanged(l); }); });
+  $effect(() => { if (kb) kb.secret = locked; });
   $effect(() => () => clearTimeout(unlockT));
+  async function saveOffer() {
+    const pw = offer;
+    offer = null;
+    if (!pw) return;
+    try { await rememberPassword(pairing, pw); hasPass = true; unreadable = false; } catch { hasPass = !!pairing.pass; }
+  }
+  function neverOffer() { offer = null; pairing.noPass = true; savePairing(pairing).catch(() => {}); }
+  function forgetPass() { hasPass = false; dropPassword(pairing).catch(() => {}); }
 
   let tsconMsg = $state("Copiar el comando");
   let tsconShown = $state(false); // si no se pudo copiar, se muestra para copiarlo a mano
@@ -836,8 +868,8 @@
       </div>
     {/if}
   </div>
-  {#if winLocked && !problem && !passOpen}
-    <button class="unlock" disabled={unlocking} onclick={unlockWin}><Icon name="lock" size={16} />{unlocking ? "Desbloqueando…" : "Desbloquear"}</button>
+  {#if locked && !problem && !passOpen}
+    <button class="unlock" disabled={unlocking} onclick={unlockNow}><Icon name="lock" size={16} />{unlocking ? "Desbloqueando…" : "Desbloquear"}</button>
   {/if}
   {#if connected && padBeside}<div class="pad pad-beside" bind:this={padEl} style:flex={padW != null ? `0 0 ${padW}px` : null}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>{/if}
   </div>
@@ -888,11 +920,21 @@
   {#if passOpen}
     <form class="clip" aria-label="Contraseña del {kind}" onsubmit={submitPassword}>
       <div class="clip-h">Contraseña del {kind} <button type="button" class="x" onclick={() => { passOpen = false; passText = ""; }} aria-label="Cerrar"><Icon name="close" size={16} /></button></div>
-      <input class="pass" type="text" name="username" autocomplete="username" value={passUser(pairing)} readonly aria-label="Computador" />
-      <input class="pass" type="password" name="password" autocomplete="current-password" bind:value={passText} placeholder="Contraseña" aria-label="Contraseña" use:focusNow />
+      <input class="pass" type="password" autocomplete="off" bind:value={passText} placeholder="Escríbela o pégala" aria-label="Contraseña" use:focusNow />
       <button class="wide" disabled={!passText}>Desbloquear</button>
-      <div class="clip-l">{passMsg || "Tu teléfono puede guardarla. Tinybook no la guarda, y viaja cifrada hasta el computador."}</div>
+      {#if passMsg}<div class="clip-l">{passMsg}</div>{/if}
     </form>
+  {/if}
+  {#if offer}
+    <div class="clip" role="dialog" aria-label="Guardar la contraseña">
+      <div class="clip-h">¿Guardar la contraseña de este {kind}?</div>
+      <div class="clip-l">La próxima vez que entres con tu huella o Face ID, se desbloqueará solo. Queda cifrada en este teléfono.</div>
+      <div class="clip-b">
+        <button class="wide" onclick={saveOffer}>Sí, guardar</button>
+        <button class="wide alt" onclick={() => (offer = null)}>Ahora no</button>
+      </div>
+      <button class="link" onclick={neverOffer}>No volver a preguntar</button>
+    </div>
   {/if}
   {#if clipOpen}
     <div class="clip" role="dialog" aria-label="Portapapeles">
@@ -1049,6 +1091,14 @@
           <button class:on={rotPref === -90} onclick={() => (rotPref = -90)}>Girar ↻</button>
           <button class:on={rotPref === 0} onclick={() => (rotPref = 0)}>No girar</button>
         </div>
+      {/if}
+
+      {#if hasPass}
+        <div class="seg-label">Al entrar, el {kind} se desbloquea solo</div>
+        <div class="seg"><button onclick={forgetPass}>Olvidar la contraseña guardada</button></div>
+      {:else if pairing.noPass}
+        <div class="seg-label">Desbloquear solo al entrar</div>
+        <div class="seg"><button onclick={(e) => { pairing.noPass = false; savePairing(pairing).catch(() => {}); (e.currentTarget as HTMLButtonElement).textContent = "Listo: te preguntaré al desbloquearlo"; }}>Volver a preguntar si guardar la contraseña</button></div>
       {/if}
 
       <details class="diag">
@@ -1230,6 +1280,7 @@
   .clip .wide { width: 100%; padding: 10px; font-size: 15px; border-radius: 10px; background: #0a84ff; color: #fff; }
   .clip .wide:disabled { opacity: .4; }
   .clip .wide.alt { background: #3a3a3c; }
+  .clip .link { background: none; padding: 6px; font-size: 13.5px; color: var(--text-3); }
   .clip-m { font-size: 13px; color: var(--text-2); text-align: center; }
   .cap { font-size: 10px; line-height: 12px; color: var(--text-3); }
   .side .cap + .round { margin-top: 4px; }
@@ -1259,7 +1310,6 @@
     background: rgba(30, 30, 32, .85); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   }
   .pass { width: 100%; box-sizing: border-box; padding: 11px 12px; border: 0; border-radius: 10px; font-size: 16px; color: var(--text-1); background: rgba(255, 255, 255, .1); }
-  .pass[readonly] { color: var(--text-3); }
   .kb-fab {
     position: absolute; right: calc(env(safe-area-inset-right) + 12px); bottom: calc(env(safe-area-inset-bottom) + 12px); z-index: 5;
     display: grid; place-items: center; width: 50px; height: 50px; padding: 0; border-radius: 50%; color: var(--text-1); opacity: .85;

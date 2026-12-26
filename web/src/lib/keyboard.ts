@@ -20,6 +20,8 @@ export class Keyboard {
   /** Teclado de Windows (setWin). */
   win = false;
   caps = false;
+  /** Se está escribiendo una contraseña: la predicción no la ve. */
+  secret = false;
   /** Tecla muerta pendiente (´ ` ^ ¨ ~). */
   dead: string | null = null;
   version = 0;
@@ -182,7 +184,7 @@ export class Keyboard {
 
   private text(t: string) {
     if (!t) return;
-    predict.typed(t);
+    if (!this.secret) predict.typed(t);
     this.session.sendInput({ t: "text.insert", text: t });
   }
 

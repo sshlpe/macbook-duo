@@ -47,14 +47,17 @@ El agente corre como SYSTEM para poder mostrar la pantalla de contraseña, así 
 - El agente no empareja teléfonos ni abre ventanas. Olvidar un teléfono pide permiso de administrador.
 - Si no puede bloquear la sesión que lleva a la consola, la desconecta.
 - Opcional: bloquea la sesión tras 5 minutos sin teléfono y sin mouse ni teclado (nunca con Escritorio remoto abierto).
-- Botón **Desbloquear**: el teléfono pide la huella o el PIN y manda la contraseña por el canal cifrado (`unlock`). El agente solo la escribe si está en la pantalla de contraseña (no en un permiso de administrador ni en una ventana), un intento por toque. La guarda el administrador de contraseñas del teléfono, no Tinybook.
+- Botón **Desbloquear**: el teléfono manda la contraseña por el canal cifrado (`unlock`). El agente solo la escribe si está en la pantalla de contraseña (no en un permiso de administrador ni en una ventana), un intento por toque. Cómo se guarda: ver *Desbloquear el Mac*.
 - El registro no guarda lo escrito ni su largo.
 - Cambia la política `SoftwareSASGeneration` y la restaura al desactivarse.
 
 ## Desbloquear el Mac
 
 - El teléfono manda la contraseña por el canal cifrado (`unlock`). El Mac solo la escribe si está bloqueado y es la sesión visible; lo comprueba otra vez justo antes. No la guarda ni la registra (tampoco su largo).
-- La contraseña queda en el administrador del teléfono (Llavero en iPhone), no en Tinybook.
+- Después de desbloquearlo a mano, el teléfono ofrece guardar la contraseña. Con ella guardada, el computador se desbloquea solo al entrar: la huella o Face ID ya se pidió al elegirlo. Una vez por entrada; si se bloquea a mitad de la sesión, no.
+- Queda en IndexedDB de ese teléfono, cifrada (AES-GCM) con una clave que sale de la llave de acceso (WebAuthn PRF): sin la huella no se puede leer. Sin PRF en el navegador, con una clave no extraíble. Nunca pasa por el servidor. Olvidar el computador la borra.
+- Si la guardada falla se borra, para no gastar intentos en cada entrada.
+- Quien controle el servidor podría publicar una web que la lea después de la huella, igual que podría usar el emparejamiento.
 - Desbloqueado a distancia, el Mac queda abierto para quien esté al lado. Menú → *Bloquear el Mac un minuto después de desconectar* (apagado por defecto).
 
 ## Cloudflare
