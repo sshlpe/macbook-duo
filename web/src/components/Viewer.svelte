@@ -1,6 +1,6 @@
 <script lang="ts">
   import { dropPassword, recallPassword, rememberPassword, TypedPassword } from "../lib/unlockpass";
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, onMount, tick as flush, untrack } from "svelte";
   import { Session, type Phase, type Stats } from "../lib/session";
   import { displayName, savePairing, type Pairing } from "../lib/pairing";
   import type { MacDisplay } from "../lib/protocol.gen";
@@ -10,7 +10,6 @@
   import { Pointer, clamp, type Zoom } from "../lib/pointer";
   import { trackpad } from "../lib/trackpad";
   import { touchscreen } from "../lib/touchscreen";
-  import { KeyPad } from "../lib/keypad";
   import Cursor from "./Cursor.svelte";
   import MacKeyboard from "./MacKeyboard.svelte";
   import Icon from "./Icon.svelte";
@@ -98,12 +97,11 @@
   $effect(() => localStorage.setItem("deck", deck));
   const kbShown = $derived(deck === "kbpad");
   /** Cómo se maneja el mouse: "touch" = clic donde toca la pantalla; "trackpad" = la pantalla mueve el cursor
-   *  (relativo); "keys" = pantalla táctil y las letras del teclado como trackpad al mantenerlas (lib/keypad.ts). */
-  type ScreenInput = "touch" | "trackpad" | "keys";
+   *  (relativo). */
+  type ScreenInput = "touch" | "trackpad";
   const INPUTS: { id: ScreenInput; icon: string; name: string; short: string }[] = [
-    { id: "touch", icon: "touch", name: "Pantalla táctil", short: "Táctil" },
-    { id: "trackpad", icon: "trackpad", name: "Pantalla como trackpad", short: "Pantalla" },
-    { id: "keys", icon: "keysPad", name: "Teclado como trackpad", short: "Teclado" },
+    { id: "touch", icon: "touch", name: "Pantalla táctil", short: "Clic donde toco" },
+    { id: "trackpad", icon: "trackpad", name: "Pantalla como trackpad", short: "Como trackpad" },
   ];
   let screenInput = $state<ScreenInput>(INPUTS.find((i) => i.id === localStorage.getItem("screenInput"))?.id ?? "touch");
   const input = $derived(INPUTS.find((i) => i.id === screenInput)!);
@@ -116,7 +114,8 @@
     clearTimeout(inputMsgT);
     inputMsgT = setTimeout(() => (inputMsg = ""), 1400);
   }
-  let keyPad = $state.raw<KeyPad | null>(null);
+  /** Trackpad expandido: toma el lugar del teclado. No se guarda: al abrir la app siempre está el teclado. */
+  let padBig = $state(false);
   function setScreenInput(v: ScreenInput) {
     if (v === screenInput) return;
     tick();
@@ -227,18 +226,66 @@
   /** En horizontal con teclado + trackpad no cabe todo apilado: el trackpad va al lado de la pantalla, en
    *  el ancho que el video (limitado por el alto) deja libre. */
   const padBeside = $derived(landscape && k2Visible);
-  /** Teclado como trackpad: el teclado se queda con el lugar del trackpad de abajo. En horizontal el trackpad al
-   *  costado sigue: quitarlo no agranda las letras y cambiaría la forma de la pantalla (el Mac reacomoda todo). */
-  const bigKeys = $derived(screenInput === "keys" && !landscape);
+  /** Expandido, el trackpad va abajo también en horizontal, y el ancho del costado pasa al video. En "a la medida"
+   *  eso cambia la forma de la pantalla virtual (el Mac reacomoda las ventanas); en vertical no cambia nada. */
+  const sidePad = $derived(padBeside && !padBig);
   /** Ancho del trackpad al costado. En "a la medida" sale solo del viewport: la pantalla virtual toma la
    *  forma de lo que sobra. Antes la pantalla tomaba la proporción del Mac (displayState), que a su vez salía
    *  de medir la pantalla: un ciclo, y el trackpad quedaba de otro ancho según el camino (girar con el
    *  teclado puesto, ponerlo después, venir de pantalla completa). En espejo la proporción es la del monitor
    *  real, que no depende del layout, y el trackpad toma lo que deja el video. */
-  const fitBeside = $derived(padBeside && displayMode === "mirror" && displayState != null);
+  const fitBeside = $derived(sidePad && displayMode === "mirror" && displayState != null);
   const padW = $derived(fitBeside ? null : Math.round(Math.max(150, Math.min(300, lw * 0.26))));
   /** En horizontal el teclado Mac va a su alto propio (más bajo que en vertical) y la pantalla toma el resto. */
   const kbH = $derived(landscape ? Math.max(28, Math.min(40, Math.round((lh - 60) * 0.42 / 5.2))) : undefined);
+
+  /** Alto del trackpad expandido en horizontal: el del teclado al que reemplaza, menos el margen extra de abajo
+   *  (.deck.big), para que el video no pierda alto. */
+  const padBigH = $derived(kbH != null ? Math.round(kbH * 5.2) : null);
+
+  /** Animación al expandir o achicar: una lámina igual al trackpad va del rectángulo viejo al nuevo, por encima
+   *  de una copia del teclado (al expandir, el teclado real ya no está). El trackpad de verdad queda en su lugar
+   *  final desde el principio, invisible, y ya recibe toques. */
+  const MORPH_MS = 280;
+  let morphing = $state(false);
+  let ghostEl = $state<HTMLElement>();
+  let kbwrapEl = $state<HTMLElement>();
+  let morph: { anim?: Animation; copy?: HTMLElement } = {};
+  function endMorph() {
+    if (morph.anim) morph.anim.onfinish = null;
+    morph.anim?.cancel();
+    morph.copy?.remove();
+    morph = {};
+  }
+  onDestroy(endMorph);
+  async function togglePad() {
+    tick();
+    const at = (el: Element) => {
+      const r = rectOf(el);
+      return { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` };
+    };
+    // Si se toca a mitad de camino, sigue desde donde va la lámina.
+    const fromEl = morphing ? ghostEl : padEl;
+    const from = fromEl && !matchMedia("(prefers-reduced-motion: reduce)").matches ? at(fromEl) : null;
+    endMorph();
+    let copy: HTMLElement | undefined;
+    if (from && !padBig && kbwrapEl) {
+      copy = kbwrapEl.cloneNode(true) as HTMLElement;
+      copy.inert = true;
+      copy.setAttribute("aria-hidden", "true");
+      Object.assign(copy.style, at(kbwrapEl), { position: "absolute", zIndex: "2", pointerEvents: "none" });
+    }
+    padBig = !padBig;
+    if (!from) { morphing = false; return; }
+    morphing = true;
+    if (copy) stageEl?.appendChild(copy);
+    morph = { copy };
+    await flush();
+    if (!ghostEl || !padEl) { endMorph(); morphing = false; return; }
+    const anim = ghostEl.animate([from, at(padEl)], { duration: MORPH_MS, easing: "cubic-bezier(.32, .72, 0, 1)", fill: "both" });
+    morph.anim = anim;
+    anim.onfinish = () => { morphing = false; void flush().then(() => { if (morph.anim === anim) endMorph(); }); };
+  }
 
   function setDeck(d: Deck) { deck = d; }
   let keySound = $state(soundOn), keyHaptic = $state(hapticOn);
@@ -653,14 +700,6 @@
     };
   });
 
-  // El teclado como trackpad, solo en ese modo y con sesión.
-  $effect(() => {
-    if (phase.kind !== "connected" || screenInput !== "keys") return;
-    const p = new KeyPad(pointer, swipe3);
-    keyPad = p;
-    return () => { p.close(); keyPad = null; };
-  });
-
   const swipe3 = (dir: keyof typeof SWIPE3) => (rawOk ? kb.shortcut(SWIPE3_WIN[dir], true) : kb.shortcut(SWIPE3[dir]));
   // Gestos: la pantalla es táctil o trackpad (screenInput); el área inferior, siempre trackpad.
   $effect(() => {
@@ -803,6 +842,13 @@
   <button class:on={displayPref === "mirror"} onclick={() => chooseMode("mirror")}>Tal cual</button>
 {/snippet}
 
+<!-- El botón va encima del trackpad pero fuera de su elemento: ahí dentro los toques son del trackpad, que anula el clic. -->
+{#snippet padArea()}
+  <div class="pad" class:hidden={morphing} bind:this={padEl}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>
+  <button class="pad-size" class:hidden={morphing} onclick={togglePad}
+    aria-label={padBig ? "Achicar el trackpad y mostrar el teclado" : "Expandir el trackpad"}><Icon name={padBig ? "shrink" : "grow"} size={15} /></button>
+{/snippet}
+
 <div class="stage split" bind:this={stageEl} class:kb-land={landscape && k2Visible}
   class:rot-cw={rotation === 90} class:rot-ccw={rotation === -90}
   style:width={rotation ? `${vh}px` : null} style:height={rotation ? `${vw}px` : `${fullH}px`}
@@ -810,7 +856,7 @@
   style:top="0px" style:transform={stageTransform(rotation, vw, vh)}>
   <div class="lvh-probe" bind:clientHeight={lvhH} aria-hidden="true"></div>
   <div class="safe-probe" bind:clientHeight={safeTop} aria-hidden="true"></div>
-  <div class="main" class:beside={padBeside} style:flex-basis={screenBasis}>
+  <div class="main" class:beside={sidePad} style:flex-basis={screenBasis}>
   <div class="screen" bind:this={screenEl} class:fit={fitBeside}
     style:aspect-ratio={fitBeside && displayState ? `${displayState.w} / ${displayState.h}` : null}>
     <div class="surface" style:left="{content.x}px" style:top="{content.y}px" style:width="{content.w}px" style:height="{content.h}px"
@@ -871,19 +917,19 @@
   {#if locked && !problem && !passOpen}
     <button class="unlock" disabled={unlocking} onclick={unlockNow}><Icon name="lock" size={16} />{unlocking ? "Desbloqueando…" : "Desbloquear"}</button>
   {/if}
-  {#if connected && padBeside}<div class="pad pad-beside" bind:this={padEl} style:flex={padW != null ? `0 0 ${padW}px` : null}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>{/if}
+  {#if connected && sidePad}<div class="padbox pad-beside" style:flex={padW != null ? `0 0 ${padW}px` : null}>{@render padArea()}</div>{/if}
   </div>
 
   {#if connected && deck !== "full"}
-    <div class="deck" class:big={bigKeys}>
-      <div class="kbar" class:tight={bigKeys}>
+    <div class="deck" class:big={padBig}>
+      <div class="kbar" class:tight={padBig && !landscape}>
         <button class="sk esc" onclick={() => runShortcut(["Escape"])}>esc</button>
         {#each shortcutRow as s (s.id)}
           <button class="sk" onclick={() => runShortcut(s.cmd.keys)} aria-label={s.cmd.title}><Icon name={s.cmd.icon} size={14} /><span>{s.label}</span></button>
         {/each}
         <button class="sk" onclick={() => { tick(); palette = true; }} aria-label="Todos los atajos"><span>Más</span></button>
-        <!-- Sin la fila del trackpad abajo (en horizontal, o con el teclado grande), sus botones vienen aquí. -->
-        {#if padBeside || bigKeys}
+        <!-- Sin la fila del trackpad abajo (en horizontal, o con el trackpad expandido), sus botones vienen aquí. -->
+        {#if padBeside || padBig}
           <button class="sk icon" class:new={clipNew} onclick={openClip} aria-label="Portapapeles"><Icon name="paste" size={15} /></button>
           <button class="sk icon" onclick={pickFiles} aria-label="Subir archivos al {kind}"><Icon name="upload" size={15} /></button>
           <button class="sk icon gear" onclick={() => { tick(); sheet = !sheet; }} aria-label="Ajustes"><Icon name="gear" size={15} /></button>
@@ -891,20 +937,24 @@
         {#if macDisplays.length > 1}
           <button class="sk icon" onclick={openPicker} aria-label="Cambiar de pantalla"><Icon name="monitor" size={15} /></button>
         {/if}
-        <!-- Da la vuelta por los tres modos; el ícono es el del modo actual. -->
+        <!-- Alterna entre los dos modos; el ícono es el del modo actual. -->
         <button class="sk icon" class:on={screenInput !== "touch"} onclick={nextInput}
           aria-label="Mouse: {input.name}. Tocar para cambiar"><Icon name={input.icon} size={16} /></button>
         <!-- Pantalla completa arriba, lejos de donde se sostiene el teléfono (abajo se tocaba sin querer). -->
         <button class="sk icon" onclick={() => { tick(); setDeck("full"); }} aria-label="Pantalla completa"><Icon name="expand" size={15} /></button>
       </div>
-      <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={keyHaptic} pad={keyPad} /></div>
-      {#if !padBeside && !bigKeys}
+      {#if padBig}
+        <div class="padbox" style:flex={padBigH != null ? `0 0 ${padBigH}px` : null}>{@render padArea()}</div>
+      {:else}
+        <div class="kbwrap" class:fill={!landscape} bind:this={kbwrapEl}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={keyHaptic} /></div>
+      {/if}
+      {#if !padBeside && !padBig}
         <div class="padrow">
           <div class="side">
             <button class="round" onclick={pickFiles} aria-label="Subir archivos al {kind}"><Icon name="upload" size={20} /></button>
             <span class="cap">Subir</span>
           </div>
-          <div class="pad" bind:this={padEl}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>
+          <div class="padbox">{@render padArea()}</div>
           <div class="side">
             <button class="round" class:new={clipNew} onclick={openClip} aria-label="Portapapeles"><Icon name="paste" size={20} /></button>
             <span class="cap">Copiar</span>
@@ -1036,7 +1086,7 @@
     <div class="sheet" class:under={topbar} role="dialog">
       <h2>{displayName(pairing)}</h2>
 
-      <div class="seg-label">Mouse: {input.name.toLowerCase()}</div>
+      <div class="seg-label">Al tocar la pantalla</div>
       <div class="seg">
         {#each INPUTS as i (i.id)}<button class:on={screenInput === i.id} onclick={() => setScreenInput(i.id)}>{i.short}</button>{/each}
       </div>
@@ -1153,6 +1203,9 @@
       </div>
     </div>
   {/if}
+  {#if morphing}
+    <div class="pad ghost" bind:this={ghostEl} aria-hidden="true"><span class="pad-size"><Icon name={padBig ? "shrink" : "grow"} size={15} /></span></div>
+  {/if}
   <HostUpdate bind:this={hostUpdateEl} host={hostInfo} known={hostKnown} update={hostUpd} {connected}
     request={(a) => session.requestHostUpdate(a)} {onBack} />
 </div>
@@ -1220,7 +1273,16 @@
   .kbar .sk:active { background-color: #636368; color: #fff; transition: none; }
   /* Trackpad con columnas de botones a los lados (subir, pantalla completa, ajustes). */
   .padrow { flex: 1; min-height: 112px; display: flex; gap: 10px; align-items: stretch; }
-  .padrow .pad { min-height: 0; }
+  .padbox { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; display: flex; }
+  .padbox .pad { min-height: 0; }
+  /* Arriba a la izquierda: lejos de los pulgares, que descansan abajo. El área que se toca es mayor que lo que se ve. */
+  .pad-size {
+    position: absolute; top: 0; left: 0; width: 44px; height: 44px; padding: 0; display: grid; place-items: center;
+    background: none; color: #8e8e93; border-radius: 16px 0 12px 0;
+  }
+  /* Durante la animación se ve la lámina; el trackpad real sigue recibiendo toques. */
+  .pad.hidden, .pad-size.hidden { opacity: 0; }
+  .pad-size:active { color: #fff; background: rgba(255, 255, 255, .08); }
   .side { flex: 0 0 48px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; }
   .round {
     width: 46px; height: 46px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: #aeaeb2;
@@ -1285,7 +1347,7 @@
   .cap { font-size: 10px; line-height: 12px; color: var(--text-3); }
   .side .cap + .round { margin-top: 4px; }
   .kbwrap { flex: 0 0 auto; }
-  /* Teclado grande: no llega al fondo, donde iOS tiene el gesto de cerrar la app. */
+  /* Trackpad expandido: no llega al fondo, donde iOS tiene el gesto de cerrar la app. */
   .deck.big { padding-bottom: calc(env(safe-area-inset-bottom) + 14px); }
   .input-msg {
     position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 24; padding: 10px 16px; border-radius: 12px;
@@ -1328,6 +1390,7 @@
       inset 0 2px 6px rgba(0, 0, 0, .35), 0 1px 0 rgba(255, 255, 255, .04);
     touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
+  .pad.ghost { position: absolute; z-index: 3; min-height: 0; pointer-events: none; will-change: left, top, width, height; }
   /* Brillo bajo el dedo: aparece al tocar, sigue al dedo y se apaga al soltar. */
   .glow {
     position: absolute; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; pointer-events: none;
