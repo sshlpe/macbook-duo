@@ -1,7 +1,7 @@
 <script lang="ts">
   import { unlock as askUser } from "../lib/lock";
   import { offerToSave, passUser, savedPassword } from "../lib/winpass";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick as flush } from "svelte";
   import { Session, type Phase, type Stats } from "../lib/session";
   import { displayName, savePairing, type Pairing } from "../lib/pairing";
   import type { MacDisplay } from "../lib/protocol.gen";
@@ -243,6 +243,50 @@
   /** Alto del trackpad expandido en horizontal: el del teclado al que reemplaza, menos el margen extra de abajo
    *  (.deck.big), para que el video no pierda alto. */
   const padBigH = $derived(kbH != null ? Math.round(kbH * 5.2) : null);
+
+  /** Animación al expandir o achicar: una lámina igual al trackpad va del rectángulo viejo al nuevo, por encima
+   *  de una copia del teclado (al expandir, el teclado real ya no está). El trackpad de verdad queda en su lugar
+   *  final desde el principio, invisible, y ya recibe toques. */
+  const MORPH_MS = 280;
+  let morphing = $state(false);
+  let ghostEl = $state<HTMLElement>();
+  let kbwrapEl = $state<HTMLElement>();
+  let morph: { anim?: Animation; copy?: HTMLElement } = {};
+  function endMorph() {
+    if (morph.anim) morph.anim.onfinish = null;
+    morph.anim?.cancel();
+    morph.copy?.remove();
+    morph = {};
+  }
+  onDestroy(endMorph);
+  async function togglePad() {
+    tick();
+    const at = (el: Element) => {
+      const r = rectOf(el);
+      return { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` };
+    };
+    // Si se toca a mitad de camino, sigue desde donde va la lámina.
+    const fromEl = morphing ? ghostEl : padEl;
+    const from = fromEl && !matchMedia("(prefers-reduced-motion: reduce)").matches ? at(fromEl) : null;
+    endMorph();
+    let copy: HTMLElement | undefined;
+    if (from && !padBig && kbwrapEl) {
+      copy = kbwrapEl.cloneNode(true) as HTMLElement;
+      copy.inert = true;
+      copy.setAttribute("aria-hidden", "true");
+      Object.assign(copy.style, at(kbwrapEl), { position: "absolute", zIndex: "2", pointerEvents: "none" });
+    }
+    padBig = !padBig;
+    if (!from) { morphing = false; return; }
+    morphing = true;
+    if (copy) stageEl?.appendChild(copy);
+    morph = { copy };
+    await flush();
+    if (!ghostEl || !padEl) { endMorph(); morphing = false; return; }
+    const anim = ghostEl.animate([from, at(padEl)], { duration: MORPH_MS, easing: "cubic-bezier(.32, .72, 0, 1)", fill: "both" });
+    morph.anim = anim;
+    anim.onfinish = () => { morphing = false; void flush().then(() => { if (morph.anim === anim) endMorph(); }); };
+  }
 
   function setDeck(d: Deck) { deck = d; }
   let keySound = $state(soundOn), keyHaptic = $state(hapticOn);
@@ -764,8 +808,8 @@
 
 <!-- El botón va encima del trackpad pero fuera de su elemento: ahí dentro los toques son del trackpad, que anula el clic. -->
 {#snippet padArea()}
-  <div class="pad" bind:this={padEl}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>
-  <button class="pad-size" onclick={() => { tick(); padBig = !padBig; }}
+  <div class="pad" class:hidden={morphing} bind:this={padEl}>{#each glows as g (g.id)}<span class="glow" class:on={g.on} style:left="{g.x}px" style:top="{g.y}px"></span>{/each}</div>
+  <button class="pad-size" class:hidden={morphing} onclick={togglePad}
     aria-label={padBig ? "Achicar el trackpad y mostrar el teclado" : "Expandir el trackpad"}><Icon name={padBig ? "shrink" : "grow"} size={15} /></button>
 {/snippet}
 
@@ -866,7 +910,7 @@
       {#if padBig}
         <div class="padbox" style:flex={padBigH != null ? `0 0 ${padBigH}px` : null}>{@render padArea()}</div>
       {:else}
-        <div class="kbwrap" class:fill={!landscape}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={keyHaptic} /></div>
+        <div class="kbwrap" class:fill={!landscape} bind:this={kbwrapEl}><MacKeyboard {kb} version={kbVersion} keyH={kbH} fill={!landscape} vibrate={keyHaptic} /></div>
       {/if}
       {#if !padBeside && !padBig}
         <div class="padrow">
@@ -1105,6 +1149,9 @@
       </div>
     </div>
   {/if}
+  {#if morphing}
+    <div class="pad ghost" bind:this={ghostEl} aria-hidden="true"><span class="pad-size"><Icon name={padBig ? "shrink" : "grow"} size={15} /></span></div>
+  {/if}
   <HostUpdate bind:this={hostUpdateEl} host={hostInfo} known={hostKnown} update={hostUpd} {connected}
     request={(a) => session.requestHostUpdate(a)} {onBack} />
 </div>
@@ -1179,7 +1226,9 @@
     position: absolute; top: 0; left: 0; width: 44px; height: 44px; padding: 0; display: grid; place-items: center;
     background: none; color: #8e8e93; border-radius: 16px 0 12px 0;
   }
-  .pad-size:active { color: #fff; opacity: 1; background: rgba(255, 255, 255, .08); }
+  /* Durante la animación se ve la lámina; el trackpad real sigue recibiendo toques. */
+  .pad.hidden, .pad-size.hidden { opacity: 0; }
+  .pad-size:active { color: #fff; background: rgba(255, 255, 255, .08); }
   .side { flex: 0 0 48px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 14px; }
   .round {
     width: 46px; height: 46px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: #aeaeb2;
@@ -1287,6 +1336,7 @@
       inset 0 2px 6px rgba(0, 0, 0, .35), 0 1px 0 rgba(255, 255, 255, .04);
     touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
+  .pad.ghost { position: absolute; z-index: 3; min-height: 0; pointer-events: none; will-change: left, top, width, height; }
   /* Brillo bajo el dedo: aparece al tocar, sigue al dedo y se apaga al soltar. */
   .glow {
     position: absolute; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; pointer-events: none;
