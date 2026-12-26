@@ -45,6 +45,7 @@ var (
 	fSAS       = flag.Uint64("sas", 0, "uso interno: evento para Ctrl+Alt+Supr")
 	fInstall   = flag.Bool("vps-install", false, "activar el modo VPS (como administrador)")
 	fUninstall = flag.Bool("vps-uninstall", false, "desactivar el modo VPS (como administrador)")
+	fRepair    = flag.Bool("vps-repair", false, "uso interno: registrar y encender el servicio de nuevo (reparar.ps1)")
 	fDevices   = flag.Bool("vps-devices", false, "modo VPS: elegir qué teléfonos olvidar (como administrador)")
 	fForget    = flag.String("vps-forget", "", "modo VPS: olvidar el teléfono con ese id (como administrador)")
 	fSet       = flag.String("vps-set", "", "modo VPS: cambiar una opción, LockOnClose=0 o LockOnIdle=1 (como administrador)")
@@ -60,7 +61,7 @@ func special() bool {
 		runService()
 	case *fAgent:
 		runAgent()
-	case *fInstall, *fUninstall, *fDevices, *fForget != "", *fSet != "":
+	case *fInstall, *fUninstall, *fRepair, *fDevices, *fForget != "", *fSet != "":
 		initLog(filepath.Join(store.Dir(), "vps"))
 		what, err := "activar", error(nil)
 		switch {
@@ -68,6 +69,8 @@ func special() bool {
 			err = vpsInstall(*fUserDir, *fUserExe, *fLock)
 		case *fUninstall:
 			what, err = "desactivar", vpsUninstall()
+		case *fRepair:
+			what, err = "reparar", vpsRepair()
 		case *fSet != "":
 			what, err = "cambiar", vpsSet(*fSet)
 		default:
@@ -139,6 +142,9 @@ func runAgent() {
 		die("servidor: %v", err)
 	}
 	go update.Cleanup(vpsExe())
+	if err := writeRepair(); err != nil { // tras actualizarse, el reparador repone la versión nueva
+		logx.Printf("reparador: %v", err)
+	}
 	if vpsString("SelfTest") != "" { // diagnóstico: ¿se puede capturar lo que hay ahora, aunque sea la contraseña?
 		done := make(chan struct{})
 		go func() {
@@ -328,6 +334,18 @@ func vpsInstall(userDir, userExe string, lock bool) error {
 	if err := saveSettings(userDir, userExe, lock); err != nil {
 		return err
 	}
+	if err := createService(); err != nil {
+		return err
+	}
+	if err := writeRepair(); err != nil {
+		logx.Printf("modo VPS: sin el ícono para reparar: %v", err)
+	}
+	setRunExe(vpsExe())
+	return nil
+}
+
+// createService registra el servicio y lo enciende.
+func createService() error {
 	m, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -351,7 +369,6 @@ func vpsInstall(userDir, userExe string, lock bool) error {
 		_ = s.Delete()
 		return fmt.Errorf("iniciar el servicio: %w", err)
 	}
-	setRunExe(vpsExe())
 	return nil
 }
 
@@ -371,6 +388,7 @@ func vpsUninstall() error {
 		_ = store.Remove(vpsData())
 	}
 	restoreSAS()
+	removeRepair()
 	if userExe != "" && !samePath(userExe, vpsExe()) {
 		if cur, err := os.ReadFile(vpsExe()); err == nil { // puede haberse actualizado mientras tanto
 			if _, err := os.Stat(userExe); err == nil {

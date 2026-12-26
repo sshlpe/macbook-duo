@@ -3,7 +3,7 @@
 name: modo-vps
 on:
   push:
-    branches: [modo-vps]
+    branches: [modo-vps, reparador]
 permissions:
   contents: read
 jobs:

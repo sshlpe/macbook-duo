@@ -92,6 +92,39 @@ Revisar "captura de la pantalla de contraseña" ((Registro | Select-String "auto
 Revisar "era el escritorio protegido" (Registro | Select-String "escritorio: Winlogon")
 Registro | Select-String "autoprueba en la sesión|escritorio:" | Select-Object -Last 4 | ForEach-Object Line
 
+Paso "Reparar"
+$rep = "$dir\Reparar.ps1"; $ico = "$env:PUBLIC\Desktop\Reparar Tinybook.cmd"
+$ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+function Reparar($a) { $o = & $ps -NoProfile -ExecutionPolicy RemoteSigned -File $rep -Silencioso @a 2>&1; $script:salio = $LASTEXITCODE; $o | Out-Host }
+Revisar "script y ícono creados" ((Test-Path $rep) -and (Test-Path $ico))
+Revisar "con la huella instalada" (Select-String -Path $rep -SimpleMatch (Get-FileHash "$dir\Tinybook.exe").Hash)
+Revisar "la carpeta no la escribe un usuario normal" (-not ((icacls $rep) -match "Users:.*\((F|M|W)\)"))
+$tel = (Get-FileHash "$dir\datos\store.bin").Hash
+"no es Tinybook" | Set-Content dist/otro.exe
+Reparar @("-Origen", (Resolve-Path dist/otro.exe).Path)
+Revisar "otra descarga: no la instala" ($salio -eq 1 -and (Get-FileHash "$dir\Tinybook.exe").Hash -eq (Get-FileHash $exe).Hash)
+# Lo que hace el antivirus: detiene todo, borra el programa y también el servicio.
+Stop-Service TinybookVPS -Force; Get-Process Tinybook -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+Remove-Item "$dir\Tinybook.exe" -Force; sc.exe delete TinybookVPS | Out-Null
+Revisar "borrado" (-not (Test-Path "$dir\Tinybook.exe") -and -not (Get-Service TinybookVPS -ErrorAction SilentlyContinue))
+Reparar @("-Origen", $exe)
+Revisar "reparador" ($salio -eq 0)
+Revisar "servicio de vuelta" (Esperar 20 { (Get-Service TinybookVPS -ErrorAction SilentlyContinue).Status -eq "Running" })
+Revisar "mismo programa" ((Get-FileHash "$dir\Tinybook.exe").Hash -eq (Get-FileHash $exe).Hash)
+Revisar "arranca solo con Windows" ((Get-CimInstance Win32_Service -Filter "Name='TinybookVPS'").StartMode -eq "Auto")
+Revisar "conserva los teléfonos" ((Get-FileHash "$dir\datos\store.bin").Hash -eq $tel)
+Reparar @("-Origen", $exe)
+Revisar "reparar sin que falte nada" ($salio -eq 0)
+"Defender: $(Get-MpComputerStatus -ErrorAction SilentlyContinue | Select-Object AMServiceEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion | Out-String)"
+$permiso = $false
+if ((Get-MpComputerStatus -ErrorAction SilentlyContinue).AMServiceEnabled) {
+  Reparar @("-Origen", $exe, "-Permitir")
+  $permiso = $true
+  Revisar "permiso solo para ese archivo" ((Get-MpPreference).ExclusionPath -contains "$dir\Tinybook.exe" -and (Get-MpPreference).ExclusionPath -notcontains $dir)
+  foreach ($f in $rep, $ico, $exe) { $o = & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $f -DisableRemediation; "Defender $(Split-Path $f -Leaf): código $LASTEXITCODE"; $o | Select-Object -Last 6 }
+}
+Esperar 20 { (Get-Service TinybookVPS).Status -eq "Running" } | Out-Null
+
 Paso "Olvidar un teléfono"
 Revisar "olvidado" ((Correr "-vps-forget", "11111111-2222-3333-4444-555555555555") -eq 0)
 Revisar "el servicio sigue" (Esperar 20 { (Get-Service TinybookVPS).Status -eq "Running" })
@@ -103,6 +136,8 @@ Revisar "sin procesos" (Esperar 10 { -not (Get-Process Tinybook -ErrorAction Sil
 Revisar "almacén devuelto" ((Test-Path "$datos\store.bin") -and -not (Test-Path "$dir\datos\store.bin"))
 ./dist/vps.test.exe "-test.run" "^TestVPSForgotten$"
 Revisar "vuelve sin el teléfono olvidado" ($LASTEXITCODE -eq 0)
+Revisar "sin el reparador ni su ícono" (-not (Test-Path $rep) -and -not (Test-Path $ico))
+if ($permiso) { Revisar "permiso de Defender retirado" ((Get-MpPreference).ExclusionPath -notcontains "$dir\Tinybook.exe") }
 Revisar "política como estaba" ((Get-ItemProperty $sas).SoftwareSASGeneration -eq $antes)
 
 Paso "Registros"
