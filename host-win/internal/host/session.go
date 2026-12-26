@@ -380,14 +380,29 @@ func (s *Session) unlock(password string) {
 	s.unlocking = true
 	s.Injector.ReleaseAll()
 	s.backend.SecureAttention()
-	s.d.Loop.After(2500*time.Millisecond, func() { // lo que tarda en aparecer el campo
-		s.unlocking = false
-		if !s.Authenticated() || !platform.AtLogon() {
-			logx.Printf("desbloquear: ya no está en la pantalla de contraseña")
-			return
-		}
-		enter := proto.TextInsertThenEnter
-		s.Injector.Handle(proto.TextInsert{Text: password, Then: &enter})
+	raw := true
+	// at sigue solo si todavía está en la pantalla de contraseña.
+	at := func(d time.Duration, f func()) {
+		s.d.Loop.After(d, func() {
+			if !s.Authenticated() || !platform.AtLogon() {
+				s.unlocking = false
+				logx.Printf("desbloquear: ya no está en la pantalla de contraseña")
+				return
+			}
+			f()
+		})
+	}
+	at(2500*time.Millisecond, func() { // lo que tarda en aparecer el campo
+		// Después de un error hay un aviso con un botón OK, que Ctrl+Alt+Supr no cierra: Espacio lo aprieta. Si no lo
+		// hay, el espacio queda en el campo, que se vacía antes de escribir.
+		s.Injector.Handle(proto.Shortcut{Keys: []string{"Space"}, Raw: &raw})
+		at(700*time.Millisecond, func() {
+			s.unlocking = false
+			s.Injector.Handle(proto.Shortcut{Keys: []string{"ctrl", "KeyA"}, Raw: &raw})
+			s.Injector.Handle(proto.Shortcut{Keys: []string{"Backspace"}, Raw: &raw})
+			enter := proto.TextInsertThenEnter
+			s.Injector.Handle(proto.TextInsert{Text: password, Then: &enter})
+		})
 	})
 }
 
