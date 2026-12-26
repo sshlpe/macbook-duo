@@ -1,16 +1,14 @@
 <script lang="ts">
   import { haptic, hapticByTouch, tick } from "../lib/feedback";
-  import { dropTouch, LETTER, loadWords, resolve, type KeyBox } from "../lib/predict";
+  import { LETTER, loadWords, resolve, type KeyBox } from "../lib/predict";
   // K2: teclado español dibujado en la web, de Mac (ISO) o de Windows según kb.win. Multitáctil: se puede mantener ⌘ con un dedo y tocar ⇥ con otro.
   import { onDestroy } from "svelte";
   import { local, rectOf, stageSize } from "../lib/coords";
   import { ROWS, ROWS_WIN, type KeyDef } from "../lib/keys";
   import type { Keyboard } from "../lib/keyboard";
-  import type { KeyPad } from "../lib/keypad";
 
   /** `vibrate`: interruptor invisible sobre cada tecla (ver feedback.ts: en iOS solo vibra un toque real). */
-  let { kb, version, fill = false, keyH, vibrate = false, pad = null }: { kb: Keyboard; version: number; fill?: boolean; keyH?: number; vibrate?: boolean;
-    /** Teclado como trackpad (lib/keypad.ts); null = teclado normal. */ pad?: KeyPad | null } = $props();
+  let { kb, version, fill = false, keyH, vibrate = false }: { kb: Keyboard; version: number; fill?: boolean; keyH?: number; vibrate?: boolean } = $props();
 
   /** Teclas con dos símbolos (5 y %): se muestran los dos, como en un teclado físico. */
   const dual = (k: KeyDef) => !!k.base && !!k.shift && k.shift !== k.base.toUpperCase() && k.base !== " ";
@@ -31,93 +29,12 @@
   const options = (k: KeyDef) => k.alt ? [...new Set([k.base!, k.shift!, k.alt].filter(Boolean))] : [];
   type Press = { hold?: ReturnType<typeof setTimeout>; rep?: ReturnType<typeof setInterval>; mod?: boolean; held?: boolean; key: KeyDef;
     /** Tecla con símbolo arriba: se escribe al soltar; deslizar hacia abajo escribe el de arriba (como en iPad). */
-    flick?: { y0: number; done: boolean; el: HTMLElement }; menuT?: ReturnType<typeof setTimeout>;
-    /** Teclado como trackpad: `ready` = ya se mantuvo lo suficiente (o se venía moviendo el mouse) y moverse mueve el cursor. */
-    pad?: { x: number; y: number; at: { pointerId: number; clientX: number; clientY: number }; t0: number; slop: number; ready: boolean; t?: ReturnType<typeof setTimeout> } };
+    flick?: { y0: number; done: boolean; el: HTMLElement }; menuT?: ReturnType<typeof setTimeout> };
   const timers = new Map<number, Press>();
   const FLICK_PX = 20; // al escribir rápido el dedo resbala un poco: menos que esto no es deslizar
   const Y = (e: PointerEvent) => local(e.clientX, e.clientY).y;
   /** Teclas de texto con símbolo arriba (2 y ", o letra y mayúscula). Con ⌘/⌃ son atajos: sin deslizar. */
   const flickable = (k: KeyDef) => !!k.base && !!k.shift && k.base !== " " && !k.dead && !kb.combo() && !kb.symbols();
-
-  // ---- teclado como trackpad ----
-  // Mantener una letra PAD_HOLD_MS y mover = mover el cursor; soltarla sin mover la escribe igual (no se pierde ninguna).
-  // Al levantar el dedo, por un momento (`after`) un toque ahí mismo es clic y deslizar desde cualquier letra sigue
-  // moviendo. Tocar otra tecla escribe. Después de un clic el margen es más corto y solo ahí mismo (doble clic):
-  // lo normal es hacer clic en un campo y ponerse a escribir.
-  const PAD_HOLD_MS = 280;
-  const PAD_AFTER_MS = 900, PAD_NEAR = 90;
-  const CLICK_AFTER_MS = 450, CLICK_NEAR = 40;
-  const padFingers = new Set<number>();
-  let padGesture = { x: 0, y: 0, t: 0, moved: false };
-  let after: { x: number; y: number; click: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
-  /** El teclado está haciendo de trackpad: se atenúa. */
-  let padOn = $state(false);
-
-  function endAfter() {
-    if (after) clearTimeout(after.timer);
-    after = null;
-    padOn = padFingers.size > 0;
-  }
-
-  /** Un dedo que apretaba una letra pasa al trackpad: esa letra ya no se escribe. */
-  function leaveKey(id: number, t: Press) {
-    clearTimeout(t.menuT); clearTimeout(t.hold); clearInterval(t.rep); clearTimeout(t.pad?.t);
-    timers.delete(id);
-    const { [id]: _, ...rest } = pressed;
-    pressed = rest;
-    popup = null;
-    dropTouch();
-    padFingers.add(id);
-    padGesture.moved = true;
-    padOn = true;
-  }
-
-  /** El dedo de la letra se movió: mueve el cursor. */
-  function toPad(e: PointerEvent, t: Press) {
-    leaveKey(e.pointerId, t);
-    pad!.down(e, true);
-  }
-
-  /** Un toque nuevo: ¿es del trackpad y no de una tecla? */
-  function padDown(e: PointerEvent, p: { x: number; y: number }) {
-    // Un dedo lleva rato sobre una letra (teclas apagadas): ya es el trackpad, y este otro toque es un clic.
-    const holder = pad && !padFingers.size
-      ? [...timers].find(([, h]) => h.pad?.ready && performance.now() - h.pad.t0 >= PAD_HOLD_MS) : undefined;
-    if (holder) { leaveKey(...holder); pad!.down(holder[1].pad!.at, true); }
-    const near = after && Math.hypot(p.x - after.x, p.y - after.y) < (after.click ? CLICK_NEAR : PAD_NEAR);
-    if (!pad || !(padFingers.size || near)) return false;
-    e.preventDefault();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    if (!padFingers.size) padGesture = { ...p, t: performance.now(), moved: false };
-    padFingers.add(e.pointerId);
-    endAfter();
-    pad.down(e);
-    return true;
-  }
-
-  function padMove(e: PointerEvent) {
-    if (!padFingers.has(e.pointerId)) return;
-    const p = local(e.clientX, e.clientY);
-    if (padFingers.size === 1 && Math.hypot(p.x - padGesture.x, p.y - padGesture.y) > 8) padGesture.moved = true;
-    pad?.move(e);
-  }
-
-  function padUp(e: PointerEvent) {
-    if (!padFingers.delete(e.pointerId)) return;
-    pad?.up(e);
-    if (padFingers.size) return;
-    const p = local(e.clientX, e.clientY), 
-      // Recién se hizo clic (también con otro dedo): lo siguiente suele ser escribir.
-      click = (!padGesture.moved && performance.now() - padGesture.t < 350) || performance.now() - (pad?.clickedAt ?? 0) < 700;
-    after = { ...p, click, timer: setTimeout(endAfter, click ? CLICK_AFTER_MS : PAD_AFTER_MS) };
-  }
-
-  // Al cambiar de modo no queda nada a medias.
-  $effect(() => { void pad; return () => {
-    padFingers.clear(); endAfter();
-    for (const t of timers.values()) { clearTimeout(t.pad?.t); t.pad = undefined; }
-  }; });
 
   function label(k: KeyDef) {
     void version;
@@ -133,7 +50,6 @@
    * tecla más cercana; sin esto, escribir sin mirar perdía letras.
    */
   function resolveDown(e: PointerEvent) {
-    if (padDown(e, local(e.clientX, e.clientY))) return;
     // Otro dedo mientras un modificador está apretado: es una combinación (⊞ E), aunque no haya pasado HOLD_MS.
     // ⇧ no: al escribir rápido se pisa con la letra siguiente.
     for (const t of timers.values()) {
@@ -165,7 +81,6 @@
     const t: Press = { key: k };
     timers.set(e.pointerId, t);
     if (k.mod) {
-      endAfter();
       t.mod = true;
       t.hold = setTimeout(() => { t.held = true; kb.holdMod(k.mod!, true); }, HOLD_MS);
       return;
@@ -173,15 +88,7 @@
     if (flickable(k)) {
       t.flick = { y0: Y(e), done: false, el };
       const opts = options(k);
-      const asPad = !!pad && LETTER.test(k.base ?? "");
-      if (asPad) {
-        const moving = !!after && !after.click; // se venía moviendo el cursor: no hace falta volver a esperar
-        const p: NonNullable<Press["pad"]> = { ...local(e.clientX, e.clientY), at: { pointerId: e.pointerId, clientX: e.clientX, clientY: e.clientY }, t0: performance.now(), slop: moving ? 8 : 4, ready: moving };
-        t.pad = p;
-        if (!moving) p.t = setTimeout(() => { p.ready = true; popup = null; padOn = true; }, PAD_HOLD_MS);
-      }
-      // Las letras no abren su menú en este modo (mantener ya es otra cosa); números y signos, sí.
-      if (opts.length > 1 && !asPad) {
+      if (opts.length > 1) {
         const pid = e.pointerId;
         const x0 = local(e.clientX, e.clientY).x;
         t.menuT = setTimeout(() => {
@@ -199,7 +106,6 @@
       }
     }
     else kb.press(k, true);
-    endAfter();
     if (k.base && k.base !== " " && !kb.combo()) {
       const r = rectOf(el); // el escenario puede estar girado
       popup = { x: r.left + r.width / 2, y: r.top, text: label(k) ?? "" };
@@ -219,13 +125,6 @@
       if (sel !== menu.sel) { menu = { ...menu, sel }; tick(); }
       return;
     }
-    if (t?.pad && !t.flick?.done) {
-      const p = local(e.clientX, e.clientY), d = Math.hypot(p.x - t.pad.x, p.y - t.pad.y);
-      if (t.pad.ready || padFingers.size) { if (d > t.pad.slop) toPad(e, t); return; }
-      // Se movió antes de tiempo: es escribir rápido o deslizar para la mayúscula.
-      if (d > 10) { clearTimeout(t.pad.t); t.pad = undefined; }
-      else return;
-    }
     const f = t?.flick;
     if (!t || !f || f.done || Y(e) - f.y0 < FLICK_PX) return;
     f.done = true;
@@ -241,8 +140,6 @@
     // Al soltar: pointerup activa la página (iOS acepta el tic ahí). El click de la tecla no siempre llega
     // al escribir con dos pulgares, así que no basta con onclick.
     if (e.type === "pointerup") haptic();
-    clearTimeout(t.pad?.t);
-    if (t.pad && !after) padOn = padFingers.size > 0;
     clearTimeout(t.menuT);
     clearTimeout(t.hold);
     clearInterval(t.rep);
@@ -270,7 +167,7 @@
   }
 
   void loadWords();
-  onDestroy(() => { for (const t of timers.values()) { clearTimeout(t.hold); clearTimeout(t.menuT); clearTimeout(t.pad?.t); clearInterval(t.rep); } endAfter(); });
+  onDestroy(() => { for (const t of timers.values()) { clearTimeout(t.hold); clearTimeout(t.menuT); clearInterval(t.rep); } });
 
   const modClass = (k: KeyDef) => { void version; return k.mod ? kb.mods[k.mod] : k.code === "CapsLock" && kb.caps ? "locked" : "off"; };
   // Sin fila de funciones (F1–F12): lo que aportaba son atajos, y están en la paleta. esc va en la fila de
@@ -286,7 +183,7 @@
     style:flex-grow={k.w ?? 1}
     onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onclick={haptic}>
     {#if k.code === "Space"}
-      <span class="space-label">{pad ? "Mantén una letra y mueve" : "Español"}</span>
+      <span class="space-label">Español</span>
     {:else if dual(k) && !kb.symbols()}
       <span class="dual"><span class="top" class:lit={shiftLit()}>{k.shift}</span><span class="bot" class:lit={!shiftLit()}>{k.base}</span></span>
     {:else}
@@ -297,10 +194,9 @@
   </div>
 {/snippet}
 
-<div class="kb" class:fill class:large={!!pad && fill} class:pad-on={padOn} style:--kh={keyH ? `${keyH}px` : null} role="group" aria-label={kb.win ? "Teclado Windows" : "Teclado Mac"} onpointerdown={resolveDown}
-  onpointermove={padMove} onpointerup={padUp} onpointercancel={padUp} onlostpointercapture={padUp}>
+<div class="kb" class:fill style:--kh={keyH ? `${keyH}px` : null} role="group" aria-label={kb.win ? "Teclado Windows" : "Teclado Mac"} onpointerdown={resolveDown}>
   {#each rows as row, i (i)}
-    <div class="row" class:nums={i === 0}>
+    <div class="row">
       {#each row as k, j (k.code + j)}
         {#if k.code === "ArrowUp"}
           <!-- Flechas en T invertida, como en el Mac: ↑ y ↓ apiladas a media altura entre ← y →. -->
@@ -356,17 +252,6 @@
   .vstack { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .key.half { flex: 1 1 0; height: calc((var(--kh, 40px) - 2px) / 2); font-size: 11px; border-radius: 6px; }
   .kb.fill .vstack .key.half { height: auto; }
-  /* Teclado como trackpad: sin el trackpad abajo hay más alto, y las letras crecen con él. */
-  .kb.large .key { font-size: 23px; }
-  /* Los números crecen un poco menos que las letras. */
-  .kb.large .row.nums { flex: .86 1 0; }
-  .kb.large .key.small, .kb.large .key.mod { font-size: 14px; }
-  .kb.large .key.half { font-size: 13px; }
-  .kb.large .dual :is(.top, .bot) { font-size: 14px; }
-  .kb.large .dual .lit { font-size: 20px; }
-  /* Mientras mueve el cursor las teclas se apagan: se ve que ahora no escriben. */
-  .kb.pad-on .key { background-color: #1f1f22; color: rgba(235, 235, 245, .22); box-shadow: none; }
-  .kb.pad-on .key :global(*) { color: inherit; }
   .space-label { font-size: 10.5px; color: #636366; letter-spacing: .06em; text-transform: uppercase; }
   .key:active { opacity: 1; }
   .key.small, .key.mod { font-size: 13px; color: #aeaeb2; }
